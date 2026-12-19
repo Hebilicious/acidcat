@@ -66,7 +66,7 @@ impl<C: Send + Sync + 'static> Server<C> {
         let valid_bindings = options
             .bindings
             .as_ref()
-            .is_none_or(|b| options.target == b.target);
+            .is_none_or(|b| options.target == b.target && b.has_rpc());
         let store = options.attachments.as_ref().map(|att| {
             att.store
                 .clone()

@@ -903,3 +903,41 @@ fn input_property_audience() {
         }
     });
 }
+
+#[test]
+fn portable_http_surface_rejects_capnp_media_type_without_bindings() {
+    let services = Services::new();
+    let app = build_app(services.defects.clone());
+    let surface = HttpSurface::new(
+        app,
+        services,
+        HttpOptions {
+            base: "/api".into(),
+            ..HttpOptions::default()
+        },
+    );
+    run_async(async {
+        let req_415 = request_body(
+            Request::builder()
+                .method("POST")
+                .uri("/api/capabilities/unit.power.set")
+                .header(header::CONTENT_TYPE, "application/capnp")
+                .body(Full::new(Bytes::from_static(&[0u8; 8])))
+                .unwrap(),
+        );
+        let res_415 = surface.handle(req_415).await;
+        assert_eq!(res_415.status(), 415);
+
+        let req_406 = request_body(
+            Request::builder()
+                .method("POST")
+                .uri("/api/capabilities/unit.power.set")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/capnp")
+                .body(Full::new(Bytes::from_static(b"{\"on\":true}")))
+                .unwrap(),
+        );
+        let res_406 = surface.handle(req_406).await;
+        assert_eq!(res_406.status(), 406);
+    });
+}

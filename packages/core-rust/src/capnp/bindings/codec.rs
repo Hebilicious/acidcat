@@ -152,7 +152,7 @@ impl Codec {
         }
         Ok(())
     }
-    fn read_struct(&self, l: &Layout, src: StructReader<'_>) -> Result<Value> {
+    pub(super) fn read_struct(&self, l: &Layout, src: StructReader<'_>) -> Result<Value> {
         let mode = l.mode.as_deref().unwrap_or_default();
         if l.tag.is_some() {
             let f = l.selected(src)?;
@@ -207,7 +207,12 @@ impl Codec {
         }
         Ok(Value::Object(obj))
     }
-    fn write_struct(&self, l: &Layout, mut dst: StructBuilder<'_>, val: &Value) -> Result<()> {
+    pub(super) fn write_struct(
+        &self,
+        l: &Layout,
+        mut dst: StructBuilder<'_>,
+        val: &Value,
+    ) -> Result<()> {
         let mode = l.mode.as_deref().unwrap_or_default();
         if let Some(offset) = l.tag {
             for f in &l.fields {

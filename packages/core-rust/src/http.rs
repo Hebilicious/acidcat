@@ -19,12 +19,14 @@ use crate::attachments::{
     normalize_attachment_media_type, parse_content_disposition_filename, percent_decode,
     sanitize_attachment_name,
 };
+#[cfg(feature = "capnp")]
+use crate::facts_generated::HTTP_VERDICT_HEADER;
 use crate::facts_generated::{
     ATTACHMENT_DEFAULT_NAME, ATTACHMENT_MAX_BYTES_DEFAULT, ATTACHMENT_NAME_HEADER,
     ATTACHMENT_SHA256_HEADER, HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
     HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS, HTTP_CAPABILITIES_STREAM_PATH,
-    HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES, HTTP_CORS_ALLOW_METHODS,
-    HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+    HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES, HTTP_CAPNP_MEDIA_TYPE,
+    HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS,
 };
 use crate::http_ws;
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
@@ -32,10 +34,11 @@ use crate::provider::CapabilityUpdate;
 #[cfg(feature = "native")]
 use crate::remote::close_with_server;
 use crate::remote::{
-    Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, ResponseHook, Rules, apply_cors_headers, apply_response_hook, cors_preflight,
-    empty_response, header_text, json_response, read_request, request_origin, screen, sse_message,
-    sse_response,
+    Contexts, DEFAULT_MAXIMUM_BYTES, Handler, HttpPayloadFormat, KEEPALIVE, OnDrop, Refusal,
+    Rejection, RequestBody, ResponseBody, ResponseHook, Rules, apply_cors_headers,
+    apply_response_hook, cors_preflight, empty_response, header_text, json_response,
+    negotiate_http_capability_accept, parse_media_type, read_bounded_bytes, request_origin, screen,
+    screen_media_types, sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 use crate::subscription::Occurrence;
@@ -125,6 +128,11 @@ pub struct HttpOptions {
     pub buffer_limit: usize,
     /// Serve `/attachments` and `/attachments/{handle}` backed by an [`AttachmentStore`].
     pub attachments: Option<HttpAttachments>,
+    /// Optional Cap'n Proto codec bindings for stateless binary `application/capnp` capability payloads.
+    #[cfg(feature = "capnp")]
+    pub capnp_bindings: Option<crate::capnp::Bindings>,
+    #[cfg(feature = "capnp")]
+    pub capnp_limits: crate::capnp::CapnpLimits,
 }
 
 impl Default for HttpOptions {
@@ -140,6 +148,10 @@ impl Default for HttpOptions {
             connection_init_timeout: http_ws::DEFAULT_INIT_TIMEOUT,
             buffer_limit: DEFAULT_BUFFER_LIMIT,
             attachments: None,
+            #[cfg(feature = "capnp")]
+            capnp_bindings: None,
+            #[cfg(feature = "capnp")]
+            capnp_limits: crate::capnp::CapnpLimits::default(),
         }
     }
 }
@@ -486,22 +498,90 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
         rules: &Rules<'_>,
     ) -> Response<ResponseBody> {
         let options = &self.options;
-        let (parts, text) = match read_request(request, rules).await {
-            Ok(read) => read,
-            Err(rejection) => return rejected(rejection),
-        };
-        let path = parts
-            .uri
+        let path = request
+            .uri()
             .path()
             .strip_prefix(options.base.as_str())
             .unwrap_or("")
             .to_owned();
+        let is_cap_post = request.method() == Method::POST && path.starts_with("/capabilities/");
+        #[cfg(feature = "capnp")]
+        let has_capnp = if is_cap_post
+            && let Some(bindings) = &options.capnp_bindings
+            && let Some(encoded) = path.strip_prefix("/capabilities/")
+            && !encoded.contains('/')
+            && let Some(cap_id) = percent_decode(encoded)
+        {
+            !self.app.has_target_capability(&options.target, &cap_id)
+                || bindings.has_capability(&cap_id)
+        } else {
+            false
+        };
+        #[cfg(not(feature = "capnp"))]
+        let has_capnp = false;
+
+        let allowed_media: &[&str] = if is_cap_post && has_capnp {
+            &["application/json", HTTP_CAPNP_MEDIA_TYPE]
+        } else {
+            &["application/json"]
+        };
+        if let Some(rejection) = screen_media_types(&request, rules, allowed_media, false) {
+            return rejected(rejection);
+        }
+        let response_format = if is_cap_post {
+            match negotiate_http_capability_accept(
+                header_text(request.headers(), header::ACCEPT.as_str()),
+                has_capnp,
+            ) {
+                Some(fmt) => fmt,
+                None => return no_store(empty_response(406)),
+            }
+        } else {
+            HttpPayloadFormat::Json
+        };
+        let is_capnp_req = is_cap_post
+            && has_capnp
+            && parse_media_type(header_text(
+                request.headers(),
+                header::CONTENT_TYPE.as_str(),
+            )) == HTTP_CAPNP_MEDIA_TYPE;
+        #[cfg(feature = "capnp")]
+        let effective_max_bytes = if is_capnp_req {
+            options
+                .maximum_bytes
+                .min(options.capnp_limits.max_message_bytes)
+        } else {
+            options.maximum_bytes
+        };
+        #[cfg(not(feature = "capnp"))]
+        let effective_max_bytes = options.maximum_bytes;
+
+        if request.method() != Method::GET && request.method() != Method::HEAD {
+            let declared = header_text(request.headers(), header::CONTENT_LENGTH.as_str())
+                .and_then(|text| text.trim().parse::<u64>().ok());
+            if declared.is_some_and(|length| length > effective_max_bytes as u64) {
+                return rejected(Rejection::TooLarge);
+            }
+        }
+        let (parts, mut body) = request.into_parts();
+        let raw_bytes = match read_bounded_bytes(&mut body, effective_max_bytes).await {
+            Ok(bytes) => bytes,
+            Err(rejection) => return rejected(rejection),
+        };
+        let payload = if is_capnp_req {
+            HttpRequestPayload::Capnp(raw_bytes)
+        } else {
+            match String::from_utf8(raw_bytes) {
+                Ok(text) => HttpRequestPayload::Json(text),
+                Err(_) => return rejected(Rejection::NotUtf8),
+            }
+        };
         let context = match self.context.open(&parts).await {
             Ok(context) => context,
             Err(refusal) => return refusal.response(),
         };
         let mut response = self
-            .handle_with_context(&parts, &path, &text, &context)
+            .handle_with_context(&parts, &path, payload, response_format, &context)
             .await;
         apply_response_hook(self.on_response.as_ref(), &parts, &context, &mut response);
         response
@@ -511,7 +591,8 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
         &self,
         parts: &http::request::Parts,
         path: &str,
-        text: &str,
+        payload: HttpRequestPayload,
+        response_format: HttpPayloadFormat,
         context: &Arc<C>,
     ) -> Response<ResponseBody> {
         let options = &self.options;
@@ -585,24 +666,89 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
         let Some(id) = percent_decode(encoded) else {
             return no_route();
         };
-        let input: Value = if text.is_empty() {
-            json!({})
-        } else {
-            match serde_json::from_str(text) {
-                Ok(input) => input,
-                Err(_) => return failure_response(&not_json(&session, kind, &id)),
-            }
-        };
         match kind {
             Route::Capability => {
+                let answer_failure = |failure: &CallFailure, fmt: HttpPayloadFormat| {
+                    #[cfg(feature = "capnp")]
+                    if fmt == HttpPayloadFormat::Capnp && options.capnp_bindings.is_some() {
+                        return capnp_failure_response(failure);
+                    }
+                    let _ = fmt;
+                    failure_response(failure)
+                };
+                let input: Value = match payload {
+                    HttpRequestPayload::Json(ref text) => {
+                        if text.is_empty() {
+                            json!({})
+                        } else {
+                            match serde_json::from_str(text) {
+                                Ok(input) => input,
+                                Err(_) => {
+                                    return answer_failure(
+                                        &not_json(&session, Route::Capability, &id),
+                                        response_format,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    HttpRequestPayload::Capnp(ref bytes) => {
+                        if let Some(failure) = before_body_decode(&session, Route::Capability, &id)
+                        {
+                            return answer_failure(&failure, response_format);
+                        }
+                        #[cfg(feature = "capnp")]
+                        match options
+                            .capnp_bindings
+                            .as_ref()
+                            .map(|b| b.decode_http_input(&id, bytes, options.capnp_limits))
+                        {
+                            Some(Ok(input)) => input,
+                            Some(Err(failure)) => return answer_failure(&failure, response_format),
+                            None => return no_store(empty_response(415)),
+                        }
+                        #[cfg(not(feature = "capnp"))]
+                        {
+                            let _ = bytes;
+                            return no_store(empty_response(415));
+                        }
+                    }
+                };
                 // When the client closes the request, the server drops this future, and the call is cancelled.
                 let outcome = session.invoke(&id, input, &CancellationToken::new()).await;
                 match outcome {
-                    Outcome::CallFailure(failure) => failure_response(&failure),
-                    outcome => json_response(200, &outcome.to_json()),
+                    Outcome::CallFailure(failure) => answer_failure(&failure, response_format),
+                    outcome => {
+                        #[cfg(feature = "capnp")]
+                        if response_format == HttpPayloadFormat::Capnp
+                            && let Some(bindings) = &options.capnp_bindings
+                        {
+                            return match bindings.encode_http_outcome(&id, &outcome) {
+                                Ok((encoded, negative)) => {
+                                    capnp_outcome_response(encoded, negative)
+                                }
+                                Err(_) => capnp_failure_response(&CallFailure::new(
+                                    Kind::Internal,
+                                    "Failed to encode Cap'n Proto outcome.",
+                                )),
+                            };
+                        }
+                        json_response(200, &outcome.to_json())
+                    }
                 }
             }
             Route::Event => {
+                let HttpRequestPayload::Json(ref text) = payload else {
+                    return no_store(empty_response(415));
+                };
+                let input: Value = if text.is_empty() {
+                    json!({})
+                } else {
+                    match serde_json::from_str(text) {
+                        Ok(input) => input,
+                        Err(_) => return failure_response(&not_json(&session, Route::Event, &id)),
+                    }
+                };
                 let max_age_ms = parts.uri.query().and_then(|query| {
                     query
                         .split('&')
@@ -768,29 +914,85 @@ where
     .boxed()
 }
 
+enum HttpRequestPayload {
+    Json(String),
+    Capnp(Vec<u8>),
+}
+
 #[derive(Clone, Copy)]
 enum Route {
     Capability,
     Event,
 }
 
-fn not_json<C: Send + Sync + 'static>(session: &Session<C>, route: Route, id: &str) -> CallFailure {
+fn before_body_decode<C: Send + Sync + 'static>(
+    session: &Session<C>,
+    route: Route,
+    id: &str,
+) -> Option<CallFailure> {
     match route {
-        Route::Event if !session.has_event(id) => {
-            CallFailure::new(Kind::UnknownCapability, format!("There is no event {id}."))
-        }
+        Route::Event if !session.has_event(id) => Some(CallFailure::new(
+            Kind::UnknownCapability,
+            format!("There is no event {id}."),
+        )),
         Route::Capability => match session.availability(id) {
-            None => CallFailure::new(
+            None => Some(CallFailure::new(
                 Kind::UnknownCapability,
                 format!("There is no capability {id}."),
-            ),
+            )),
             Some(crate::outcome::Availability::Unavailable { reason }) => {
-                CallFailure::new(Kind::Unavailable, reason)
+                Some(CallFailure::new(Kind::Unavailable, reason))
             }
-            Some(_) => CallFailure::new(Kind::InvalidInput, "The request body is not JSON."),
+            Some(_) => None,
         },
-        Route::Event => CallFailure::new(Kind::InvalidInput, "The request body is not JSON."),
+        Route::Event => None,
     }
+}
+
+fn not_json<C: Send + Sync + 'static>(session: &Session<C>, route: Route, id: &str) -> CallFailure {
+    before_body_decode(session, route, id)
+        .unwrap_or_else(|| CallFailure::new(Kind::InvalidInput, "The request body is not JSON."))
+}
+
+#[cfg(feature = "capnp")]
+fn capnp_outcome_response(bytes: Vec<u8>, negative: bool) -> Response<ResponseBody> {
+    let mut response = Response::builder()
+        .status(200)
+        .header(header::CONTENT_TYPE, HTTP_CAPNP_MEDIA_TYPE)
+        .body(
+            http_body_util::Full::new(bytes::Bytes::from(bytes))
+                .map_err(|never| match never {})
+                .boxed_unsync(),
+        )
+        .expect("valid HTTP response");
+    if negative && let Ok(name) = HeaderName::try_from(HTTP_VERDICT_HEADER) {
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static("negative"));
+    }
+    response
+}
+
+#[cfg(feature = "capnp")]
+fn capnp_failure_response(failure: &CallFailure) -> Response<ResponseBody> {
+    let Ok(bytes) = crate::capnp::Bindings::encode_http_call_failure(failure) else {
+        return empty_response(500);
+    };
+    let mut response = Response::builder()
+        .status(failure.kind.http_status())
+        .header(header::CONTENT_TYPE, HTTP_CAPNP_MEDIA_TYPE)
+        .body(
+            http_body_util::Full::new(bytes::Bytes::from(bytes))
+                .map_err(|never| match never {})
+                .boxed_unsync(),
+        )
+        .expect("valid HTTP response");
+    if let Some(seconds) = failure.effective_retry_after_seconds()
+        && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
+    {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
 }
 
 fn failure_response(failure: &CallFailure) -> Response<ResponseBody> {
