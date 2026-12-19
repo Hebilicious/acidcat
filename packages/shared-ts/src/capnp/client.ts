@@ -372,10 +372,12 @@ export class CapnpClient implements AsyncDisposable {
           const p = readRootStruct(params);
           const items = batch ? bound.readOccurrences(p) :
             [bound ? bound.readOccurrence(readChildStruct(p, 0)) : readOccurrence(readChildStruct(p, 0))];
-          for (const occ of items) {
-            queue.push(occ);
-            const ack = hooks?.beforeAck?.(occ, items.length);
-            if (ack !== undefined) await ack;
+          for (const occ of items) queue.push(occ);
+          if (hooks?.beforeAck !== undefined) {
+            for (const occ of items) {
+              const ack = hooks.beforeAck(occ, items.length);
+              if (ack !== undefined) await ack;
+            }
           }
           return { build: (root) => { initStructAtPtr(root, SIZE.Empty); } };
         }
