@@ -742,6 +742,8 @@ Use the same framing on both peers. Set `packed: true` on both the listener and 
 
 On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `zstd: true` for stateless compression with word prediction on large messages. Use `zstdStream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
 
+To negotiate [stateless binary Cap'n Proto payloads](../../spec/surfaces/http.md#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, pass `capnp: httpCapnpCodec(bindings, { target, limits })` from `@acid-cat/core-ts/capnp` to `httpHandler` and `httpClient`. Both full RPC bindings and `--messages-only` bindings work. Applications that do not import `@acid-cat/core-ts/capnp` keep zero `capnp-es` bundle cost.
+
 ## Examples and tests
 
 - [`examples/aircon/core-ts`](../../examples/aircon/README.md) is an air conditioner built with this package. [`examples/aircon/apis`](../../examples/aircon/README.md#apis) builds GraphQL, Cap'n Web and Elysia APIs on it.

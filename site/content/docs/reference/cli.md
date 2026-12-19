@@ -125,7 +125,7 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--capnp-buffer-limit <n>` | `capnpBufferLimit` | Set this to the server buffer limit to check that a slow client gets the latest occurrence with a truncation indication |
 | `--capnp-zstd` | `capnpZstd: true` | Use stateless Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
 | `--capnp-zstd-stream` | `capnpZstdStream: true` | Use connection-scoped streaming Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
-| `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate --capnp --bindings` (JSON text in code) to check Layer 2 typed calls, compact occurrences, and 128-event batching |
+| `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate --capnp --bindings` (JSON text in code) to check Layer 2 typed RPC calls, compact occurrences, and 128-event batching on `--capnp`, and binary `application/capnp` payloads on `--http` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |

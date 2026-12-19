@@ -13,7 +13,10 @@ import type { TestContext } from "node:test";
 import { TLSSocket } from "node:tls";
 
 import { httpClient } from "@acid-cat/core-ts";
+import { httpCapnpCodec, parseCapnpBindings } from "@acid-cat/core-ts/capnp";
 import { connectCapnp } from "@acid-cat/core-ts/node-capnp";
+
+import airconBindingsJson from "../catalog/aircon.bindings.json" with { type: "json" };
 import { selfSignedCertificate } from "../../../test-support/tls-server.ts";
 import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
@@ -257,6 +260,13 @@ export async function assertMixedVisibilityAuthAndRateLimit(context: TestContext
   assert.equal(await available(anonymous), false);
   assert.partialDeepStrictEqual(await client.invoke("aircon.status.get", {}), { ok: true, value: { power: true } });
   assert.partialDeepStrictEqual(await client.invoke("aircon.power.set", { on: false }), { kind: "rate-limited" });
+
+  const httpCapnp = httpCapnpCodec(parseCapnpBindings(JSON.stringify(airconBindingsJson)), { target: "api" });
+  const binaryClient = httpClient(server.url, { headers: { Authorization: "Bearer admin-secret" }, capnp: httpCapnp });
+  assert.partialDeepStrictEqual(await binaryClient.invoke("aircon.status.get", {}), { ok: true, value: { power: true } });
+  assert.deepEqual(await binaryClient.invoke("aircon.temperature.check", { celsius: 35 }), { ok: true, value: { celsius: 35, passed: false }, verdict: "negative" });
+  assert.partialDeepStrictEqual(await binaryClient.invoke("aircon.power.set", { on: false }), { kind: "rate-limited", retryAfterSeconds: 60 });
+
   assert.equal(await server.interrupt(), 0);
 }
 

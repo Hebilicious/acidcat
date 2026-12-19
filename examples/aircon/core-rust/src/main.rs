@@ -175,6 +175,13 @@ fn serving(app: App<Unit>) -> App<Unit> {
                         target: "api".into(),
                         base: "/api".into(),
                         attachments: Some(HttpAttachments::new(store.clone())),
+                        capnp_bindings: Some(
+                            capnp::Bindings::parse(
+                                include_str!("../../catalog/aircon.bindings.json"),
+                                "api",
+                            )
+                            .expect("valid aircon bindings"),
+                        ),
                         ..HttpOptions::default()
                     };
                     let admin_token = std::env::var("AIRCON_ADMIN_TOKEN").ok();

@@ -256,6 +256,8 @@ Set `BearerToken` on the client for Gate authentication. For a typed service, ru
 
 Package `github.com/Hebilicious/acidcat/packages/core-go/capnpapi` serves and dials the binary [Cap'n Proto surface](/spec/surfaces/capnp/) in pure Go (`capnpapi.Serve`, `capnpapi.ServeListener`, `(*capnpapi.Server).ServeConn`, `capnpapi.ServeTLSALPN`, `capnpapi.Dial`) over TCP, TLS 1.3 (ALPN `acidcat-capnp`, including single-port HTTP/2 + HTTP/1.1 + Cap'n Proto multiplexing), Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
 
+To negotiate [stateless binary Cap'n Proto payloads](/spec/surfaces/http/#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, set `Options.CapnpBindings` (and optional `Options.CapnpLimits`) on `httpapi.NewSurface` and chain `.CapnpBindings(bindings)` (and optional `.CapnpLimits(limits)`) on `*httpapi.Client`. Both full RPC bindings and `--messages-only` bindings parsed with `capnpapi.ParseBindings` work.
+
 ## Read more
 
 - The full [`core-go` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/README.md): state, per-request context, output for people, formats, and webhook delivery.

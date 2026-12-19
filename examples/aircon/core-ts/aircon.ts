@@ -2,9 +2,11 @@ import { writeFile } from "node:fs/promises";
 
 import { capabilitiesFor, cliFormat, defineApp, fail, forwardRest, httpHandler, memoryAttachmentStore, ok, runMcpStdio } from "@acid-cat/core-ts";
 import type { App, CliOutput, CliUi, Provider } from "@acid-cat/core-ts";
+import { httpCapnpCodec, parseCapnpBindings } from "@acid-cat/core-ts/capnp";
 import { readSkill, serveUntilCancelled } from "@acid-cat/core-ts/node";
 import { serveCapnp } from "@acid-cat/core-ts/node-capnp";
 
+import airconBindingsJson from "../catalog/aircon.bindings.json" with { type: "json" };
 import * as catalog from "./catalog.generated.ts";
 import type { Status } from "./catalog.generated.ts";
 import { statusChanged, statusGet, unitApp } from "./unit.ts";
@@ -42,6 +44,8 @@ const powerLimit = powerLimitRaw !== undefined && /^\d+$/.test(powerLimitRaw) ? 
 export const attachmentOwner = (_request: Request, { unit, role }: Context) =>
   unit.adminToken !== undefined && role === unit.adminToken ? "admin" : undefined;
 
+const httpCapnp = httpCapnpCodec(parseCapnpBindings(JSON.stringify(airconBindingsJson)), { target: "api" });
+
 const serverRun = capability({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
@@ -56,6 +60,7 @@ const serverRun = capability({
             return httpHandler(aircon, {
               target: "api",
               base: "/api",
+              capnp: httpCapnp,
               attachments: { ...attachments, owner: attachmentOwner },
               createContext,
               onResponse: ({ request, status, headers }) => {
@@ -68,6 +73,7 @@ const serverRun = capability({
         : httpHandler(application, {
             target: "api",
             base: "/api",
+            capnp: httpCapnp,
             attachments,
             onResponse: ({ request, headers }) => {
               const requestId = request.headers.get("X-Request-Id");

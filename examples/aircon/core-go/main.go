@@ -141,6 +141,22 @@ func writeStatusFile(u *Unit, path string, value any) error {
 	return nil
 }
 
+func airconBindings() *capnpapi.Bindings {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		panic("cannot determine aircon path")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "catalog", "aircon.bindings.json"))
+	if err != nil {
+		panic(fmt.Sprintf("aircon bindings can be read: %v", err))
+	}
+	bindings, err := capnpapi.ParseBindings(data, "api")
+	if err != nil {
+		panic(fmt.Sprintf("aircon bindings can be parsed: %v", err))
+	}
+	return bindings
+}
+
 func airconSkill() acidcat.Skill {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
@@ -181,6 +197,7 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					opts.Target = "api"
 					opts.Base = "/api"
 					opts.Attachments = &httpapi.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
+					opts.CapnpBindings = airconBindings()
 					var apiSurf *httpapi.Surface[*Unit]
 					adminToken := os.Getenv("AIRCON_ADMIN_TOKEN")
 					powerLimit, _ := strconv.Atoi(os.Getenv("AIRCON_POWER_LIMIT"))

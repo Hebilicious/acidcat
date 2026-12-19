@@ -622,6 +622,8 @@ Use the same framing on both peers. Set `packed: true` on both the listener and 
 
 On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `zstd: true` for stateless compression with word prediction on large messages. Use `zstd_stream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
 
+To negotiate [stateless binary Cap'n Proto payloads](../../spec/surfaces/http.md#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, set `HttpOptions.capnp_bindings` (and optional `capnp_limits`) on `HttpSurface` and chain `.capnp_bindings(bindings)` (and optional `.capnp_limits(limits)`) on `HttpClient` (with the `capnp` Cargo feature). Both full RPC bindings and `--messages-only` bindings parsed with `Bindings::parse` work. Without the `capnp` feature or without bindings, `HttpSurface` rejects `application/capnp` cleanly with `415` or `406`.
+
 ## Attachments
 
 Capabilities exchange large binary data out of band with opaque string handles whose schema has `"format": "acidcat-attachment"` ([spec](../../spec/extensions/attachments.md)).

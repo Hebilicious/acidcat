@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,15 +14,19 @@ import { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
 import { connectCapnpTransportNode } from "@acid-cat/shared-ts/capnp/node-transport";
-import { isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
+import { HTTP_CAPNP_MEDIA_TYPE, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
 import { Effect, Exit, Layer, Scope } from "effect";
 
-import { EVEN_FILTER, isEven, pageItems, until } from "../../cli/src/conform/check.ts";
+import { EVEN_FILTER, isEven, negativeReport, pageItems, until } from "../../cli/src/conform/check.ts";
 import * as CoreEffect from "../../core-effect/src/index.ts";
+import * as EffectCapnp from "../../core-effect/src/Capnp.ts";
 import * as NodeCapnp from "../../core-effect/src/NodeCapnp.ts";
+import * as NodeServer from "../../core-effect/src/NodeServer.ts";
 import { fixture as effectFixture } from "../../core-effect/test/fixture-skills.ts";
 import { fixtureLayer as effectFixtureLayer } from "../../core-effect/test/fixture.ts";
-import { memoryAttachmentStore, refuse } from "../../core-ts/src/index.ts";
+import { httpClient, httpHandler, memoryAttachmentStore, refuse } from "../../core-ts/src/index.ts";
+import { httpCapnpCodec } from "../../core-ts/src/capnp.ts";
+import { serve } from "../../core-ts/src/node.ts";
 import { serveCapnp } from "../../core-ts/src/node-capnp.ts";
 import { options as tsFixtureOptions } from "../../core-ts/test/fixture.ts";
 import { fixture as tsFixture } from "../../core-ts/test/fixture-skills.ts";
@@ -420,6 +424,228 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       ]);
     }
   } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, partial bindings, and cross-language client interop across all four cores", { timeout: 120_000 }, async () => {
+  const workDir = mkdtempSync(join(tmpdir(), "acidcat-http-capnp-interop-"));
+  const goBin = join(ROOT, "packages/core-suite/.out/go-fixture");
+  const rustBin = join(ROOT, "packages/core-rust/target/debug/examples/fixture");
+  const bindingPath = join(ROOT, "packages/core-suite/.out/fixture.bindings.json");
+  const msgBindingPath = join(ROOT, "packages/core-suite/.out/fixture-messages.bindings.json");
+  const bindingText = readFileSync(bindingPath, "utf8");
+  const msgBindingText = readFileSync(msgBindingPath, "utf8");
+  const bindings = parseCapnpBindings(bindingText);
+  const msgBindings = parseCapnpBindings(msgBindingText);
+
+  const partialData = parseCapnpBindings(msgBindingText);
+  const partialCaps = (partialData.capabilities?.api ?? []).filter((entry) => entry.id !== "fixture.echo");
+  const partialBindings: CapnpBindings = {
+    capabilities: { api: partialCaps },
+    types: partialData.types,
+    enums: partialData.enums,
+  };
+  const partialPath = join(workDir, "partial.bindings.json");
+  writeFileSync(partialPath, JSON.stringify(partialBindings));
+
+  const effectScope = Effect.runSync(Scope.make());
+  let partialContextOpens = 0;
+  const tsServed = await serve(
+    {
+      "/api": httpHandler(tsFixture, {
+        base: "/api",
+        ...tsFixtureOptions(),
+        attachments: { store: memoryAttachmentStore(), maximumBytes: 1_048_576 },
+        capnp: httpCapnpCodec(bindings, { target: "api" }),
+      }),
+      "/api-msg": httpHandler(tsFixture, {
+        base: "/api-msg",
+        ...tsFixtureOptions(),
+        capnp: httpCapnpCodec(msgBindings, { target: "api" }),
+      }),
+      "/api-partial": httpHandler(tsFixture, {
+        base: "/api-partial",
+        toJsonSchema: tsFixtureOptions().toJsonSchema,
+        createContext: () => {
+          partialContextOpens += 1;
+          return tsFixtureOptions().context;
+        },
+        capnp: httpCapnpCodec(partialBindings, { target: "api", limits: { maxMessageBytes: 96 } }),
+      }),
+      "/api-limited": httpHandler(tsFixture, {
+        base: "/api-limited",
+        ...tsFixtureOptions(),
+        capnp: httpCapnpCodec(msgBindings, { target: "api", limits: { maxMessageBytes: 96, traversalLimitWords: 3 } }),
+      }),
+    },
+    { port: 0 },
+  );
+  const effectServed = await Effect.runPromise(
+    NodeServer.serve(
+      {
+        "/api": CoreEffect.Http.toWebHandler(effectFixture, Layer.fresh(effectFixtureLayer), {
+          base: "/api",
+          attachments: { store: CoreEffect.Session.memoryAttachmentStore(), maximumBytes: 1_048_576 },
+          capnp: EffectCapnp.httpCodec(bindings, { target: "api" }),
+        }),
+        "/api-msg": CoreEffect.Http.toWebHandler(effectFixture, Layer.fresh(effectFixtureLayer), {
+          base: "/api-msg",
+          capnp: EffectCapnp.httpCodec(msgBindings, { target: "api" }),
+        }),
+        "/api-partial": CoreEffect.Http.toWebHandler(effectFixture, Layer.fresh(effectFixtureLayer), {
+          base: "/api-partial",
+          capnp: EffectCapnp.httpCodec(partialBindings, { target: "api", limits: { maxMessageBytes: 96 } }),
+        }),
+        "/api-limited": CoreEffect.Http.toWebHandler(effectFixture, Layer.fresh(effectFixtureLayer), {
+          base: "/api-limited",
+          capnp: EffectCapnp.httpCodec(msgBindings, { target: "api", limits: { maxMessageBytes: 96, traversalLimitWords: 3 } }),
+        }),
+      },
+      { port: 0 },
+    ).pipe(Scope.provide(effectScope)),
+  );
+  const goServed = await startFixtureServer(goBin, ["serve", "--bindings", bindingPath]);
+  const goMsgServed = await startFixtureServer(goBin, ["serve", "--bindings", msgBindingPath]);
+  const goPartialServed = await startFixtureServer(goBin, ["serve", "--bindings", partialPath, "--capnp-max-bytes", "96"]);
+  const goLimitedServed = await startFixtureServer(goBin, ["serve", "--bindings", msgBindingPath, "--capnp-max-bytes", "96", "--capnp-traversal-words", "3"]);
+  const rustServed = await startFixtureServer(rustBin, ["serve", "--bindings", bindingPath]);
+  const rustMsgServed = await startFixtureServer(rustBin, ["serve", "--bindings", msgBindingPath]);
+  const rustPartialServed = await startFixtureServer(rustBin, ["serve", "--bindings", partialPath, "--capnp-max-bytes", "96"]);
+  const rustLimitedServed = await startFixtureServer(rustBin, ["serve", "--bindings", msgBindingPath, "--capnp-max-bytes", "96", "--capnp-traversal-words", "3"]);
+
+  try {
+    const fullServers = [
+      { label: "core-ts", url: `${tsServed.url}/api` },
+      { label: "core-effect", url: `${effectServed.url}/api` },
+      { label: "core-go", url: `${goServed.endpoint}/api` },
+      { label: "core-rust", url: `${rustServed.endpoint}/api` },
+    ];
+    for (const server of fullServers) {
+      const results = await conform({ http: server.url, capnpBindings: bindingText });
+      const failed = results.filter((c) => !c.passed);
+      assert.deepEqual(failed, [], `${server.label} HTTP Cap'n Proto conform failed:\n${failed.map((c) => `${c.name}: ${c.detail}`).join("\n")}`);
+      assert.ok(results.some((c) => c.rule === "spec/surfaces/http.md#binary-capn-proto-payloads"), `${server.label}: binary HTTP checks ran`);
+
+      const tsCli = httpClient(server.url, { capnp: httpCapnpCodec(bindings, { target: "api" }) });
+      assert.deepEqual(await tsCli.invoke("fixture.echo", { text: "ts-client" }), { ok: true, value: { text: "ts-client" } });
+      assert.deepEqual(await tsCli.invoke("fixture.check", { path: "bad" }), { ok: true, value: negativeReport, verdict: "negative" });
+      const tsRefused = await tsCli.invoke("fixture.refuse", {});
+      assert.ok(!isCallFailure(tsRefused) && !tsRefused.ok && isJsonObject(tsRefused.error) && tsRefused.error._tag === "Refused");
+      const tsRl = await tsCli.invoke("fixture.guard", { kind: "rate-limited", retryAfterSeconds: 60 });
+      assert.ok(isCallFailure(tsRl) && tsRl.kind === "rate-limited" && tsRl.retryAfterSeconds === 60);
+
+      const effectCli = CoreEffect.Http.client(server.url, { capnp: EffectCapnp.httpCodec(bindings, { target: "api" }) });
+      assert.deepEqual(await Effect.runPromise(effectCli.invoke("fixture.echo", { text: "effect-client" })), { ok: true, value: { text: "effect-client" } });
+      assert.deepEqual(await Effect.runPromise(effectCli.invoke("fixture.check", { path: "bad" })), { ok: true, value: negativeReport, verdict: "negative" });
+
+      assert.equal(await runBinary(goBin, ["http-capnp-probe", server.url, "--bindings", bindingPath]), "OK", `Go HTTP client failed against ${server.label}`);
+      assert.equal(await runBinary(rustBin, ["http-capnp-probe", server.url, "--bindings", bindingPath]), "OK", `Rust HTTP client failed against ${server.label}`);
+    }
+
+    const msgServers = [
+      { label: "core-ts (--messages-only)", url: `${tsServed.url}/api-msg` },
+      { label: "core-effect (--messages-only)", url: `${effectServed.url}/api-msg` },
+      { label: "core-go (--messages-only)", url: `${goMsgServed.endpoint}/api` },
+      { label: "core-rust (--messages-only)", url: `${rustMsgServed.endpoint}/api` },
+    ];
+    const msgCodec = httpCapnpCodec(msgBindings, { target: "api" });
+    for (const server of msgServers) {
+      const cli = httpClient(server.url, { capnp: msgCodec });
+      assert.deepEqual(await cli.invoke("fixture.echo", { text: "msg-only" }), { ok: true, value: { text: "msg-only" } }, server.label);
+      assert.equal(await runBinary(goBin, ["http-capnp-probe", server.url, "--bindings", msgBindingPath]), "OK", `Go client (--messages-only) against ${server.label}`);
+      assert.equal(await runBinary(rustBin, ["http-capnp-probe", server.url, "--bindings", msgBindingPath]), "OK", `Rust client (--messages-only) against ${server.label}`);
+    }
+
+    const partialServers = [
+      { label: "core-ts (partial)", url: `${tsServed.url}/api-partial` },
+      { label: "core-effect (partial)", url: `${effectServed.url}/api-partial` },
+      { label: "core-go (partial)", url: `${goPartialServed.endpoint}/api` },
+      { label: "core-rust (partial)", url: `${rustPartialServed.endpoint}/api` },
+    ];
+    const echoBytes = msgCodec.encodeInput("fixture.echo", { text: "unbound" });
+    const bigEchoBytes = msgCodec.encodeInput("fixture.echo", { text: "x".repeat(120) });
+    for (const server of partialServers) {
+      const res415 = await fetch(`${server.url}/capabilities/fixture.echo`, {
+        method: "POST",
+        headers: { "Content-Type": HTTP_CAPNP_MEDIA_TYPE, Accept: HTTP_CAPNP_MEDIA_TYPE },
+        body: new Blob([new Uint8Array(echoBytes)]),
+      });
+      assert.equal(res415.status, 415, `${server.label}: unbound capability with Content-Type: application/capnp -> 415`);
+
+      const res415Precedence = await fetch(`${server.url}/capabilities/fixture.echo`, {
+        method: "POST",
+        headers: { "Content-Type": HTTP_CAPNP_MEDIA_TYPE, Accept: "text/plain" },
+        body: new Blob([new Uint8Array(bigEchoBytes)]),
+      });
+      assert.equal(res415Precedence.status, 415, `${server.label}: unbound capability rejects Content-Type: application/capnp with 415 before Accept 406 and body limit 413`);
+
+      const res406 = await fetch(`${server.url}/capabilities/fixture.echo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: HTTP_CAPNP_MEDIA_TYPE },
+        body: JSON.stringify({ text: "unbound" }),
+      });
+      assert.equal(res406.status, 406, `${server.label}: unbound capability with Accept: application/capnp -> 406`);
+
+      if (server.label === "core-ts (partial)") {
+        assert.equal(partialContextOpens, 0, "core-ts (partial): rejected unbound requests never open per-request context");
+      }
+
+      const resFallback = await fetch(`${server.url}/capabilities/fixture.echo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: `${HTTP_CAPNP_MEDIA_TYPE}, application/json;q=0.5` },
+        body: JSON.stringify({ text: "unbound-fallback" }),
+      });
+      assert.equal(resFallback.status, 200, `${server.label}: unbound capability falls back to JSON when Accept allows it`);
+      assert.deepEqual(await resFallback.json(), { ok: true, value: { text: "unbound-fallback" } });
+    }
+
+    const limitedServers = [
+      { label: "core-ts (limits)", url: `${tsServed.url}/api-limited` },
+      { label: "core-effect (limits)", url: `${effectServed.url}/api-limited` },
+      { label: "core-go (limits)", url: `${goLimitedServed.endpoint}/api` },
+      { label: "core-rust (limits)", url: `${rustLimitedServed.endpoint}/api` },
+    ];
+    const bigCapnp = msgCodec.encodeInput("fixture.echo", { text: "x".repeat(120) });
+    assert.ok(bigCapnp.byteLength > 96, "oversized Cap'n Proto body exceeds maxMessageBytes");
+    const overTraversalCapnp = msgCodec.encodeInput("fixture.echo", { text: "y".repeat(40) });
+    assert.ok(overTraversalCapnp.byteLength <= 96, "traversal-limit test body fits inside maxMessageBytes");
+    const bigJson = JSON.stringify({ text: "z".repeat(120) });
+    for (const server of limitedServers) {
+      const res413 = await fetch(`${server.url}/capabilities/fixture.echo`, {
+        method: "POST",
+        headers: { "Content-Type": HTTP_CAPNP_MEDIA_TYPE, Accept: HTTP_CAPNP_MEDIA_TYPE },
+        body: new Blob([new Uint8Array(bigCapnp)]),
+      });
+      assert.equal(res413.status, 413, `${server.label}: Cap'n Proto body over CapnpLimits.maxMessageBytes -> 413`);
+
+      const res422 = await fetch(`${server.url}/capabilities/fixture.echo`, {
+        method: "POST",
+        headers: { "Content-Type": HTTP_CAPNP_MEDIA_TYPE, Accept: HTTP_CAPNP_MEDIA_TYPE },
+        body: new Blob([new Uint8Array(overTraversalCapnp)]),
+      });
+      assert.equal(res422.status, 422, `${server.label}: Cap'n Proto body over CapnpLimits.traversalLimitWords -> 422`);
+
+      const resJson = await fetch(`${server.url}/capabilities/fixture.echo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: bigJson,
+      });
+      assert.equal(resJson.status, 200, `${server.label}: JSON body stays bounded by HTTP maximumBytes, not CapnpLimits.maxMessageBytes`);
+    }
+  } finally {
+    await Promise.all([
+      tsServed.close(),
+      Effect.runPromise(Scope.close(effectScope, Exit.void)),
+      goServed.stop(),
+      goMsgServed.stop(),
+      goPartialServed.stop(),
+      goLimitedServed.stop(),
+      rustServed.stop(),
+      rustMsgServed.stop(),
+      rustPartialServed.stop(),
+      rustLimitedServed.stop(),
+    ]);
     rmSync(workDir, { recursive: true, force: true });
   }
 });
