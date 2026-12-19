@@ -1,5 +1,103 @@
 # Changelog
 
+## [0.36.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.35.0...crates-core/v0.36.0) (2026-12-19)
+
+### Features
+
+- add binary Cap'n Proto spec, model facts, and TS/Effect cores ([#533](https://github.com/Hebilicious/acidcat/pull/533), [`1d82012`](https://github.com/Hebilicious/acidcat/commit/1d82012e85cf85182bb5f2aa1b4569f7507337c1))
+
+  ## Summary
+
+  Layer 1 of the HTTP binary Cap'n Proto stack:
+
+  - **Spec & Model:** Added `Binary Cap'n Proto payloads` in
+  `spec/surfaces/http.md`, updated `spec/surfaces/README.md`, and added
+  `HTTP_CAPNP_MEDIA_TYPE`, `HTTP_VERDICT_HEADER`, and `X-AcidCat-Verdict`
+  (in `CORS_CREDENTIAL_HEADERS`) via `model/facts.qnt` + `moon run
+  model:generate`.
+  - **TypeScript & Effect cores:** Added RFC 9110 `Accept` negotiation in
+  `spec-ts`, shared zero-`capnp-es` HTTP codec helpers and `admittedHttp`
+  screening in `shared-ts`, `httpCapnpCodec` (`@acid-cat/core-ts/capnp`) +
+  `httpHandler`/`httpClient` support in `core-ts`, and `Capnp.httpCodec`
+  (`@acid-cat/core-effect/Capnp`) +
+  `Http.toWebHandler`/`Http.handle`/`Http.client` support in
+  `core-effect`.
+
+  ## Verification
+
+  - `moon run lint model:check npm-bundles spec-ts:typecheck
+  shared-ts:typecheck core-ts:typecheck core-effect:typecheck
+  cli:typecheck` (PASS)
+  - `cargo check --manifest-path packages/core-rust/Cargo.toml --locked` &
+  `go test ./internal/facts ./httpapi -run TestHTTP` (PASS)
+
+  Refs: ACID-254
+
+- verify binary Cap'n Proto HTTP payloads across all cores, aircon, and docs ([#540](https://github.com/Hebilicious/acidcat/pull/540), [`f6cbee5`](https://github.com/Hebilicious/acidcat/commit/f6cbee5256ae2fbf7d0e0c883380f8c17dfb1b81))
+
+  ## Summary
+
+  Layer 4 of the HTTP binary Cap'n Proto stack:
+
+  - **Conformance & 4-Core Interop:** Extended `acid-cat conform --http`
+  (verifying `415`/`406` rejection without bindings and full binary
+  `application/capnp` semantics with `--capnp-bindings`) and added 4-core
+  conformance, `--messages-only`, partial-bindings, `CapnpLimits`, and
+  cross-language client matrix tests in
+  `packages/core-suite/test/capnp-interop.test.ts`.
+  - **Examples:** Wired `aircon.bindings.json` into `examples/aircon`
+  across all four cores and tested binary `application/capnp` invocation
+  in `examples/aircon/test/server.ts`.
+  - **Docs, Site & Skill:** Updated `spec/conformance.md`,
+  root/package/example READMEs, `skills/acid-cat/`, and `site/`.
+
+  ## Deploy preview
+
+  - Preview URL:
+  https://feat-capnp-http-binary-acidcat.hebilicious.workers.dev (64/64
+  advertised URLs 200 OK; verified HTTP & Cap'n Proto tabs and "On this
+  page" links at desktop 1280x800 and phone 390x844 widths with 0
+  horizontal overflow).
+
+  ## Verification, Razor & No-comments
+
+  - `moon run core-suite:capnp-interop`, `moon run example-aircon:test
+  example-aircon:check-generated`, `moon run lint`, `moon run
+  npm-bundles`, `gh skill publish --dry-run .` (ALL PASS)
+  - **Razor (`occam`):** `3 KILL, 9 SHRINK, 0 SPLIT, 19 KEEP` (all 12 cuts
+  applied across stack, 0 overruled, 170 net lines removed).
+  - **No-comments (Comment Sicko):** 1 redundant doc comment deleted, 8
+  published-package contract comments kept, 0 `MUST KILL`.
+
+  Refs: ACID-259
+
+- support binary Cap'n Proto HTTP payloads ([#539](https://github.com/Hebilicious/acidcat/pull/539), [`915c22f`](https://github.com/Hebilicious/acidcat/commit/915c22f964fca906a3af24e846e9753ebb926d7b))
+
+  ## Summary
+
+  Layer 3 of the HTTP binary Cap'n Proto stack:
+
+  - Added `--messages-only` bindings parsing, `has_rpc` guard, and
+  single-message HTTP Cap'n Proto codec enforcing `CapnpLimits` in
+  `packages/core-rust/src/capnp/bindings.rs`.
+  - Added RFC 9110 `Accept` negotiation, bounded binary reading, and
+  binary `application/capnp` support on `HttpSurface` and `HttpClient`
+  (under the `capnp` feature), cleanly rejecting `application/capnp` with
+  `415`/`406` even with `--no-default-features` (tested in
+  `tests/portable.rs`).
+  - Wired `--bindings`, `--capnp-max-bytes`, `--capnp-traversal-words`,
+  and `http-capnp-probe` into `examples/fixture`.
+
+  ## Verification
+
+  - `moon run core-rust:wasm` (PASS, including `wasm32-unknown-unknown`
+  and `portable_http_surface_rejects_capnp_media_type_without_bindings`)
+  - `cargo test --manifest-path packages/core-rust/Cargo.toml --locked
+  --lib` (50/50 PASS)
+  - `moon run lint` (PASS)
+
+  Refs: ACID-258
+
 ## [0.35.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.34.0...crates-core/v0.35.0) (2026-12-18)
 
 

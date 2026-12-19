@@ -1,5 +1,128 @@
 # Changelog
 
+## [0.19.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.18.0...packages/core-go/v0.19.0) (2026-12-19)
+
+### Features
+
+- add binary Cap'n Proto spec, model facts, and TS/Effect cores ([#533](https://github.com/Hebilicious/acidcat/pull/533), [`1d82012`](https://github.com/Hebilicious/acidcat/commit/1d82012e85cf85182bb5f2aa1b4569f7507337c1))
+
+  ## Summary
+
+  Layer 1 of the HTTP binary Cap'n Proto stack:
+
+  - **Spec & Model:** Added `Binary Cap'n Proto payloads` in
+  `spec/surfaces/http.md`, updated `spec/surfaces/README.md`, and added
+  `HTTP_CAPNP_MEDIA_TYPE`, `HTTP_VERDICT_HEADER`, and `X-AcidCat-Verdict`
+  (in `CORS_CREDENTIAL_HEADERS`) via `model/facts.qnt` + `moon run
+  model:generate`.
+  - **TypeScript & Effect cores:** Added RFC 9110 `Accept` negotiation in
+  `spec-ts`, shared zero-`capnp-es` HTTP codec helpers and `admittedHttp`
+  screening in `shared-ts`, `httpCapnpCodec` (`@acid-cat/core-ts/capnp`) +
+  `httpHandler`/`httpClient` support in `core-ts`, and `Capnp.httpCodec`
+  (`@acid-cat/core-effect/Capnp`) +
+  `Http.toWebHandler`/`Http.handle`/`Http.client` support in
+  `core-effect`.
+
+  ## Verification
+
+  - `moon run lint model:check npm-bundles spec-ts:typecheck
+  shared-ts:typecheck core-ts:typecheck core-effect:typecheck
+  cli:typecheck` (PASS)
+  - `cargo check --manifest-path packages/core-rust/Cargo.toml --locked` &
+  `go test ./internal/facts ./httpapi -run TestHTTP` (PASS)
+
+  Refs: ACID-254
+
+- verify binary Cap'n Proto HTTP payloads across all cores, aircon, and docs ([#540](https://github.com/Hebilicious/acidcat/pull/540), [`f6cbee5`](https://github.com/Hebilicious/acidcat/commit/f6cbee5256ae2fbf7d0e0c883380f8c17dfb1b81))
+
+  ## Summary
+
+  Layer 4 of the HTTP binary Cap'n Proto stack:
+
+  - **Conformance & 4-Core Interop:** Extended `acid-cat conform --http`
+  (verifying `415`/`406` rejection without bindings and full binary
+  `application/capnp` semantics with `--capnp-bindings`) and added 4-core
+  conformance, `--messages-only`, partial-bindings, `CapnpLimits`, and
+  cross-language client matrix tests in
+  `packages/core-suite/test/capnp-interop.test.ts`.
+  - **Examples:** Wired `aircon.bindings.json` into `examples/aircon`
+  across all four cores and tested binary `application/capnp` invocation
+  in `examples/aircon/test/server.ts`.
+  - **Docs, Site & Skill:** Updated `spec/conformance.md`,
+  root/package/example READMEs, `skills/acid-cat/`, and `site/`.
+
+  ## Deploy preview
+
+  - Preview URL:
+  https://feat-capnp-http-binary-acidcat.hebilicious.workers.dev (64/64
+  advertised URLs 200 OK; verified HTTP & Cap'n Proto tabs and "On this
+  page" links at desktop 1280x800 and phone 390x844 widths with 0
+  horizontal overflow).
+
+  ## Verification, Razor & No-comments
+
+  - `moon run core-suite:capnp-interop`, `moon run example-aircon:test
+  example-aircon:check-generated`, `moon run lint`, `moon run
+  npm-bundles`, `gh skill publish --dry-run .` (ALL PASS)
+  - **Razor (`occam`):** `3 KILL, 9 SHRINK, 0 SPLIT, 19 KEEP` (all 12 cuts
+  applied across stack, 0 overruled, 170 net lines removed).
+  - **No-comments (Comment Sicko):** 1 redundant doc comment deleted, 8
+  published-package contract comments kept, 0 `MUST KILL`.
+
+  Refs: ACID-259
+
+- support binary Cap'n Proto HTTP payloads ([#538](https://github.com/Hebilicious/acidcat/pull/538), [`52fb3bc`](https://github.com/Hebilicious/acidcat/commit/52fb3bc71c684159a9aee608d800dab458c5bb1b))
+
+  ## Summary
+
+  Layer 2 of the HTTP binary Cap'n Proto stack:
+
+  - Added `--messages-only` bindings parsing and `hasRPC` guard in
+  `packages/core-go/capnpapi`, single-message HTTP Cap'n Proto codec
+  (`http_codec.go`) enforcing `CapnpLimits`, RFC 9110 `Accept` negotiation
+  and bounded binary reading in `packages/core-go/remote`, and binary
+  `application/capnp` negotiation on `httpapi.Surface` and
+  `httpapi.Client`.
+  - Wired `--bindings`, `--capnp-max-bytes`, `--capnp-traversal-words`,
+  and `http-capnp-probe` into `packages/core-go/cmd/fixture`.
+
+  ## Verification
+
+  - `go test ./remote ./httpapi ./capnpapi` & `go build ./cmd/fixture`
+  (PASS)
+  - `moon run lint` (PASS)
+
+  Refs: ACID-257
+
+### Fixes
+
+- preserve pipelined batch order across async beforeAck ([#530](https://github.com/Hebilicious/acidcat/pull/530), [`203a31a`](https://github.com/Hebilicious/acidcat/commit/203a31aa0e3ea81bc429a5b05a27c46f0204414e))
+
+  ## Summary
+  - Push all decoded occurrences of an `EventSink.occurrences` batch
+  synchronously into `CapnpClient`'s subscription queue before awaiting
+  `hooks.beforeAck`, so pipelined batches and trailing `EventSink.end`
+  calls cannot interleave or overtake remaining items in an earlier batch.
+  - Size the Go test fixture watcher channel to
+  `facts.CapnpEventBufferLimitDefault` (256) instead of 64 so the
+  160-signal batch burst in `conform/capnp.ts` cannot drop signals under
+  CPU contention.
+  - Add a deterministic regression test in
+  `packages/shared-ts/test/capnp-occurrence.test.ts` covering pipelined
+  multi-item batches plus trailing `end` across a pending `beforeAck` hook
+  (reproduced `['0', '2']` on parent `d93eee6a`, passes `['0', '1', '2',
+  '3']` on head).
+
+  ## Verification
+  - `moon run shared-ts:test core-suite:capnp-interop lint typecheck`:
+  PASS (30/30 `shared-ts`, 4-core `capnp-interop`, 0 Oxlint diagnostics on
+  552 files)
+  - `go test -race ./cmd/fixture ./capnpapi`: PASS
+  - Independent Codex review (`gpt-6.3-astra`): PASS+NOTES (resolved minor
+  fixture duplication in `capnp-occurrence.test.ts`)
+
+  Refs: ACID-251
+
 ## [0.18.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.17.0...packages/core-go/v0.18.0) (2026-12-18)
 
 
