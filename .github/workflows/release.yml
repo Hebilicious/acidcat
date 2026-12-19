@@ -5,6 +5,7 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,17 +26,74 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Publish tags and GitHub Releases
+      - name: Install kazix
         uses: Hebilicious/kazix@f72178be3c1cf5c406a22b34dc485ad7d4171af4 # v0.6.0
         with:
           version: "0.6.0"
-          command: github release
-          oidc-url: https://kazix-app.hebilicious.workers.dev
+          command: --version
+
+      - name: Exchange OIDC JWT for kazix-app token
+        id: app
+        shell: bash
+        env:
+          OIDC_URL: https://kazix-app.hebilicious.workers.dev
+          OIDC_AUDIENCE: kazix-app
+        run: |
+          set -euo pipefail
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "id-token: write permission is required for kazix-app OIDC token exchange" >&2
+            exit 1
+          fi
+          case "$ACTIONS_ID_TOKEN_REQUEST_URL" in
+            *\?*) sep="&" ;;
+            *) sep="?" ;;
+          esac
+          oidc_jwt="$(
+            curl -fsSL \
+              -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=${OIDC_AUDIENCE}" \
+              | jq -r '.value // empty'
+          )"
+          if [ -z "$oidc_jwt" ]; then
+            echo "Failed to acquire GitHub Actions OIDC token" >&2
+            exit 1
+          fi
+          echo "::add-mask::${oidc_jwt}"
+          minted="$(
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${oidc_jwt}" \
+              -H "Content-Type: application/json" \
+              -d "{\"repository\":\"${GITHUB_REPOSITORY}\"}" \
+              "${OIDC_URL%/}/token" \
+              | jq -r '.token // empty'
+          )"
+          if [ -z "$minted" ]; then
+            echo "kazix-app /token exchange returned no token" >&2
+            exit 1
+          fi
+          echo "::add-mask::${minted}"
+          echo "token=${minted}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish tags and GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          if ! kazix github release; then
+            echo "::group::Token scope diagnostics"
+            gh api /installation/repositories --jq '[.repositories[].full_name]' || true
+            curl -sSI \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}" \
+              | grep -iE '^(http/|x-accepted-github-permissions|x-oauth-scopes|x-github-request-id)' || true
+            echo "::endgroup::"
+            exit 1
+          fi
 
       - name: Create or update release pull request
-        uses: Hebilicious/kazix@f72178be3c1cf5c406a22b34dc485ad7d4171af4 # v0.6.0
-        with:
-          version: "0.6.0"
-          command: ci release-pr
-          base: main
-          oidc-url: https://kazix-app.hebilicious.workers.dev
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: kazix ci release-pr --base main
