@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.51.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.50.0...@acid-cat/spec-ts@0.51.0) (2026-12-19)
+
+### Features
+
+- add binary Cap'n Proto spec, model facts, and TS/Effect cores ([#533](https://github.com/Hebilicious/acidcat/pull/533), [`1d82012`](https://github.com/Hebilicious/acidcat/commit/1d82012e85cf85182bb5f2aa1b4569f7507337c1))
+
+  ## Summary
+
+  Layer 1 of the HTTP binary Cap'n Proto stack:
+
+  - **Spec & Model:** Added `Binary Cap'n Proto payloads` in
+  `spec/surfaces/http.md`, updated `spec/surfaces/README.md`, and added
+  `HTTP_CAPNP_MEDIA_TYPE`, `HTTP_VERDICT_HEADER`, and `X-AcidCat-Verdict`
+  (in `CORS_CREDENTIAL_HEADERS`) via `model/facts.qnt` + `moon run
+  model:generate`.
+  - **TypeScript & Effect cores:** Added RFC 9110 `Accept` negotiation in
+  `spec-ts`, shared zero-`capnp-es` HTTP codec helpers and `admittedHttp`
+  screening in `shared-ts`, `httpCapnpCodec` (`@acid-cat/core-ts/capnp`) +
+  `httpHandler`/`httpClient` support in `core-ts`, and `Capnp.httpCodec`
+  (`@acid-cat/core-effect/Capnp`) +
+  `Http.toWebHandler`/`Http.handle`/`Http.client` support in
+  `core-effect`.
+
+  ## Verification
+
+  - `moon run lint model:check npm-bundles spec-ts:typecheck
+  shared-ts:typecheck core-ts:typecheck core-effect:typecheck
+  cli:typecheck` (PASS)
+  - `cargo check --manifest-path packages/core-rust/Cargo.toml --locked` &
+  `go test ./internal/facts ./httpapi -run TestHTTP` (PASS)
+
+  Refs: ACID-254
+
 ## [0.50.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.49.0...@acid-cat/spec-ts@0.50.0) (2026-12-18)
 
 

@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.51.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.50.0...@acid-cat/capnp-ts@0.51.0) (2026-12-19)
+
 ## [0.50.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/capnp-ts@0.49.0...@acid-cat/capnp-ts@0.50.0) (2026-12-18)
 
 
