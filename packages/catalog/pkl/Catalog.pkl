@@ -157,6 +157,9 @@ class Target {
 
 /// The options of the command line of a target (spec/surfaces/cli.md#aliases).
 class CliOptions {
+  /// How top-level input property names map to CLI flag names (spec/surfaces/cli.md#commands).
+  flagCase: ("exact"|"kebab"|"any")?
+
   preferredViews: Mapping<Id, Listing<ViewName>(!isEmpty, isDistinct)>
 
   /// The aliases, by name.

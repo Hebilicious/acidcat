@@ -126,15 +126,21 @@ func (c *Catalog) viewProblems(id string, cap Capability) []string {
 
 func (c *Catalog) preferenceProblems(t named[Target]) []string {
 	cli, _ := t.value.Options["cli"].(Schema)
+	var problems []string
+	if rawFlagCase, present := cli["flagCase"]; present {
+		fc, ok := rawFlagCase.(string)
+		if !ok || !slices.Contains(t.value.Surfaces, "cli") || (fc != "exact" && fc != "kebab" && fc != "any") {
+			problems = append(problems, fmt.Sprintf("target %s has invalid flagCase", t.name))
+		}
+	}
 	raw, present := cli["preferredViews"]
 	if !present {
-		return nil
+		return problems
 	}
 	choices, ok := raw.(Schema)
 	if !ok || !slices.Contains(t.value.Surfaces, "cli") {
-		return []string{fmt.Sprintf("target %s has invalid preferredViews", t.name)}
+		return append(problems, fmt.Sprintf("target %s has invalid preferredViews", t.name))
 	}
-	var problems []string
 	for _, id := range sortedKeys(choices) {
 		var views map[string]OutputView
 		for _, entry := range c.capabilities {

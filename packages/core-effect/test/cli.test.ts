@@ -110,9 +110,9 @@ describe("the command line of an application", () => {
     assert.deepEqual([value.code, JSON.parse(value.stdout)], [0, { text: "--" }]);
   });
 
-  test("the help lists the aliases, and a flag alias with --help gives the usage of the alias", async (t) => {
+  test("the help lists the aliases concisely, and a flag alias with --help gives the help of the alias", async (t) => {
     const [help, helloHelp] = await Promise.all([cli(t, "--help"), cli(t, "--hello", "--help")]);
-    assert.match(help.stdout, /\nALIASES\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}check <path> \[--strict\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}fmt <items>\.\.\.\n {2}format <text> \[--check\] \[--path <string>\]\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[--cursor <string>\] \[--limit <integer>\] \[--where <filter>\.\.\.\]\n {2}pick <fast\|slow> \[<label>\][^\n]*\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}read <text> \[--data <json>\]\n {2}release --key <string>\n {2}review \[<label>\][^\n]*\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\][^\n]*\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}ticks-to <count> \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n$/);
+    assert.match(help.stdout, /\nALIASES\n {2}--hello\n {2}broken-ticks \[flags\]\n {2}check <path> \[flags\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[flags\]\n {2}fixture \[flags\]\n {2}fmt <items>\.\.\.\n {2}format <text> \[flags\]\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[flags\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[flags\]\n {2}pick <fast\|slow> \[<label>\] \[flags\]\n {2}quick \[flags\]\n {2}raw '<json>'\n {2}read <text> \[flags\]\n {2}release --key <string>\n {2}review \[<label>\] \[flags\]\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\] \[flags\]\n {2}ticks \[flags\]\n {2}ticks-to <count> \[flags\]\n$/);
     assert.doesNotMatch(help.stdout, /alias --hello/);
     assert.equal(helloHelp.stdout, "Usage: fixture --hello\n\nReturn the input text.\n");
   });
@@ -160,12 +160,12 @@ describe("the command line of an application", () => {
   });
 });
 
-const runInProcess = (app: App.App<never>, ...args: string[]) =>
+const runInProcessWith = (app: App.App<never>, output: Cli.Output | undefined, ...args: string[]) =>
   Effect.gen(function* () {
     const stdout: string[] = [];
     const before = process.exitCode;
     process.exitCode = 0;
-    yield* Cli.run(app, { name: "probe", version: "0.0.0" }).pipe(
+    yield* Cli.run(app, { name: "probe", version: "0.0.0", ...(output === undefined ? {} : { output }) }).pipe(
       Effect.provideService(Console.Console, { ...console, log: (text: string) => stdout.push(text) }),
       Effect.provide(Layer.provideMerge(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => ({ ...stdio, args: Effect.succeed(args) }))), NodeServices.layer)),
     );
@@ -173,6 +173,8 @@ const runInProcess = (app: App.App<never>, ...args: string[]) =>
     process.exitCode = before;
     return { code, stdout: stdout.join("\n") };
   });
+
+const runInProcess = (app: App.App<never>, ...args: string[]) => runInProcessWith(app, undefined, ...args);
 
 test("the description of the command line is the option, else the description of the application, else its title", () => {
   const options = { name: "fixture", version: "0.0.0" };
@@ -268,4 +270,97 @@ test("the path of a capability must not be the start of the path of another capa
   assert.throws(() => Cli.command(appOf("aircon.status", "aircon.status.get"), options), /The command aircon status is also the start of the command aircon status get/);
   assert.throws(() => Cli.command(appOf("aircon.status.get", "aircon"), options), /The command aircon is also the start of the command aircon status get/);
   assert.doesNotThrow(() => Cli.command(appOf("aircon.status.get", "aircon.statusbar.get", "aircon.power.set"), options));
+});
+
+test("root --help hides watch when the target has no events, while watch of an unknown event still exits with 2", async () => {
+  const ping = Capability.make({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => Effect.succeed(null) });
+  const app = App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [ping] });
+  const help = await Effect.runPromise(runInProcess(app, "--help"));
+  assert.equal(help.code, 0);
+  assert.doesNotMatch(help.stdout, /\bwatch\b/);
+  const unknown = await Effect.runPromise(runInProcess(app, "watch", "probe.missing"));
+  assert.equal(unknown.code, 2);
+});
+
+test("flagCase exact keeps verbatim names while kebab converts camelCase/snake_case and validates collisions", async () => {
+  const options = { name: "probe", version: "0.0.0" };
+  const Input = Schema.Struct({ retryAfterSeconds: Schema.optionalKey(Schema.Int), snake_case: Schema.optionalKey(Schema.String) });
+  const ping = Capability.make({
+    id: "probe.ping",
+    description: "Ping.",
+    audience: ["cli"],
+    input: Input,
+    output: Input,
+    run: (input) => Effect.succeed(input),
+  });
+  const exactApp = App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [ping] });
+  const exactOk = await Effect.runPromise(runInProcess(exactApp, "probe", "ping", "--retryAfterSeconds", "5", "--snake_case", "ok"));
+  assert.deepEqual(exactOk, { code: 0, stdout: JSON.stringify({ retryAfterSeconds: 5, snake_case: "ok" }) });
+
+  const kebabApp = App.make({ targets: { cli: { surfaces: ["cli"], options: { cli: { flagCase: "kebab" } } } }, capabilities: [ping] });
+  const kebabOk = await Effect.runPromise(runInProcess(kebabApp, "probe", "ping", "--retry-after-seconds", "5", "--snake-case", "ok"));
+  assert.deepEqual(kebabOk, { code: 0, stdout: JSON.stringify({ retryAfterSeconds: 5, snake_case: "ok" }) });
+  const kebabReject = await Effect.runPromise(runInProcess(kebabApp, "probe", "ping", "--retryAfterSeconds", "5"));
+  assert.deepEqual(kebabReject, { code: 3, stdout: "" });
+
+  const badProp = Capability.make({
+    id: "probe.bad",
+    description: "Bad prop.",
+    audience: ["cli"],
+    input: Schema.Struct({ _leading: Schema.String }),
+    run: () => Effect.succeed(null),
+  });
+  assert.throws(
+    () => Cli.command(App.make({ targets: { cli: { surfaces: ["cli"], options: { cli: { flagCase: "kebab" } } } }, capabilities: [badProp] }), options),
+    /_leading.*not a valid flag name/,
+  );
+  const colliding = Capability.make({
+    id: "probe.collide",
+    description: "Colliding props.",
+    audience: ["cli"],
+    input: Schema.Struct({ maxAge: Schema.optionalKey(Schema.Int), max_age: Schema.optionalKey(Schema.Int) }),
+    run: () => Effect.succeed(null),
+  });
+  assert.throws(
+    () => Cli.command(App.make({ targets: { cli: { surfaces: ["cli"], options: { cli: { flagCase: "kebab" } } } }, capabilities: [colliding] }), options),
+    /both give the CLI flag --max-age/,
+  );
+});
+
+test("App.formatFailure shares failure formatting across capabilities, respects per-capability overrides, and validates startup errors", async () => {
+  const Offline = Schema.TaggedStruct("Offline", { since: Schema.optionalKey(Schema.String) });
+  const Unused = Schema.TaggedStruct("Unused", {});
+  const first = Capability.make({
+    id: "probe.first",
+    description: "First.",
+    audience: ["cli"],
+    failures: [Offline],
+    run: () => Effect.fail(Offline.make({ since: "10:00" })),
+  });
+  const second = Capability.make({
+    id: "probe.second",
+    description: "Second.",
+    audience: ["cli"],
+    failures: [Offline],
+    run: () => Effect.fail(Offline.make({ since: "11:00" })),
+  });
+  const app = App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [first, second] });
+  const shared = App.formatFailure(Offline, ({ since }, ui) => `${ui.error("shared-offline")} ${since ?? ""}`);
+  const runHuman = (formats: readonly App.Format[], ...args: string[]) =>
+    Effect.runPromise(runInProcessWith(app, { flags: [{ names: ["--human"], form: "human" }], formats }, "--human", ...args));
+
+  const formats = [
+    shared,
+    App.format(second, { failures: { Offline: ({ since }) => `override-offline ${since ?? ""}` } }),
+  ];
+  assert.deepEqual(await runHuman(formats, "probe", "first"), { code: 1, stdout: "shared-offline 10:00" });
+  assert.deepEqual(await runHuman(formats, "probe", "second"), { code: 1, stdout: "override-offline 11:00" });
+  assert.throws(
+    () => Cli.command(app, { name: "probe", version: "0.0.0", output: { formats: [shared, shared] } }),
+    /two failure formats for Offline/,
+  );
+  assert.throws(
+    () => Cli.command(app, { name: "probe", version: "0.0.0", output: { formats: [App.formatFailure(Unused, () => "unused")] } }),
+    /failure format of Unused.*not in the target/,
+  );
 });

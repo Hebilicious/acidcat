@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 
-import { capabilitiesFor, cliFormat, defineApp, fail, forwardRest, httpHandler, memoryAttachmentStore, ok, runMcpStdio } from "@acid-cat/core-ts";
+import { capabilitiesFor, cliFailureFormat, cliFormat, defineApp, fail, forwardRest, httpHandler, memoryAttachmentStore, ok, runMcpStdio } from "@acid-cat/core-ts";
 import type { App, CliOutput, CliUi, Provider } from "@acid-cat/core-ts";
 import { httpCapnpCodec, parseCapnpBindings } from "@acid-cat/core-ts/capnp";
 import { readSkill, serveUntilCancelled } from "@acid-cat/core-ts/node";
@@ -135,10 +135,8 @@ export const output: CliOutput = {
     { names: ["--json"], form: "json" },
   ],
   formats: [
-    cliFormat(statusGet, {
-      value: statusText,
-      failures: { Offline: ({ since }, ui) => `${ui.error("offline")}${since === undefined ? "" : ` since ${since}`}` },
-    }),
+    cliFormat(statusGet, statusText),
+    cliFailureFormat("Offline", catalog.FailureOffline, ({ since }, ui) => `${ui.error("offline")}${since === undefined ? "" : ` since ${since}`}`),
     cliFormat(statusChanged, statusText),
   ],
 };

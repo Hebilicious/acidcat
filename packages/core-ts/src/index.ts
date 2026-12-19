@@ -58,7 +58,7 @@ export { isRefusal, refuse } from "./context.ts";
 export type { ContextOption, Refusal, ResponseDecoration, ResponseHook } from "./context.ts";
 export { main as cliMain, runCli } from "./cli.ts";
 export type { CliAttachmentFile, CliIo, CliOptions } from "./cli.ts";
-export { cliFormat } from "./cli-human.ts";
+export { cliFailureFormat, cliFormat } from "./cli-human.ts";
 export type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliRender, CliUi } from "./cli-human.ts";
 export { httpClient } from "./http-client.ts";
 export type { HttpClient, HttpClientHeaders, HttpClientOptions, HttpClientResponse, HttpClientWebSocket, HttpEventTransport, HttpSubscribeOptions, WebSocketFactory } from "./http-client.ts";

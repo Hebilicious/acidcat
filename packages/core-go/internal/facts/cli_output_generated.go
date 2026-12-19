@@ -29,20 +29,24 @@ var ReservedFlags = []ReservedFlag{
 const InvalidInputExitCode = 3
 
 const (
-	NoNameMessage               = "An output flag has no name."
-	BadNameMessage              = "The output flag {name} is not a valid name. Give --<word> or -<letter or digit>."
-	SameAsOutputFlagMessage     = "The output flag {name} has the same name as another output flag."
-	SameAsOtherMessage          = "The output flag {name} has the same name as {other}."
-	NoValuesMessage             = "The output flag {name} has no values."
-	BadValueMessage             = "The option {name} must be {values}."
-	SwitchHelpMessage           = "{names}  Write {form}."
-	ValuesHelpMessage           = "{names} <{values}>  The form of the output: {meanings}."
-	MeaningMessage              = "{value} is {form}"
-	TwoStandardInputsMessage    = "Only one value can come from standard input."
-	StandardInputNotTextMessage = "Standard input is not UTF-8 text."
-	GenericCommandMessage       = "The command {command} has the same name as a command of the command line."
-	SharedPrefixMessage         = "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands."
-	ResumePropertyMessage       = "The input of the event {id} has a property {flag}, which is a flag of watch."
+	NoNameMessage                = "An output flag has no name."
+	BadNameMessage               = "The output flag {name} is not a valid name. Give --<word> or -<letter or digit>."
+	SameAsOutputFlagMessage      = "The output flag {name} has the same name as another output flag."
+	SameAsOtherMessage           = "The output flag {name} has the same name as {other}."
+	NoValuesMessage              = "The output flag {name} has no values."
+	BadValueMessage              = "The option {name} must be {values}."
+	SwitchHelpMessage            = "{names}  Write {form}."
+	ValuesHelpMessage            = "{names} <{values}>  The form of the output: {meanings}."
+	MeaningMessage               = "{value} is {form}"
+	TwoStandardInputsMessage     = "Only one value can come from standard input."
+	StandardInputNotTextMessage  = "Standard input is not UTF-8 text."
+	GenericCommandMessage        = "The command {command} has the same name as a command of the command line."
+	SharedPrefixMessage          = "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands."
+	ResumePropertyMessage        = "The input of the event {id} has a property {flag}, which is a flag of watch."
+	BadFlagNameMessage           = "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name."
+	DuplicateFlagNameMessage     = "The input properties {first} and {second} of {id} both give the CLI flag --{flag}."
+	BadFlagCaseMessage           = "{where}: options.cli.flagCase must be exact, kebab or any"
+	DuplicateFlagSpellingMessage = "The flag --{flag} was given with two spellings: --{first} and --{second}."
 )
 
 const (

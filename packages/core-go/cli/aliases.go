@@ -423,7 +423,7 @@ func checkAliases(catalog map[string]any, target string) aliasesResult {
 			"name":  fallback.name,
 		}))
 	}
-	flags := aliasFlagNames(catalog, fallback)
+	flags := aliasFlagNames(catalog, fallback, flagCaseOf(catalog, target))
 	for _, reserved := range facts.ProgramFlags {
 		trimmed := strings.TrimPrefix(reserved, "--")
 		if slices.Contains(flags, trimmed) {

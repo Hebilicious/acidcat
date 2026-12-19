@@ -45,15 +45,15 @@ export const aliasArguments = <Input extends AnySchema>(
 export const aliasDefault = <Input extends AnySchema>(of: Aliased<Input>, input?: NoInfer<Partial<Input["Encoded"]>>): Alias => aliasOf(of, input, true);
 
 /**
- * How the command line writes the outcomes of a capability, or the occurrences of an event, for a person. Make it with
- * `App.format`, and give it in the `formats` of the command line.
+ * How the command line writes the outcomes of a capability, the occurrences of an event, or a shared failure tag for a
+ * person. Make it with `App.format` or `App.formatFailure`, and give it in the `formats` of the command line.
  */
 export interface Format {
-  readonly member: "capability" | "event";
+  readonly member: "capability" | "event" | "failure";
   readonly id: string;
-  /** The output schema of the capability, or the payload schema of the event. */
+  /** The output schema of the capability, the payload schema of the event, or the failure schema. */
   readonly schema?: AnySchema | undefined;
-  /** The formatter of the value of the capability, or of the payload of the event. */
+  /** The formatter of the value of the capability, the payload of the event, or the failure. */
   readonly value?: ((value: unknown, ui: Ui) => string) | undefined;
   readonly failureSchemas?: readonly AnySchema[] | undefined;
   readonly failures?: { readonly [tag: string]: ((failure: unknown, ui: Ui) => string) | undefined } | undefined;
@@ -100,6 +100,20 @@ export function format(of: Formatted<AnySchema, AnySchema> | FormattedEvent<AnyS
     if (!tags.includes(tag)) throw new Error(`The capability ${of.id} has no failure ${tag}.`);
   }
   return { member: "capability", id: of.id, schema: of.output, value, failureSchemas: of.failures, failures };
+}
+
+/**
+ * A shared formatter for a declared failure tag across all capabilities in the target. Per-capability failure
+ * formatters in `App.format` take precedence over this shared formatter.
+ */
+export function formatFailure<Failure extends AnySchema>(
+  failure: Failure,
+  format: (failure: Failure["Type"], ui: Ui) => string,
+): Format;
+export function formatFailure(failure: AnySchema, format: (failure: unknown, ui: Ui) => string): Format {
+  const tag = failureTag(failure);
+  if (tag === undefined) throw new Error("Each shared failure format must take a failure schema with a string _tag literal.");
+  return { member: "failure", id: tag, schema: failure, value: format };
 }
 
 export interface Target {

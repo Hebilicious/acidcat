@@ -415,6 +415,9 @@ $ node cli.ts aircon power set --help
 Usage: home aircon power set --on
 
 Turn the unit on or off.
+
+Flags:
+  --on
 ```
 
 </TabItem>
@@ -436,6 +439,9 @@ $ node cli.ts aircon power set --help
 Usage: home aircon power set --on
 
 Turn the unit on or off.
+
+Flags:
+  --on
 ```
 
 </TabItem>
@@ -459,6 +465,9 @@ $ cargo run -q --bin home -- aircon power set --help
 Usage: home aircon power set --on
 
 Turn the unit on or off.
+
+Flags:
+  --on
 ```
 
 </TabItem>
@@ -483,6 +492,9 @@ $ go run ./cmd/home -- aircon power set --help
 Usage: home aircon power set --on
 
 Turn the unit on or off.
+
+Flags:
+  --on
 ```
 
 </TabItem>

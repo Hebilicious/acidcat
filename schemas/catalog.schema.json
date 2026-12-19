@@ -121,6 +121,11 @@
       "description": "The settings of the CLI surface. See spec/surfaces/cli.md#aliases.",
       "type": "object",
       "properties": {
+        "flagCase": {
+          "description": "How top-level input property names map to CLI flag names. See spec/surfaces/cli.md#commands.",
+          "type": "string",
+          "enum": ["exact", "kebab", "any"]
+        },
         "preferredViews": {
           "type": "object",
           "additionalProperties": {

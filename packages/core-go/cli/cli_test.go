@@ -146,3 +146,190 @@ func TestCLIHumanFormatsAndAliasesBuilder(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIFlagCaseModesAndValidation(t *testing.T) {
+	type copyInput struct {
+		FromPath  string `json:"fromPath"`
+		ToPath    string `json:"toPath"`
+		SnakeName string `json:"snake_name,omitempty"`
+	}
+	copyCap := acidcat.NewCapability[struct{}, copyInput, copyInput, acidcat.NoFailure](
+		"files.copy", "Copy a file.",
+	).Audience("cli").Run(func(_ context.Context, in copyInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (copyInput, error) {
+		return in, nil
+	})
+	exactApp, err := acidcat.NewApp[struct{}]().
+		Target("cli", "cli").
+		Capability(copyCap).
+		Build()
+	if err != nil {
+		t.Fatalf("build exact app: %v", err)
+	}
+	var out []string
+	code, prob := cli.RunCLI(exactApp, struct{}{}, cli.NewCLIOptions("files", "1.0.0"), []string{"files", "copy", "--fromPath", "a", "--toPath", "b", "--snake_name", "s"}, &cli.CLIIO{
+		Stdout: func(s string) { out = append(out, s) },
+		Stderr: func(string) {},
+		Write:  func(string) {},
+		Ctx:    context.Background(),
+	})
+	if prob != "" || code != cli.ExitValue || strings.Join(out, "\n") != `{"fromPath":"a","snake_name":"s","toPath":"b"}` {
+		t.Fatalf("exact mode: code=%d prob=%q out=%q", code, prob, out)
+	}
+
+	kebabApp, err := acidcat.NewApp[struct{}]().
+		TargetWith("cli", acidcat.Target{
+			Surfaces: []string{"cli"},
+			Options:  map[string]any{"cli": map[string]any{"flagCase": "kebab"}},
+		}).
+		Capability(copyCap).
+		Build()
+	if err != nil {
+		t.Fatalf("build kebab app: %v", err)
+	}
+	out = nil
+	code, prob = cli.RunCLI(kebabApp, struct{}{}, cli.NewCLIOptions("files", "1.0.0"), []string{"files", "copy", "--from-path", "a", "--to-path", "b", "--snake-name", "s"}, &cli.CLIIO{
+		Stdout: func(s string) { out = append(out, s) },
+		Stderr: func(string) {},
+		Write:  func(string) {},
+		Ctx:    context.Background(),
+	})
+	if prob != "" || code != cli.ExitValue || strings.Join(out, "\n") != `{"fromPath":"a","snake_name":"s","toPath":"b"}` {
+		t.Fatalf("kebab mode: code=%d prob=%q out=%q", code, prob, out)
+	}
+	out = nil
+	code, prob = cli.RunCLI(kebabApp, struct{}{}, cli.NewCLIOptions("files", "1.0.0"), []string{"files", "copy", "--fromPath", "a", "--to-path", "b"}, &cli.CLIIO{
+		Stdout: func(s string) { out = append(out, s) },
+		Stderr: func(string) {},
+		Write:  func(string) {},
+		Ctx:    context.Background(),
+	})
+	if prob != "" || code != cli.ExitInvalidInput || len(out) != 0 {
+		t.Fatalf("kebab rejects camelCase: code=%d prob=%q out=%q", code, prob, out)
+	}
+
+	type badInput struct {
+		MaxAge  int `json:"maxAge,omitempty"`
+		MaxAge2 int `json:"max_age,omitempty"`
+	}
+	badCap := acidcat.NewCapability[struct{}, badInput, acidcat.NoOutput, acidcat.NoFailure](
+		"bad.collide", "Collide.",
+	).Audience("cli").Run(func(_ context.Context, _ badInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+		return acidcat.NoOutput{}, nil
+	})
+	badApp, err := acidcat.NewApp[struct{}]().
+		TargetWith("cli", acidcat.Target{
+			Surfaces: []string{"cli"},
+			Options:  map[string]any{"cli": map[string]any{"flagCase": "kebab"}},
+		}).
+		Capability(badCap).
+		Build()
+	if err != nil {
+		t.Fatalf("build bad app: %v", err)
+	}
+	_, prob = cli.RunCLI(badApp, struct{}{}, cli.NewCLIOptions("bad", "1.0.0"), []string{"list"}, &cli.CLIIO{
+		Stdout: func(string) {},
+		Stderr: func(string) {},
+		Write:  func(string) {},
+		Ctx:    context.Background(),
+	})
+	if !strings.Contains(prob, "both give the CLI flag --max-age") {
+		t.Fatalf("expected duplicate flag error, got %q", prob)
+	}
+
+	type reservedInput struct {
+		Help    bool   `json:"Help,omitempty"`
+		Version string `json:"Version,omitempty"`
+	}
+	reservedCap := acidcat.NewCapability[struct{}, reservedInput, acidcat.NoOutput, acidcat.NoFailure](
+		"bad.reserved", "Reserved.",
+	).Audience("cli").Run(func(_ context.Context, _ reservedInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+		return acidcat.NoOutput{}, nil
+	})
+	for _, flagCase := range []string{"kebab", "any"} {
+		reservedApp, err := acidcat.NewApp[struct{}]().
+			TargetWith("cli", acidcat.Target{
+				Surfaces: []string{"cli"},
+				Options:  map[string]any{"cli": map[string]any{"flagCase": flagCase}},
+			}).
+			Capability(reservedCap).
+			Build()
+		if err != nil {
+			t.Fatalf("build reserved app (%s): %v", flagCase, err)
+		}
+		_, prob = cli.RunCLI(reservedApp, struct{}{}, cli.NewCLIOptions("bad", "1.0.0"), []string{"list"}, &cli.CLIIO{
+			Stdout: func(string) {},
+			Stderr: func(string) {},
+			Write:  func(string) {},
+			Ctx:    context.Background(),
+		})
+		if !strings.Contains(prob, "gives the CLI flag --help, which is a reserved flag") ||
+			!strings.Contains(prob, "gives the CLI flag --version, which is a reserved flag") {
+			t.Fatalf("flagCase=%s: expected reserved flag errors, got %q", flagCase, prob)
+		}
+	}
+}
+
+func TestSharedFailureTagFormats(t *testing.T) {
+	type offlineFailure struct {
+		Tag   string `json:"_tag"`
+		Since string `json:"since,omitempty"`
+	}
+	offlineSchema := map[string]any{
+		"type":       "object",
+		"required":   []any{"_tag"},
+		"properties": map[string]any{"_tag": map[string]any{"const": "Offline"}, "since": map[string]any{"type": "string"}},
+	}
+	first := acidcat.NewCapability[struct{}, acidcat.NoInput, acidcat.NoOutput, offlineFailure](
+		"probe.first", "First.",
+	).Audience("cli").FailureSchemas(map[string]map[string]any{"Offline": offlineSchema}).Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, offlineFailure]) (acidcat.NoOutput, error) {
+		return acidcat.NoOutput{}, acidcat.Fail(offlineFailure{Tag: "Offline", Since: "10:00"})
+	})
+	second := acidcat.NewCapability[struct{}, acidcat.NoInput, acidcat.NoOutput, offlineFailure](
+		"probe.second", "Second.",
+	).Audience("cli").FailureSchemas(map[string]map[string]any{"Offline": offlineSchema}).Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, offlineFailure]) (acidcat.NoOutput, error) {
+		return acidcat.NoOutput{}, acidcat.Fail(offlineFailure{Tag: "Offline", Since: "11:00"})
+	})
+	app, err := acidcat.NewApp[struct{}]().Target("cli", "cli").Capability(first).Capability(second).Build()
+	if err != nil {
+		t.Fatalf("build app: %v", err)
+	}
+
+	formats := cli.NewCLIFormats()
+	cli.FormatFailureTag(formats, "Offline", func(f offlineFailure, _ *cli.CLIUI) string {
+		return "shared-offline " + f.Since
+	})
+	cli.FormatFailure(formats, "probe.second", func(f offlineFailure, _ *cli.CLIUI) string {
+		return "override-offline " + f.Since
+	})
+	runWith := func(f *cli.CLIFormats, args ...string) (int, string, string) {
+		var out []string
+		opts := cli.NewCLIOptions("probe", "1.0.0").WithOutput(cli.NewCLIOutput().Switch([]string{"--human"}, cli.OutputFormHuman).Formats(f))
+		code, prob := cli.RunCLI(app, struct{}{}, opts, append([]string{"--human"}, args...), &cli.CLIIO{
+			Stdout: func(s string) { out = append(out, s) },
+			Stderr: func(string) {},
+			Write:  func(string) {},
+			Ctx:    context.Background(),
+		})
+		return code, strings.Join(out, "\n"), prob
+	}
+
+	if code, out, prob := runWith(formats, "probe", "first"); prob != "" || code != cli.ExitFailure || out != "shared-offline 10:00" {
+		t.Fatalf("shared failure: code=%d prob=%q out=%q", code, prob, out)
+	}
+	if code, out, prob := runWith(formats, "probe", "second"); prob != "" || code != cli.ExitFailure || out != "override-offline 11:00" {
+		t.Fatalf("override failure: code=%d prob=%q out=%q", code, prob, out)
+	}
+
+	dup := cli.NewCLIFormats()
+	cli.FormatFailureTag(dup, "Offline", func(offlineFailure, *cli.CLIUI) string { return "a" })
+	cli.FormatFailureTag(dup, "Offline", func(offlineFailure, *cli.CLIUI) string { return "b" })
+	if _, _, prob := runWith(dup, "probe", "first"); !strings.Contains(prob, "two formats for the failure of Offline") {
+		t.Fatalf("expected duplicate failure tag error, got %q", prob)
+	}
+
+	unknown := cli.NewCLIFormats()
+	cli.FormatFailureTag(unknown, "Unused", func(offlineFailure, *cli.CLIUI) string { return "x" })
+	if _, _, prob := runWith(unknown, "probe", "first"); !strings.Contains(prob, "format for Unused, which is not a failure") {
+		t.Fatalf("expected unknown failure tag error, got %q", prob)
+	}
+}

@@ -384,7 +384,7 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 
 	formats := cli.NewCLIFormats()
 	cli.FormatCapability(formats, "aircon.status.get", statusText)
-	cli.FormatFailure(formats, "aircon.status.get", func(f catalog.Offline, ui *cli.CLIUI) string {
+	cli.FormatFailureTag(formats, "Offline", func(f catalog.Offline, ui *cli.CLIUI) string {
 		since := ""
 		if f.Since != nil {
 			since = " since " + *f.Since

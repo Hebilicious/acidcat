@@ -402,16 +402,13 @@ fn aircon_app() -> (App<Unit>, CliOutput) {
         .switch(["--json"], OutputForm::Json);
     let formats = CliFormats::new()
         .capability(&status_get, status_text)
-        .failure(
-            &status_get,
-            |FailureOffline::Offline(Offline { since }): &FailureOffline, ui| {
-                let since = since
-                    .as_ref()
-                    .map(|since| format!(" since {since}"))
-                    .unwrap_or_default();
-                format!("{}{since}", ui.error("offline"))
-            },
-        )
+        .failure_tag("Offline", |Offline { since }: &Offline, ui| {
+            let since = since
+                .as_ref()
+                .map(|since| format!(" since {since}"))
+                .unwrap_or_default();
+            format!("{}{since}", ui.error("offline"))
+        })
         .event(&status_changed, status_text);
 
     let app = catalog::application()

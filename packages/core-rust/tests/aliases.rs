@@ -79,7 +79,7 @@ fn the_help_lists_the_aliases() {
     let (_, help) = fixture_cli(&["--help"]);
     assert!(
         help.ends_with(
-            "\nAliases:\n  --hello\n  broken-ticks [--cursor <string>] [--max-age-ms <integer>]\n  check <path> [--strict]\n  echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]\n  fixed-note [--loud]\n  fixture [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]\n  fmt <items>...\n  format <text> [--check] [--path <string>]\n  held-keys\n  notes '<json>'\n  notes add --text <string> [--loud]\n  notes loud --text <string>\n  page <text>\n  pages --count <integer> [--cursor <string>] [--limit <integer>] [--where <filter>...]\n  pick <fast|slow> [<label>] [--count <integer>] [--extra <json>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]\n  quick [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]\n  raw '<json>'\n  read <text> [--data <json>]\n  release --key <string>\n  review [<label>] [--count <integer>] [--extra <json>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]\n  review record <text>\n  say --text <string>\n  shout hello\n  steps [<steps>...] [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--tags <string>...] [--verbose]\n  ticks [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]\n  ticks-to <count> [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]\n"
+            "\nAliases:\n  --hello\n  broken-ticks [flags]\n  check <path> [flags]\n  echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]\n  fixed-note [flags]\n  fixture [flags]\n  fmt <items>...\n  format <text> [flags]\n  held-keys\n  notes '<json>'\n  notes add --text <string> [flags]\n  notes loud --text <string>\n  page <text>\n  pages --count <integer> [flags]\n  pick <fast|slow> [<label>] [flags]\n  quick [flags]\n  raw '<json>'\n  read <text> [flags]\n  release --key <string>\n  review [<label>] [flags]\n  review record <text>\n  say --text <string>\n  shout hello\n  steps [<steps>...] [flags]\n  ticks [flags]\n  ticks-to <count> [flags]\n"
         ),
         "{help}"
     );
@@ -207,5 +207,255 @@ fn a_property_of_the_fixed_input_that_is_none_stays_a_flag_of_the_alias() {
     assert_eq!(
         app.catalog()["targets"]["cli"]["options"]["cli"]["aliases"]["shout"],
         json!({ "capability": "probe.note", "input": { "loud": true } })
+    );
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct CopyPaths {
+    #[serde(rename = "fromPath")]
+    from_path: String,
+    #[serde(rename = "toPath")]
+    to_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    snake_name: Option<String>,
+}
+
+#[tokio::test]
+async fn flag_case_exact_and_kebab_modes_and_startup_validation() {
+    let make_copy = || {
+        Capability::new("files.copy", "Copy a file.")
+            .audience(["cli"])
+            .input::<CopyPaths>()
+            .output::<CopyPaths>()
+            .run(|paths: CopyPaths, _| async move { Ok(paths) })
+    };
+    let exact_app = App::new()
+        .target("cli", ["cli"])
+        .capability(make_copy())
+        .build()
+        .unwrap();
+    let (code, stdout) = run(
+        &exact_app,
+        CliOptions::new("files", "1.0.0"),
+        &[
+            "files",
+            "copy",
+            "--fromPath",
+            "a",
+            "--toPath",
+            "b",
+            "--snake_name",
+            "s",
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, exit::VALUE);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap(),
+        json!({ "fromPath": "a", "toPath": "b", "snake_name": "s" })
+    );
+
+    let kebab_app = App::new()
+        .target_with(
+            "cli",
+            acid_cat_core::Target {
+                surfaces: vec!["cli".into()],
+                description: None,
+                options: Some(json!({ "cli": { "flagCase": "kebab" } })),
+            },
+        )
+        .capability(make_copy())
+        .build()
+        .unwrap();
+    let (code, stdout) = run(
+        &kebab_app,
+        CliOptions::new("files", "1.0.0"),
+        &[
+            "files",
+            "copy",
+            "--from-path",
+            "a",
+            "--to-path",
+            "b",
+            "--snake-name",
+            "s",
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, exit::VALUE);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap(),
+        json!({ "fromPath": "a", "toPath": "b", "snake_name": "s" })
+    );
+    let (code, output) = run(
+        &kebab_app,
+        CliOptions::new("files", "1.0.0"),
+        &["files", "copy", "--fromPath", "a", "--to-path", "b"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, exit::INVALID_INPUT);
+    assert!(output.contains("Unknown flag --fromPath."), "{output}");
+
+    let colliding = Capability::new("bad.collide", "Collide.")
+        .audience(["cli"])
+        .input_schema::<Value>(json!({
+            "type": "object",
+            "properties": {
+                "maxAge": { "type": "integer" },
+                "max_age": { "type": "integer" }
+            }
+        }))
+        .run(|_: Value, _| async move { Ok(()) });
+    let bad_app = App::new()
+        .target_with(
+            "cli",
+            acid_cat_core::Target {
+                surfaces: vec!["cli".into()],
+                description: None,
+                options: Some(json!({ "cli": { "flagCase": "kebab" } })),
+            },
+        )
+        .capability(colliding)
+        .build()
+        .unwrap();
+    let err = run(&bad_app, CliOptions::new("bad", "1.0.0"), &["list"])
+        .await
+        .unwrap_err();
+    assert!(err.contains("both give the CLI flag --max-age"), "{err}");
+
+    for flag_case in ["kebab", "any"] {
+        let reserved = Capability::new("bad.reserved", "Reserved.")
+            .audience(["cli"])
+            .input_schema::<Value>(json!({
+                "type": "object",
+                "properties": {
+                    "Help": { "type": "boolean" },
+                    "Version": { "type": "string" }
+                }
+            }))
+            .run(|_: Value, _| async move { Ok(()) });
+        let reserved_app = App::new()
+            .target_with(
+                "cli",
+                acid_cat_core::Target {
+                    surfaces: vec!["cli".into()],
+                    description: None,
+                    options: Some(json!({ "cli": { "flagCase": flag_case } })),
+                },
+            )
+            .capability(reserved)
+            .build()
+            .unwrap();
+        let err = run(&reserved_app, CliOptions::new("bad", "1.0.0"), &["list"])
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("gives the CLI flag --help, which is a reserved flag")
+                && err.contains("gives the CLI flag --version, which is a reserved flag"),
+            "flagCase={flag_case}: {err}"
+        );
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "_tag")]
+enum OfflineError {
+    Offline { since: String },
+}
+
+#[derive(Serialize, Deserialize)]
+struct OfflinePayload {
+    since: String,
+}
+
+#[tokio::test]
+async fn shared_failure_tag_formatters_and_startup_validation() {
+    let first = Capability::new("probe.first", "First.")
+        .audience(["cli"])
+        .failures::<OfflineError>()
+        .run(|(), _| async move {
+            acid_cat_core::fail(OfflineError::Offline {
+                since: "10:00".into(),
+            })
+        });
+    let second = Capability::new("probe.second", "Second.")
+        .audience(["cli"])
+        .failures::<OfflineError>()
+        .run(|(), _| async move {
+            acid_cat_core::fail(OfflineError::Offline {
+                since: "11:00".into(),
+            })
+        });
+    let formats = acid_cat_core::cli::CliFormats::new()
+        .failure_tag("Offline", |p: &OfflinePayload, _| {
+            format!("shared-offline {}", p.since)
+        })
+        .failure(&second, |e: &OfflineError, _| match e {
+            OfflineError::Offline { since } => format!("override-offline {since}"),
+        });
+    let app = App::new()
+        .target("cli", ["cli"])
+        .capability(first)
+        .capability(second)
+        .build()
+        .unwrap();
+
+    let output = acid_cat_core::cli::CliOutput::new()
+        .switch(["--human"], acid_cat_core::cli::OutputForm::Human)
+        .formats(formats);
+    let (code, stdout) = run(
+        &app,
+        CliOptions::new("probe", "1.0.0").output(output.clone()),
+        &["--human", "probe", "first"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, exit::FAILURE);
+    assert_eq!(stdout, "shared-offline 10:00");
+
+    let (code, stdout) = run(
+        &app,
+        CliOptions::new("probe", "1.0.0").output(output),
+        &["--human", "probe", "second"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, exit::FAILURE);
+    assert_eq!(stdout, "override-offline 11:00");
+
+    let dup = acid_cat_core::cli::CliOutput::new().formats(
+        acid_cat_core::cli::CliFormats::new()
+            .failure_tag("Offline", |_: &OfflinePayload, _| "a".into())
+            .failure_tag("Offline", |_: &OfflinePayload, _| "b".into()),
+    );
+    let err = run(
+        &app,
+        CliOptions::new("probe", "1.0.0").output(dup),
+        &["list"],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.contains("two formats for the failure of Offline"),
+        "{err}"
+    );
+
+    let unknown = acid_cat_core::cli::CliOutput::new().formats(
+        acid_cat_core::cli::CliFormats::new()
+            .failure_tag("Unused", |_: &OfflinePayload, _| "x".into()),
+    );
+    let err = run(
+        &app,
+        CliOptions::new("probe", "1.0.0").output(unknown),
+        &["list"],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.contains("format for Unused, which is not a failure"),
+        "{err}"
     );
 }

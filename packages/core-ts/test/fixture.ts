@@ -222,12 +222,12 @@ const Tick = z.object({ n: z.number().int() });
 const Watched = z.object({ key: z.string(), value: z.string() });
 const Flags = z.object({
   mode: z.enum(["fast", "slow"]),
-  count: z.number().int().optional(),
+  count: z.number().int().meta({ description: "Number of items.", default: 1048576 }).optional(),
   ratio: z.number().optional(),
-  label: z.string().optional(),
-  verbose: z.boolean().optional(),
+  label: z.string().meta({ description: "Display label." }).optional(),
+  verbose: z.boolean().meta({ default: false }).optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
-  steps: z.array(z.number().int()).optional(),
+  steps: z.array(z.number().int()).meta({ description: "Step numbers.", default: [] }).optional(),
   tags: z.array(z.string()).optional(),
 });
 const Tag = z.enum(["three", "five"]);
@@ -237,7 +237,10 @@ const Pages = z.object({
   count: z.number().int().min(0).max(100).meta({ "x-mcp-header": "Count" }),
   limit: z.number().int().min(1).max(10).optional(),
   cursor: z.string().optional(),
-  where: z.array(z.union([filter("n", Numbered.shape.n), filter("note", Numbered.shape.note), filter("parity", Numbered.shape.parity), filter("tags", Tag)])).optional(),
+  where: z
+    .array(z.union([filter("n", Numbered.shape.n), filter("note", Numbered.shape.note), filter("parity", Numbered.shape.parity), filter("tags", Tag)]))
+    .meta({ description: "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=)." })
+    .optional(),
 });
 const Page = z.object({ items: z.array(Numbered).max(10), nextCursor: z.string().nullable() });
 const StartsOutput = z.object({ echo: z.number().int(), ticks: z.number().int() });
@@ -287,6 +290,7 @@ export const fixture = defineApp<Context>({
       surfaces: ["cli"],
       options: {
         cli: {
+          flagCase: "any",
           preferredViews: { "fixture.format": ["source", "quoted"] },
           aliases: {
             check: { capability: "fixture.check", arguments: ["path"] },

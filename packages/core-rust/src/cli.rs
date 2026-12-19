@@ -1,10 +1,12 @@
 //! The CLI surface (spec/surfaces/cli.md): a command line made from the catalog of a target.
 
+use std::collections::HashMap;
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::Provider;
+use acid_cat_catalog::canonical_json;
 use bytes::Bytes;
 use futures::stream::StreamExt;
 use serde::Serialize;
@@ -39,8 +41,10 @@ mod views;
 use filters::{WHERE, filter_list, filters, input_filter_fields};
 pub(crate) use output::filled;
 use output_generated::{
-    GENERIC_COMMAND_MESSAGE, PROGRAM_FLAGS, RESERVED_FLAGS, RESUME_FLAGS, RESUME_PROPERTY_MESSAGE,
-    SHARED_PREFIX_MESSAGE, STANDARD_INPUT_NOT_TEXT_MESSAGE, TWO_STANDARD_INPUTS_MESSAGE,
+    BAD_FLAG_CASE_MESSAGE, BAD_FLAG_NAME_MESSAGE, DUPLICATE_FLAG_NAME_MESSAGE,
+    DUPLICATE_FLAG_SPELLING_MESSAGE, GENERIC_COMMAND_MESSAGE, PROGRAM_FLAGS, RESERVED_FLAGS,
+    RESUME_FLAGS, RESUME_PROPERTY_MESSAGE, SHARED_PREFIX_MESSAGE, STANDARD_INPUT_NOT_TEXT_MESSAGE,
+    TWO_STANDARD_INPUTS_MESSAGE,
 };
 
 pub use human::{CliFormats, CliUi, OutputForm, output_form};
@@ -54,12 +58,13 @@ use crate::facts_generated::{
     ALIASES_NOT_OBJECT_MESSAGE, ARGUMENT_FIXED_MESSAGE, ARGUMENT_KIND_MESSAGE,
     ARGUMENT_NOT_A_PROPERTY_MESSAGE, ARGUMENT_TWICE_MESSAGE, ARGUMENTS_NO_PROPERTIES_MESSAGE,
     ARGUMENTS_NOT_LIST_MESSAGE, BAD_DEFAULT_MESSAGE, BAD_NAME_MESSAGE, BAD_TARGET_MESSAGE,
-    COMMAND_PATH_MESSAGE, DEFAULT_ARGUMENTS_MESSAGE, DEFAULT_HAS_RESERVED_FLAG_MESSAGE,
-    FLAG_ALIAS_ARGUMENTS_MESSAGE, FLAG_OF_DEFAULT_MESSAGE, GENERIC_COMMANDS,
-    INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE, NO_PROPERTIES_MESSAGE,
-    NOT_A_PROPERTY_MESSAGE, NOT_IN_TARGET_MESSAGE, OPTIONAL_BEFORE_REQUIRED_MESSAGE,
-    PREFIX_DEFAULT_ARGUMENTS_MESSAGE, REPEATED_NOT_LAST_MESSAGE, RESERVED_FIRST_WORD_MESSAGE,
-    RESERVED_NAME_MESSAGE, SETTINGS_NOT_OBJECT_MESSAGE, UNKNOWN_MEMBER_MESSAGE,
+    CLI_RESUME_FLAG_DESCRIPTIONS, COMMAND_PATH_MESSAGE, DEFAULT_ARGUMENTS_MESSAGE,
+    DEFAULT_HAS_RESERVED_FLAG_MESSAGE, FLAG_ALIAS_ARGUMENTS_MESSAGE, FLAG_OF_DEFAULT_MESSAGE,
+    GENERIC_COMMANDS, INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE,
+    NO_PROPERTIES_MESSAGE, NOT_A_PROPERTY_MESSAGE, NOT_IN_TARGET_MESSAGE,
+    OPTIONAL_BEFORE_REQUIRED_MESSAGE, PREFIX_DEFAULT_ARGUMENTS_MESSAGE, REPEATED_NOT_LAST_MESSAGE,
+    RESERVED_FIRST_WORD_MESSAGE, RESERVED_NAME_MESSAGE, SETTINGS_NOT_OBJECT_MESSAGE,
+    UNKNOWN_MEMBER_MESSAGE,
 };
 
 /// The default time after the first interrupt at which [`cli_main`] and [`run_cli_process`] exit with code 130.
@@ -639,23 +644,17 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             ));
         }
     }
-    for id in &event_ids {
-        let input = catalog
-            .pointer(&format!("/events/{id}/input"))
-            .map(|input| cli_input_schema(input, &types));
-        if let Some(flag) = resume_words().find(|flag| {
-            input
-                .as_ref()
-                .and_then(|input| input.get("properties"))
-                .and_then(|properties| properties.get(*flag))
-                .is_some()
-        }) {
-            return Err(filled(
-                RESUME_PROPERTY_MESSAGE,
-                &[("id", id.as_str()), ("flag", flag)],
-            ));
-        }
+    let flag_errors = check_cli_flags(
+        &catalog,
+        &options.target,
+        &capability_ids,
+        &event_ids,
+        &types,
+    );
+    if !flag_errors.is_empty() {
+        return Err(flag_errors.join("\n"));
     }
+    let flag_case = flag_case_of(&catalog, &options.target);
     let Aliases {
         aliases,
         default: default_alias,
@@ -669,12 +668,26 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         .output
         .as_ref()
         .map_or(&no_formats, |output| &output.formats);
-    let format_errors = formats.problems(&options.target, &capability_ids, &event_ids);
+    let mut failure_tags: Vec<String> = Vec::new();
+    for id in &capability_ids {
+        if let Some(failures) = catalog
+            .pointer(&format!("/capabilities/{id}/failures"))
+            .and_then(Value::as_object)
+        {
+            for tag in failures.keys() {
+                if !failure_tags.contains(tag) {
+                    failure_tags.push(tag.clone());
+                }
+            }
+        }
+    }
+    let format_errors =
+        formats.problems(&options.target, &capability_ids, &event_ids, &failure_tags);
     if !format_errors.is_empty() {
         return Err(format_errors.join("\n"));
     }
     if let Some(output) = &options.output {
-        let output_errors = output.problems(&taken_flags(&catalog, &aliases));
+        let output_errors = output.problems(&taken_flags(&catalog, &aliases, flag_case));
         if !output_errors.is_empty() {
             return Err(output_errors.join("\n"));
         }
@@ -692,9 +705,30 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             .get("input")
             .map(|input| cli_input_schema(input, &types))
     };
-    let usage_of = |id: &str| usage(&options.name, id, schema_of(&capability(id)).as_ref());
-    let alias_usage_of =
-        |alias: &Alias| alias_usage(&options.name, alias, alias_input(&catalog, alias).as_ref());
+    let usage_of = |id: &str| {
+        usage(
+            &options.name,
+            id,
+            schema_of(&capability(id)).as_ref(),
+            flag_case,
+        )
+    };
+    let alias_usage_of = |alias: &Alias| {
+        alias_usage(
+            &options.name,
+            alias,
+            alias_input(&catalog, alias).as_ref(),
+            flag_case,
+        )
+    };
+    let alias_synopsis_of = |alias: &Alias| {
+        alias_synopsis(
+            &options.name,
+            alias,
+            alias_input(&catalog, alias).as_ref(),
+            flag_case,
+        )
+    };
     let alias_usages = |kind: AliasKind, id: &str| -> Vec<String> {
         aliases
             .iter()
@@ -727,7 +761,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 .pointer(&format!("/events/{id}"))
                 .and_then(schema_of)
                 .unwrap_or_else(|| json!({ "type": "object" }));
-            return value_flags(AliasKind::Event, &schema);
+            return value_flags(AliasKind::Event, &schema, flag_case);
         }
         if let Some((id, _)) = commands
             .iter()
@@ -739,7 +773,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             let entry = capability(id);
             let schema = schema_of(&entry).unwrap_or_else(|| json!({ "type": "object" }));
             return without_views(
-                value_flags(AliasKind::Capability, &schema),
+                value_flags(AliasKind::Capability, &schema, flag_case),
                 entry.get("views").is_some(),
             );
         }
@@ -755,7 +789,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             let schema = alias_input(&catalog, alias).unwrap_or_else(no_flags);
             let has_views =
                 alias.kind == AliasKind::Capability && capability(&alias.id).get("views").is_some();
-            return without_views(value_flags(alias.kind, &schema), has_views);
+            return without_views(value_flags(alias.kind, &schema, flag_case), has_views);
         }
         Vec::new()
     };
@@ -770,7 +804,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 .decide_with(
                     args,
                     || options.auto_form.unwrap_or_default(),
-                    &command_value_flags,
+                    command_value_flags,
                 )
                 .map_err(|(code, message)| usage_error(message, code))?,
         };
@@ -818,8 +852,8 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     lines.push(String::new());
                     lines.push("Aliases:".into());
                     lines.extend(aliases.iter().map(|alias| {
-                        let usage = alias_usage_of(alias);
-                        format!("  {}", &usage[options.name.len() + 1..])
+                        let synopsis = alias_synopsis_of(alias);
+                        format!("  {}", &synopsis[options.name.len() + 1..])
                     }));
                 }
                 let output_lines = options
@@ -913,7 +947,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     );
                     item.insert(
                         "usage".into(),
-                        json!(event_usage(&options.name, id, schema_of(&event).as_ref())),
+                        json!(event_usage(&options.name, id, schema_of(&event).as_ref(), flag_case)),
                     );
                     let usages = alias_usages(AliasKind::Event, id);
                     if !usages.is_empty() {
@@ -964,6 +998,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     &options.name,
                     &args[1..],
                     io,
+                    flag_case,
                 )
                 .await
             }
@@ -989,6 +1024,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     &options.name,
                     &args[words..],
                     io,
+                    flag_case,
                 )
                 .await
             }
@@ -1029,18 +1065,27 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     };
                 };
                 let entry = capability(id);
-                let schema = schema_of(&entry).unwrap_or_else(|| json!({ "type": "object" }));
+                let cap_schema = schema_of(&entry);
                 let flags = &args[path.len()..];
                 if is_help(flags) {
-                    (io.stdout)(&help(&usage_of(id), description_of(&entry), Some(&schema)));
+                    (io.stdout)(&help(
+                        &synopsis(&options.name, id, cap_schema.as_ref(), flag_case),
+                        description_of(&entry),
+                        cap_schema.as_ref(),
+                        false,
+                        &[],
+                        flag_case,
+                    ));
                     return Ok(exit::VALUE);
                 }
-                let cap_value_flags: Vec<String> = value_flags(AliasKind::Capability, &schema)
+                let schema = cap_schema.unwrap_or_else(|| json!({ "type": "object" }));
+                let cap_value_flags: Vec<String> = value_flags(AliasKind::Capability, &schema, flag_case)
                     .into_iter()
                     .filter(|flag| entry.get("views").is_none() || (flag != "--json" && flag != "--view"))
                     .collect();
                 let (view, flags) = printer.view_args(id, flags, &cap_value_flags)?;
-                let input = parse_flags(&flags, &schema, io, &session, Some(id)).await?;
+                let flags = normalize_flag_args(&flags, &schema, flag_case, false)?;
+                let input = parse_flags(&flags, &schema, io, &session, Some(id), flag_case).await?;
                 let outcome =
                     invoke_pages(provider, &catalog, id, Value::Object(input), &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome, view))
@@ -1164,6 +1209,7 @@ async fn invalid_json(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_alias<C: Send + Sync + 'static>(
     session: &Session<C>,
     provider: &dyn Provider,
@@ -1173,6 +1219,7 @@ async fn run_alias<C: Send + Sync + 'static>(
     program: &str,
     args: &[String],
     io: &mut CliIo,
+    flag_case: FlagCase,
 ) -> Result<i32, UsageError> {
     let entry = catalog
         .get(alias.kind.catalog_member())
@@ -1181,20 +1228,28 @@ async fn run_alias<C: Send + Sync + 'static>(
         .unwrap_or_default();
     let schema = alias_input(catalog, alias);
     if is_help(args) {
-        let usage = alias_usage(program, alias, schema.as_ref());
-        (io.stdout)(&help(&usage, description_of(&entry), schema.as_ref()));
+        let synopsis = alias_synopsis(program, alias, schema.as_ref(), flag_case);
+        (io.stdout)(&help(
+            &synopsis,
+            description_of(&entry),
+            schema.as_ref(),
+            alias.kind == AliasKind::Event,
+            &alias.arguments,
+            flag_case,
+        ));
         return Ok(exit::VALUE);
     }
     let schema = schema.unwrap_or_else(no_flags);
     let is_event = alias.kind == AliasKind::Event;
-    let alias_value_flags: Vec<String> = value_flags(alias.kind, &schema)
+    let alias_value_flags: Vec<String> = value_flags(alias.kind, &schema, flag_case)
         .into_iter()
         .filter(|flag| {
             is_event || entry.get("views").is_none() || (flag != "--json" && flag != "--view")
         })
         .collect();
     let (view, inputs) = printer.view_args(&alias.id, args, &alias_value_flags)?;
-    let args = flags_and_values(alias.kind, &alias.arguments, &schema, &inputs)?;
+    let inputs = normalize_flag_args(&inputs, &schema, flag_case, is_event)?;
+    let args = flags_and_values(alias.kind, &alias.arguments, &schema, &inputs, flag_case)?;
     let Resume {
         flags: args,
         cursor,
@@ -1211,7 +1266,7 @@ async fn run_alias<C: Send + Sync + 'static>(
     let input = if schema.get("properties").is_some() {
         let mut input = alias.fixed_input.clone().unwrap_or_default();
         let capability_id = (!is_event).then_some(alias.id.as_str());
-        input.extend(parse_flags(&args, &schema, io, session, capability_id).await?);
+        input.extend(parse_flags(&args, &schema, io, session, capability_id, flag_case).await?);
         Value::Object(input)
     } else {
         if let Some(extra) = args.get(1) {
@@ -1245,6 +1300,7 @@ async fn run_alias<C: Send + Sync + 'static>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn watch<C: Send + Sync + 'static>(
     session: &Session<C>,
     provider: &dyn Provider,
@@ -1254,6 +1310,7 @@ async fn watch<C: Send + Sync + 'static>(
     program: &str,
     args: &[String],
     io: &mut CliIo,
+    flag_case: FlagCase,
 ) -> Result<i32, UsageError> {
     let Some((id, args)) = args.split_first() else {
         return Err(usage_error("Give the id of an event.", exit::INVALID_INPUT));
@@ -1264,22 +1321,37 @@ async fn watch<C: Send + Sync + 'static>(
     else {
         return Ok(follow(provider, printer, id, json!({}), None, None, io).await);
     };
-    let schema = cli_input_schema(
-        event.get("input").unwrap_or(&json!({ "type": "object" })),
-        types,
-    );
+    let event_schema = event
+        .get("input")
+        .map(|input| cli_input_schema(input, types));
     if is_help(args) {
-        let usage = event_usage(program, id, event.get("input").map(|_| &schema));
-        (io.stdout)(&help(&usage, description_of(event), Some(&schema)));
+        let synopsis = event_synopsis(program, id, event_schema.as_ref(), flag_case);
+        (io.stdout)(&help(
+            &synopsis,
+            description_of(event),
+            event_schema.as_ref(),
+            true,
+            &[],
+            flag_case,
+        ));
         return Ok(exit::VALUE);
     }
+    let schema =
+        event_schema.unwrap_or_else(|| cli_input_schema(&json!({ "type": "object" }), types));
+    let args = normalize_flag_args(args, &schema, flag_case, true)?;
     let Resume {
         flags,
         cursor,
         max_age_ms,
-    } = resume_flags(&flags_and_values(AliasKind::Event, &[], &schema, args)?)?;
+    } = resume_flags(&flags_and_values(
+        AliasKind::Event,
+        &[],
+        &schema,
+        &args,
+        flag_case,
+    )?)?;
     let input = if schema.get("properties").is_some() {
-        Value::Object(parse_flags(&flags, &schema, io, session, None).await?)
+        Value::Object(parse_flags(&flags, &schema, io, session, None, flag_case).await?)
     } else {
         if let Some(extra) = flags.get(1) {
             return Err(usage_error(
@@ -1471,7 +1543,7 @@ fn human_list(capabilities: &[[String; 2]], events: &[[String; 2]]) -> String {
     lines.join("\n")
 }
 
-fn taken_flags(catalog: &Value, aliases: &[Alias]) -> Vec<(String, String)> {
+fn taken_flags(catalog: &Value, aliases: &[Alias], flag_case: FlagCase) -> Vec<(String, String)> {
     let mut taken: Vec<(String, String)> = Vec::new();
     let mut take = |name: String, what: String| {
         if !taken.iter().any(|(each, _)| *each == name) {
@@ -1498,10 +1570,12 @@ fn taken_flags(catalog: &Value, aliases: &[Alias]) -> Vec<(String, String)> {
             let schema = cli_input_schema(input, types);
             let properties = schema.get("properties").and_then(Value::as_object);
             for property in properties.into_iter().flat_map(Map::keys) {
-                take(
-                    format!("--{property}"),
-                    format!("a flag of the {kind} {id}"),
-                );
+                for spelling in cli_flag_spellings(property, flag_case) {
+                    take(
+                        format!("--{spelling}"),
+                        format!("a flag of the {kind} {id}"),
+                    );
+                }
             }
         }
     }
@@ -1610,41 +1684,421 @@ fn flag_value(property: &Value) -> String {
     }
 }
 
-fn cli_flags(input: &Value) -> Vec<String> {
-    let properties = object_at(input, "properties");
-    let definitions = object_at(input, "$defs");
-    let required: Vec<&str> = input
-        .get("required")
-        .and_then(Value::as_array)
-        .map(|names| names.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let mut names: Vec<&String> = properties.keys().collect();
-    names.sort();
-    let (first, second): (Vec<&String>, Vec<&String>) = names
-        .into_iter()
-        .partition(|name| required.contains(&name.as_str()));
-    first
-        .into_iter()
-        .chain(second)
-        .map(|name| {
-            let property = resolve(&properties[name], definitions);
-            let flag = if name == WHERE && input_filter_fields(input).is_some() {
-                format!("--{name} <filter>...")
-            } else if let Some(items) = repeated_items(property, definitions) {
-                format!("--{name} <{}>...", flag_value(&items))
-            } else if property.get("type") == Some(&json!("boolean")) {
-                format!("--{name}")
-            } else if standard_input(&properties[name], definitions) == StandardInput::Document {
-                format!("--{name} <document>")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FlagCase {
+    Exact,
+    Kebab,
+    Any,
+}
+
+fn parse_flag_case(raw: Option<&Value>) -> Result<FlagCase, ()> {
+    match raw {
+        None => Ok(FlagCase::Exact),
+        Some(value) => match value.as_str() {
+            Some("exact") => Ok(FlagCase::Exact),
+            Some("kebab") => Ok(FlagCase::Kebab),
+            Some("any") => Ok(FlagCase::Any),
+            _ => Err(()),
+        },
+    }
+}
+
+fn flag_case_of(catalog: &Value, target: &str) -> FlagCase {
+    let raw = catalog
+        .get("targets")
+        .and_then(|targets| targets.get(target))
+        .and_then(|declared| declared.get("options"))
+        .and_then(|options| options.get("cli"))
+        .and_then(|cli| cli.get("flagCase"));
+    parse_flag_case(raw).unwrap_or(FlagCase::Exact)
+}
+
+fn kebab_to_camel(kebab: &str) -> String {
+    let mut out = String::with_capacity(kebab.len());
+    let mut upper_next = false;
+    for ch in kebab.chars() {
+        if ch == '-' {
+            upper_next = true;
+            continue;
+        }
+        if upper_next {
+            out.push(ch.to_ascii_uppercase());
+            upper_next = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn cli_flag_name(property: &str, flag_case: FlagCase) -> String {
+    if flag_case == FlagCase::Exact {
+        return property.to_owned();
+    }
+    let bytes = property.as_bytes();
+    let mut out = String::with_capacity(property.len() + 4);
+    for (i, ch) in property.char_indices() {
+        if ch == '_' {
+            out.push('-');
+            continue;
+        }
+        if ch.is_ascii_uppercase() {
+            if i > 0 {
+                let prev = bytes[i - 1];
+                let prev_lower_or_digit = prev.is_ascii_lowercase() || prev.is_ascii_digit();
+                let prev_upper = prev.is_ascii_uppercase();
+                let next_lower = bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase);
+                if prev_lower_or_digit || (prev_upper && next_lower) {
+                    out.push('-');
+                }
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn cli_flag_spellings(property: &str, flag_case: FlagCase) -> Vec<String> {
+    if flag_case == FlagCase::Exact {
+        return vec![property.to_owned()];
+    }
+    let canonical = cli_flag_name(property, flag_case);
+    if flag_case == FlagCase::Kebab {
+        return vec![canonical];
+    }
+    let mut spellings = vec![canonical.clone()];
+    for candidate in [
+        kebab_to_camel(&canonical),
+        canonical.replace('-', "_"),
+        property.to_owned(),
+    ] {
+        if !spellings.contains(&candidate) {
+            spellings.push(candidate);
+        }
+    }
+    spellings
+}
+
+fn normalize_flag_args(
+    args: &[String],
+    schema: &Value,
+    flag_case: FlagCase,
+    is_event: bool,
+) -> Result<Vec<String>, UsageError> {
+    if flag_case != FlagCase::Any {
+        return Ok(args.to_vec());
+    }
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return Ok(args.to_vec());
+    };
+    let definitions = object_at(schema, "$defs");
+    let has_filter_fields = input_filter_fields(schema).is_some();
+    struct SpellingInfo {
+        canonical: String,
+        takes_value: bool,
+        repeated: bool,
+    }
+    let mut by_spelling: HashMap<String, SpellingInfo> = HashMap::new();
+    let mut value_flags_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if is_event {
+        for flag in RESUME_FLAGS {
+            value_flags_set.insert((*flag).to_owned());
+        }
+    }
+    for (prop, declared) in properties {
+        let resolved = resolve(declared, definitions);
+        let takes_value = resolved.get("type") != Some(&json!("boolean"));
+        let repeated =
+            repeated_items(resolved, definitions).is_some() || (prop == WHERE && has_filter_fields);
+        let canonical = cli_flag_name(prop, flag_case);
+        for spelling in cli_flag_spellings(prop, flag_case) {
+            if takes_value {
+                value_flags_set.insert(format!("--{spelling}"));
+            }
+            by_spelling.insert(
+                spelling,
+                SpellingInfo {
+                    canonical: canonical.clone(),
+                    takes_value,
+                    repeated,
+                },
+            );
+        }
+    }
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut out = Vec::with_capacity(args.len());
+    let mut consume_next = false;
+    for arg in args {
+        if consume_next {
+            out.push(arg.clone());
+            consume_next = false;
+            continue;
+        }
+        if arg == "--" || !arg.starts_with("--") {
+            out.push(arg.clone());
+            continue;
+        }
+        let Some((given, inline)) = split_flag(arg) else {
+            out.push(arg.clone());
+            continue;
+        };
+        let Some(info) = by_spelling.get(given) else {
+            out.push(arg.clone());
+            if inline.is_none() && value_flags_set.contains(arg) {
+                consume_next = true;
+            }
+            continue;
+        };
+        if !info.repeated {
+            if let Some(first) = seen.get(&info.canonical)
+                && first != given
+            {
+                return Err(usage_error(
+                    filled(
+                        DUPLICATE_FLAG_SPELLING_MESSAGE,
+                        &[
+                            ("flag", &info.canonical),
+                            ("first", first),
+                            ("second", given),
+                        ],
+                    ),
+                    exit::INVALID_INPUT,
+                ));
+            }
+            seen.insert(info.canonical.clone(), given.to_owned());
+        }
+        match inline {
+            Some(value) => out.push(format!("--{}={value}", info.canonical)),
+            None => {
+                out.push(format!("--{}", info.canonical));
+                if info.takes_value {
+                    consume_next = true;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn check_cli_flags(
+    catalog: &Value,
+    target: &str,
+    capability_ids: &[String],
+    event_ids: &[String],
+    types: &Map<String, Value>,
+) -> Vec<String> {
+    let raw_flag_case = catalog
+        .get("targets")
+        .and_then(|targets| targets.get(target))
+        .and_then(|declared| declared.get("options"))
+        .and_then(|options| options.get("cli"))
+        .and_then(|cli| cli.get("flagCase"));
+    let Ok(flag_case) = parse_flag_case(raw_flag_case) else {
+        let place = format!("target {target}");
+        return vec![filled(BAD_FLAG_CASE_MESSAGE, &[("where", &place)])];
+    };
+    let mut errors = Vec::new();
+    let mut check_entry = |id: &str, input: Option<&Value>, is_event: bool| {
+        let Some(input) = input else {
+            return;
+        };
+        let schema = cli_input_schema(input, types);
+        let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+            return;
+        };
+        let mut names: Vec<&String> = properties.keys().collect();
+        names.sort();
+        let mut seen: HashMap<String, &str> = HashMap::new();
+        let mut seen_spelling: HashMap<String, &str> = HashMap::new();
+        for prop in names {
+            if flag_case == FlagCase::Exact {
+                if is_event && resume_words().any(|word| word == prop.as_str()) {
+                    errors.push(filled(
+                        RESUME_PROPERTY_MESSAGE,
+                        &[("id", id), ("flag", prop.as_str())],
+                    ));
+                }
+                continue;
+            }
+            let flag = cli_flag_name(prop, flag_case);
+            if !is_word(&flag) {
+                errors.push(filled(
+                    BAD_FLAG_NAME_MESSAGE,
+                    &[("id", id), ("property", prop.as_str()), ("flag", &flag)],
+                ));
+                continue;
+            }
+            let previous = seen.get(&flag).copied();
+            if let Some(prev) = previous {
+                errors.push(filled(
+                    DUPLICATE_FLAG_NAME_MESSAGE,
+                    &[
+                        ("id", id),
+                        ("first", prev),
+                        ("second", prop.as_str()),
+                        ("flag", &flag),
+                    ],
+                ));
             } else {
-                format!("--{name} <{}>", flag_value(property))
+                seen.insert(flag.clone(), prop.as_str());
+            }
+            let spellings = cli_flag_spellings(prop, flag_case);
+            if flag_case == FlagCase::Any {
+                for spelling in &spellings {
+                    if let Some(&other) = seen_spelling.get(spelling) {
+                        if previous != Some(other) {
+                            errors.push(filled(
+                                DUPLICATE_FLAG_NAME_MESSAGE,
+                                &[
+                                    ("id", id),
+                                    ("first", other),
+                                    ("second", prop.as_str()),
+                                    ("flag", spelling.as_str()),
+                                ],
+                            ));
+                        }
+                    } else {
+                        seen_spelling.insert(spelling.clone(), prop.as_str());
+                    }
+                }
+            }
+            if spellings
+                .iter()
+                .any(|spelling| PROGRAM_FLAGS.contains(&format!("--{spelling}").as_str()))
+            {
+                errors.push(format!(
+                    "target {target}: the input property {prop} of {id} gives the CLI flag --{flag}, which is a reserved flag"
+                ));
+            }
+            if is_event
+                && spellings
+                    .iter()
+                    .any(|spelling| resume_words().any(|word| word == spelling.as_str()))
+            {
+                errors.push(filled(
+                    RESUME_PROPERTY_MESSAGE,
+                    &[("id", id), ("flag", prop.as_str())],
+                ));
+            }
+        }
+    };
+    let mut caps: Vec<&String> = capability_ids.iter().collect();
+    caps.sort();
+    for id in caps {
+        let input = catalog.pointer(&format!("/capabilities/{id}/input"));
+        check_entry(id, input, false);
+    }
+    let mut evs: Vec<&String> = event_ids.iter().collect();
+    evs.sort();
+    for id in evs {
+        let input = catalog.pointer(&format!("/events/{id}/input"));
+        check_entry(id, input, true);
+    }
+    errors
+}
+
+struct CliFlagEntry {
+    token: String,
+    required: bool,
+    description: Option<String>,
+    default_value: Option<Value>,
+}
+
+fn cli_flag_description(declared: &Value, resolved: &Value) -> Option<String> {
+    declared
+        .get("description")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .or_else(|| {
+            resolved
+                .get("description")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+        })
+        .map(str::to_owned)
+}
+
+fn cli_flag_entries(
+    input: Option<&Value>,
+    is_event: bool,
+    flag_case: FlagCase,
+) -> Vec<CliFlagEntry> {
+    let mut entries = Vec::new();
+    if let Some(input) = input
+        && let Some(properties) = input.get("properties").and_then(Value::as_object)
+    {
+        let definitions = object_at(input, "$defs");
+        let required: Vec<&str> = input
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let mut named: Vec<(&String, String)> = properties
+            .keys()
+            .map(|prop| (prop, cli_flag_name(prop, flag_case)))
+            .collect();
+        named.sort_by(|(a_prop, a_flag), (b_prop, b_flag)| {
+            a_flag.cmp(b_flag).then_with(|| a_prop.cmp(b_prop))
+        });
+        let (first, second): (Vec<_>, Vec<_>) = named
+            .into_iter()
+            .partition(|(name, _)| required.contains(&name.as_str()));
+        for (name, flag_name) in first.into_iter().chain(second) {
+            let declared = &properties[name];
+            let property = resolve(declared, definitions);
+            let flag = if name == WHERE && input_filter_fields(input).is_some() {
+                format!("--{flag_name} <filter>...")
+            } else if let Some(items) = repeated_items(property, definitions) {
+                format!("--{flag_name} <{}>...", flag_value(&items))
+            } else if property.get("type") == Some(&json!("boolean")) {
+                format!("--{flag_name}")
+            } else if standard_input(declared, definitions) == StandardInput::Document {
+                format!("--{flag_name} <document>")
+            } else {
+                format!("--{flag_name} <{}>", flag_value(property))
             };
-            if required.contains(&name.as_str()) {
+            let is_required = required.contains(&name.as_str());
+            let token = if is_required {
                 flag
             } else {
                 format!("[{flag}]")
-            }
-        })
+            };
+            let default_value = declared
+                .get("default")
+                .or_else(|| property.get("default"))
+                .cloned();
+            entries.push(CliFlagEntry {
+                token,
+                required: is_required,
+                description: cli_flag_description(declared, property),
+                default_value,
+            });
+        }
+    }
+    if is_event {
+        for (name, description) in CLI_RESUME_FLAG_DESCRIPTIONS {
+            let value_type = if name == "max-age-ms" {
+                "integer"
+            } else {
+                "string"
+            };
+            entries.push(CliFlagEntry {
+                token: format!("[--{name} <{value_type}>]"),
+                required: false,
+                description: Some(description.to_owned()),
+                default_value: None,
+            });
+        }
+    }
+    entries
+}
+
+fn cli_flags(input: &Value, flag_case: FlagCase) -> Vec<String> {
+    cli_flag_entries(Some(input), false, flag_case)
+        .into_iter()
+        .map(|entry| entry.token)
         .collect()
 }
 
@@ -1659,11 +2113,97 @@ fn description_of(entry: &Value) -> &str {
         .unwrap_or_default()
 }
 
-fn help(usage: &str, description: &str, input: Option<&Value>) -> String {
-    match input.and_then(filter_list) {
-        Some(filters) => format!("Usage: {usage}\n\n{description}\n\n{filters}"),
-        None => format!("Usage: {usage}\n\n{description}"),
+fn format_help_section(header: &str, entries: Vec<CliFlagEntry>) -> String {
+    let mut lines = vec![header.to_owned()];
+    for entry in entries {
+        lines.push(format!("  {}", entry.token));
+        match (entry.description, entry.default_value) {
+            (Some(desc), Some(default_val)) => {
+                lines.push(format!(
+                    "      {desc} (default: {})",
+                    canonical_json(&default_val)
+                ));
+            }
+            (Some(desc), None) => {
+                lines.push(format!("      {desc}"));
+            }
+            (None, Some(default_val)) => {
+                lines.push(format!("      Default: {}", canonical_json(&default_val)));
+            }
+            (None, None) => {}
+        }
     }
+    lines.join("\n")
+}
+
+fn help(
+    synopsis: &str,
+    description: &str,
+    input: Option<&Value>,
+    is_event: bool,
+    positional: &[String],
+    flag_case: FlagCase,
+) -> String {
+    let flag_schema = input
+        .filter(|schema| schema.get("properties").is_some())
+        .map(|schema| without_properties(schema, positional));
+    let arg_entries = positional_entries(input, positional, flag_case);
+    let entries = cli_flag_entries(flag_schema.as_ref(), is_event, flag_case);
+    let mut sections = vec![format!("Usage: {synopsis}"), description.to_owned()];
+    if !arg_entries.is_empty() {
+        sections.push(format_help_section("Arguments:", arg_entries));
+    }
+    if !entries.is_empty() {
+        sections.push(format_help_section("Flags:", entries));
+    }
+    if let Some(filters) = flag_schema.as_ref().and_then(filter_list) {
+        sections.push(filters);
+    }
+    sections.join("\n\n")
+}
+
+fn synopsis(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCase) -> String {
+    if let Some(input) = input
+        && input.get("properties").is_none()
+    {
+        return format!("{program} call {id} '<json>'");
+    }
+    let entries = cli_flag_entries(input, false, flag_case);
+    let has_optional = entries.iter().any(|entry| !entry.required);
+    let mut words: Vec<String> = std::iter::once(program.to_owned())
+        .chain(id.split('.').map(str::to_owned))
+        .chain(
+            entries
+                .into_iter()
+                .filter(|entry| entry.required)
+                .map(|entry| entry.token),
+        )
+        .collect();
+    if has_optional {
+        words.push("[flags]".to_owned());
+    }
+    words.join(" ")
+}
+
+fn event_synopsis(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCase) -> String {
+    let resume = "[--cursor <string>] [--max-age-ms <integer>]";
+    if let Some(input) = input
+        && input.get("properties").is_none()
+    {
+        return format!("{program} watch {id} '<json>' {resume}");
+    }
+    let entries = cli_flag_entries(input, true, flag_case);
+    let words: Vec<String> = [program.to_owned(), "watch".to_owned(), id.to_owned()]
+        .into_iter()
+        .chain(
+            entries
+                .into_iter()
+                .filter(|entry| entry.required)
+                .map(|entry| entry.token),
+        )
+        .chain(["[flags]".to_owned()])
+        .collect();
+    words.join(" ")
 }
 
 fn command_list<'a>(
@@ -1685,7 +2225,7 @@ fn command_list<'a>(
     )
 }
 
-fn usage(program: &str, id: &str, input: Option<&Value>) -> String {
+fn usage(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCase) -> String {
     if let Some(input) = input
         && input.get("properties").is_none()
     {
@@ -1693,12 +2233,16 @@ fn usage(program: &str, id: &str, input: Option<&Value>) -> String {
     }
     let words: Vec<String> = std::iter::once(program.to_owned())
         .chain(id.split('.').map(str::to_owned))
-        .chain(input.map(cli_flags).unwrap_or_default())
+        .chain(
+            input
+                .map(|schema| cli_flags(schema, flag_case))
+                .unwrap_or_default(),
+        )
         .collect();
     words.join(" ")
 }
 
-fn event_usage(program: &str, id: &str, input: Option<&Value>) -> String {
+fn event_usage(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCase) -> String {
     let resume = "[--cursor <string>] [--max-age-ms <integer>]";
     if let Some(input) = input
         && input.get("properties").is_none()
@@ -1707,7 +2251,11 @@ fn event_usage(program: &str, id: &str, input: Option<&Value>) -> String {
     }
     let words: Vec<String> = [program.to_owned(), "watch".to_owned(), id.to_owned()]
         .into_iter()
-        .chain(input.map(cli_flags).unwrap_or_default())
+        .chain(
+            input
+                .map(|schema| cli_flags(schema, flag_case))
+                .unwrap_or_default(),
+        )
         .chain([resume.to_owned()])
         .collect();
     words.join(" ")
@@ -1926,7 +2474,7 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
             &[("where", &place), ("name", &fallback.name)],
         ));
     }
-    let flags = alias_flag_names(catalog, &fallback);
+    let flags = alias_flag_names(catalog, &fallback, flag_case_of(catalog, target));
     for reserved in PROGRAM_FLAGS {
         if flags.iter().any(|flag| *flag == reserved[2..]) {
             result.errors.push(filled(
@@ -2043,13 +2591,13 @@ fn alias_input(catalog: &Value, alias: &Alias) -> Option<Value> {
     Some(alias_schema(&input, alias.fixed_input.as_ref()))
 }
 
-fn alias_flag_names(catalog: &Value, alias: &Alias) -> Vec<String> {
+fn alias_flag_names(catalog: &Value, alias: &Alias, flag_case: FlagCase) -> Vec<String> {
     let properties = alias_input(catalog, alias)
         .as_ref()
         .map(|input| {
             object_at(input, "properties")
                 .keys()
-                .cloned()
+                .flat_map(|name| cli_flag_spellings(name, flag_case))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -2150,13 +2698,16 @@ fn alias_schema(input: &Value, fixed: Option<&Map<String, Value>>) -> Value {
     }
 }
 
-fn alias_usage(program: &str, alias: &Alias, input: Option<&Value>) -> String {
+fn alias_usage(program: &str, alias: &Alias, input: Option<&Value>, flag_case: FlagCase) -> String {
     let flags = match input {
         None => Vec::new(),
         Some(input) if input.get("properties").is_none() => vec!["'<json>'".to_owned()],
-        Some(input) => positional_usage(input, &alias.arguments)
+        Some(input) => positional_usage(input, &alias.arguments, flag_case)
             .into_iter()
-            .chain(cli_flags(&without_properties(input, &alias.arguments)))
+            .chain(cli_flags(
+                &without_properties(input, &alias.arguments),
+                flag_case,
+            ))
             .collect(),
     };
     let resume = match alias.kind {
@@ -2171,22 +2722,103 @@ fn alias_usage(program: &str, alias: &Alias, input: Option<&Value>) -> String {
         .join(" ")
 }
 
-fn positional_usage(input: &Value, names: &[String]) -> Vec<String> {
+fn alias_synopsis(
+    program: &str,
+    alias: &Alias,
+    input: Option<&Value>,
+    flag_case: FlagCase,
+) -> String {
+    if let Some(input) = input
+        && input.get("properties").is_none()
+    {
+        let resume = match alias.kind {
+            AliasKind::Event => Some("[--cursor <string>] [--max-age-ms <integer>]".to_owned()),
+            AliasKind::Capability => None,
+        };
+        return [
+            program.to_owned(),
+            alias.name.clone(),
+            "'<json>'".to_owned(),
+        ]
+        .into_iter()
+        .chain(resume)
+        .collect::<Vec<_>>()
+        .join(" ");
+    }
+    let flag_schema = input.map(|schema| without_properties(schema, &alias.arguments));
+    let entries = cli_flag_entries(
+        flag_schema.as_ref(),
+        alias.kind == AliasKind::Event,
+        flag_case,
+    );
+    let has_optional = entries.iter().any(|entry| !entry.required);
+    let mut words = vec![program.to_owned(), alias.name.clone()];
+    if let Some(input) = input {
+        words.extend(positional_usage(input, &alias.arguments, flag_case));
+    }
+    words.extend(
+        entries
+            .into_iter()
+            .filter(|entry| entry.required)
+            .map(|entry| entry.token),
+    );
+    if has_optional {
+        words.push("[flags]".to_owned());
+    }
+    words.join(" ")
+}
+
+fn positional_entries(
+    input: Option<&Value>,
+    names: &[String],
+    flag_case: FlagCase,
+) -> Vec<CliFlagEntry> {
+    let Some(input) = input else {
+        return Vec::new();
+    };
+    if names.is_empty() || input.get("properties").is_none() {
+        return Vec::new();
+    }
+    let properties = object_at(input, "properties");
+    let definitions = object_at(input, "$defs");
     let required = input.get("required").and_then(Value::as_array);
-    positional_properties(input, names)
-        .map(|(name, property, items)| {
+    names
+        .iter()
+        .map(|name| {
+            let declared = properties.get(name).unwrap_or(&Value::Null);
+            let property = resolve(declared, definitions);
+            let items = repeated_items(property, definitions);
             let values = is_string_enum(items.as_ref().unwrap_or(property));
             let part = format!(
                 "<{}>{}",
-                values.map_or_else(|| name.clone(), |values| values.join("|")),
+                values.map_or_else(|| cli_flag_name(name, flag_case), |values| values.join("|")),
                 if items.is_some() { "..." } else { "" }
             );
-            if required.is_some_and(|required| required.iter().any(|each| each == name)) {
+            let is_required =
+                required.is_some_and(|required| required.iter().any(|each| each == name));
+            let token = if is_required {
                 part
             } else {
                 format!("[{part}]")
+            };
+            let default_value = declared
+                .get("default")
+                .or_else(|| property.get("default"))
+                .cloned();
+            CliFlagEntry {
+                token,
+                required: is_required,
+                description: cli_flag_description(declared, property),
+                default_value,
             }
         })
+        .collect()
+}
+
+fn positional_usage(input: &Value, names: &[String], flag_case: FlagCase) -> Vec<String> {
+    positional_entries(Some(input), names, flag_case)
+        .into_iter()
+        .map(|entry| entry.token)
         .collect()
 }
 
@@ -2208,16 +2840,16 @@ struct Position {
     repeated: bool,
 }
 
-fn positions(arguments: &[String], input: &Value) -> Vec<Position> {
+fn positions(arguments: &[String], input: &Value, flag_case: FlagCase) -> Vec<Position> {
     positional_properties(input, arguments)
         .map(|(name, _, items)| Position {
-            name: name.clone(),
+            name: cli_flag_name(name, flag_case),
             repeated: items.is_some(),
         })
         .collect()
 }
 
-fn value_flags(kind: AliasKind, input: &Value) -> Vec<String> {
+fn value_flags(kind: AliasKind, input: &Value, flag_case: FlagCase) -> Vec<String> {
     let properties = object_at(input, "properties");
     let definitions = object_at(input, "$defs");
     let resume = if kind == AliasKind::Event {
@@ -2230,7 +2862,11 @@ fn value_flags(kind: AliasKind, input: &Value) -> Vec<String> {
         .filter(|(_, property)| {
             resolve(property, definitions).get("type") != Some(&json!("boolean"))
         })
-        .map(|(name, _)| format!("--{name}"))
+        .flat_map(|(name, _)| {
+            cli_flag_spellings(name, flag_case)
+                .into_iter()
+                .map(|spelling| format!("--{spelling}"))
+        })
         .chain(resume.iter().map(|flag| (*flag).to_owned()))
         .collect()
 }
@@ -2240,6 +2876,7 @@ fn flags_and_values(
     arguments: &[String],
     schema: &Value,
     args: &[String],
+    flag_case: FlagCase,
 ) -> Result<Vec<String>, UsageError> {
     let reads_flags = match kind {
         AliasKind::Event => schema.get("properties").is_some(),
@@ -2250,8 +2887,8 @@ fn flags_and_values(
     }
     match read_arguments(
         args,
-        &positions(arguments, schema),
-        &value_flags(kind, schema),
+        &positions(arguments, schema, flag_case),
+        &value_flags(kind, schema, flag_case),
     ) {
         ArgumentsRead::Read(args) => Ok(args),
         ArgumentsRead::MissingValue(flag) => Err(usage_error(
@@ -2455,30 +3092,36 @@ async fn parse_flags<C: Send + Sync + 'static>(
     io: &mut CliIo,
     session: &Session<C>,
     capability_id: Option<&str>,
+    flag_case: FlagCase,
 ) -> Result<Map<String, Value>, UsageError> {
     let properties = object_at(schema, "properties");
     let definitions = object_at(schema, "$defs");
+    let property_by_flag: HashMap<String, &str> = properties
+        .keys()
+        .map(|prop| (cli_flag_name(prop, flag_case), prop.as_str()))
+        .collect();
     let mut input = Map::new();
-    let mut from_standard_input: Option<(&str, &Value)> = None;
+    let mut from_standard_input: Option<(&str, String, &Value)> = None;
     let mut stdin_attachment_used = false;
     let mut pending_attachments: Vec<PendingAttachment> = Vec::new();
-    let mut repeated: Vec<(String, Value, Vec<String>)> = Vec::new();
+    let mut repeated: Vec<(String, String, Value, Vec<String>)> = Vec::new();
     let filter_fields = input_filter_fields(schema);
     let mut filter_texts: Vec<String> = Vec::new();
     let mut remaining = args.iter();
     while let Some(arg) = remaining.next() {
-        let Some((name, inline)) = split_flag(arg) else {
+        let Some((flag_name, inline)) = split_flag(arg) else {
             return Err(usage_error(
                 format!("Unexpected argument {arg}."),
                 exit::INVALID_INPUT,
             ));
         };
-        let Some(declared) = properties.get(name) else {
+        let Some(&name) = property_by_flag.get(flag_name) else {
             return Err(usage_error(
-                format!("Unknown flag --{name}."),
+                format!("Unknown flag --{flag_name}."),
                 exit::INVALID_INPUT,
             ));
         };
+        let declared = &properties[name];
         let property = resolve(declared, definitions);
         if property.get("type") == Some(&json!("boolean")) {
             input.insert(
@@ -2492,7 +3135,7 @@ async fn parse_flags<C: Send + Sync + 'static>(
             .or_else(|| remaining.next().cloned())
             .ok_or_else(|| {
                 usage_error(
-                    format!("The flag --{name} needs a value."),
+                    format!("The flag --{flag_name} needs a value."),
                     exit::INVALID_INPUT,
                 )
             })?;
@@ -2534,13 +3177,13 @@ async fn parse_flags<C: Send + Sync + 'static>(
                     exit::INVALID_INPUT,
                 ));
             }
-            from_standard_input = Some((name, property));
+            from_standard_input = Some((name, flag_name.to_owned(), property));
             input.remove(name);
             continue;
         }
         match repeated_items(property, definitions) {
             None => {
-                input.insert(name.to_owned(), value_of(name, &text, property)?);
+                input.insert(name.to_owned(), value_of(flag_name, &text, property)?);
             }
             Some(items) if is_attachment_schema(&items) => {
                 if text == FROM_STANDARD_INPUT {
@@ -2566,13 +3209,13 @@ async fn parse_flags<C: Send + Sync + 'static>(
                     });
                 }
             }
-            Some(items) => match repeated.iter_mut().find(|(each, _, _)| each == name) {
-                Some((_, _, values)) => values.push(text),
-                None => repeated.push((name.to_owned(), items, vec![text])),
+            Some(items) => match repeated.iter_mut().find(|(each, _, _, _)| each == name) {
+                Some((_, _, _, values)) => values.push(text),
+                None => repeated.push((name.to_owned(), flag_name.to_owned(), items, vec![text])),
             },
         }
     }
-    for (name, items, values) in repeated {
+    for (name, flag_name, items, values) in repeated {
         let json_array = match values.as_slice() {
             [only] => serde_json::from_str::<Value>(only)
                 .ok()
@@ -2584,7 +3227,7 @@ async fn parse_flags<C: Send + Sync + 'static>(
             None => Value::Array(
                 values
                     .iter()
-                    .map(|text| value_of(&name, text, &items))
+                    .map(|text| value_of(&flag_name, text, &items))
                     .collect::<Result<_, _>>()?,
             ),
         };
@@ -2593,7 +3236,7 @@ async fn parse_flags<C: Send + Sync + 'static>(
     if let Some(fields) = filter_fields.filter(|_| !filter_texts.is_empty()) {
         input.insert(WHERE.to_owned(), filters(&fields, &filter_texts)?);
     }
-    let from_standard_input = from_standard_input.filter(|(name, _)| !input.contains_key(*name));
+    let from_standard_input = from_standard_input.filter(|(name, _, _)| !input.contains_key(*name));
     let has_pending_attachment = |name: &str| {
         pending_attachments.iter().any(|entry| match entry {
             PendingAttachment::Single { name: n, .. }
@@ -2608,18 +3251,20 @@ async fn parse_flags<C: Send + Sync + 'static>(
         .filter_map(Value::as_str)
     {
         if !input.contains_key(name)
-            && from_standard_input.is_none_or(|(read, _)| read != name)
+            && from_standard_input
+                .as_ref()
+                .is_none_or(|(read, _, _)| *read != name)
             && !has_pending_attachment(name)
         {
             return Err(usage_error(
-                format!("The flag --{name} is required."),
+                format!("The flag --{} is required.", cli_flag_name(name, flag_case)),
                 exit::INVALID_INPUT,
             ));
         }
     }
-    if let Some((name, property)) = from_standard_input {
+    if let Some((name, flag_name, property)) = from_standard_input {
         let text = standard_input_text(io)?;
-        input.insert(name.to_owned(), value_of(name, &text, property)?);
+        input.insert(name.to_owned(), value_of(&flag_name, &text, property)?);
     }
     for pending in pending_attachments {
         match pending {

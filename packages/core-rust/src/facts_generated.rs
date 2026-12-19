@@ -281,6 +281,14 @@ pub(crate) const DEFAULT_HAS_RESERVED_FLAG_MESSAGE: &str =
 pub(crate) const FLAG_OF_DEFAULT_MESSAGE: &str =
     "{where}: the alias {name} has the name of a flag of the default alias {default}";
 
+pub(crate) const CLI_RESUME_FLAG_DESCRIPTIONS: [(&str, &str); 2] = [
+    ("cursor", "Resume after this cursor of an occurrence."),
+    (
+        "max-age-ms",
+        "Do not replay occurrences older than this number of milliseconds.",
+    ),
+];
+
 pub(crate) mod filter_messages {
     pub const NO_OPERATOR: &str = "The filter {filter} of --where has no operator. Use = or !=.";
     pub const OTHER_OPERATOR: &str = "The filter {filter} of --where has the operator {operator} after the field {field}. Use = or !=.";

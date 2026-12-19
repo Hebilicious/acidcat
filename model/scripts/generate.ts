@@ -324,7 +324,7 @@ const programFlags = list(field(data, "programFlags")).map(text);
 const resumeFlags = list(field(data, "resumeFlags")).map(text);
 const reservedFlags = list(field(data, "reservedFlags")).map(named);
 const exitCode = integer(field(data, "invalidInputExitCode"));
-const START_MESSAGE_KEYS = ["genericCommand", "sharedPrefix", "resumeProperty"] as const;
+const START_MESSAGE_KEYS = ["genericCommand", "sharedPrefix", "resumeProperty", "badFlagName", "duplicateFlagName", "badFlagCase", "duplicateFlagSpelling"] as const;
 
 const facts = field(factsState, "facts");
 const numbered = (value: unknown): readonly (readonly [string, number])[] =>
@@ -440,9 +440,11 @@ const mcpRejections = list(field(facts, "mcpRejections")).map((each) => {
   return { rejection: string(field(each, "rejection")), status: integer(field(each, "status")), code: code.tag === "Code" ? integer(code.value) : undefined };
 });
 const aliasMessages = list(field(facts, "aliasMessages")).map(pair).map(([key, template]) => [string(key), string(template)] as const);
+const cliResumeFlagDescriptions = list(field(facts, "cliResumeFlagDescriptions")).map(pair).map(([key, description]) => [string(key), string(description)] as const);
+const startMessages = START_MESSAGE_KEYS.map((key) => [key, string(field(field(facts, "startMessages"), key))] as const);
 const messages = [
   ...MESSAGE_KEYS.map((key) => [key, text(field(field(data, "messages"), key))] as const),
-  ...START_MESSAGE_KEYS.map((key) => [key, string(field(field(facts, "startMessages"), key))] as const),
+  ...startMessages,
 ];
 const formNames = { human: text(field(field(data, "formNames"), "human")), json: text(field(field(data, "formNames"), "json")) };
 const listWords = field(data, "list");
@@ -794,6 +796,10 @@ const specFacts = [
   typescriptTuple("CLI_RESERVED_FLAGS", programFlags),
   "",
   typescriptTuple("CLI_RESUME_FLAGS", resumeFlags.map((flag) => flag.replace(/^--/, ""))),
+  "",
+  typescriptRecord("CLI_RESUME_FLAG_DESCRIPTIONS", cliResumeFlagDescriptions.map(([key, description]) => [key, JSON.stringify(description)] as const)),
+  "",
+  typescriptRecord("CLI_START_MESSAGES", startMessages.map(([key, template]) => [key, JSON.stringify(template)] as const)),
   "",
   `export const KEEPALIVE_MS = ${keepaliveMs};`,
   "",
@@ -1176,6 +1182,8 @@ const rustFacts = [
   "",
   ...aliasMessages.map(([key, template]) => rustConst(`${snake(key)}_MESSAGE`, "&str", rustString(template))),
   "",
+  rustArray("CLI_RESUME_FLAG_DESCRIPTIONS", "(&str, &str)", cliResumeFlagDescriptions.map((entry) => rustTuple(entry.map(rustString)))),
+  "",
   "pub(crate) mod filter_messages {",
   ...filterMessages.map(([key, template]) => rustConst(snake(key), "&str", rustString(template), "    ", "pub")),
   rustConst("HELP_HEADER", "&str", rustString(filterHelpHeader), "    ", "pub"),
@@ -1405,6 +1413,15 @@ const goFacts = [
   goConstBlock(mcpEventErrors.map(([name, code]) => [`EventError${goExported(name)}`, String(code)] as const)),
   "",
   goConstBlock(aliasMessages.map(([key, template]) => [`AliasMessage${goExported(key)}`, goString(template)] as const)),
+  "",
+  "type ResumeFlagDescription struct {",
+  "\tName        string",
+  "\tDescription string",
+  "}",
+  "",
+  "var CLIResumeFlagDescriptions = []ResumeFlagDescription{",
+  ...cliResumeFlagDescriptions.map(([name, description]) => `\t{Name: ${goString(name)}, Description: ${goString(description)}},`),
+  "}",
   "",
   goConstBlock([
     ...filterMessages.map(([key, template]) => [`FilterMessage${goExported(key)}`, goString(template)] as const),

@@ -49,6 +49,10 @@ export const MESSAGES = {
   genericCommand: "The command {command} has the same name as a command of the command line.",
   sharedPrefix: "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.",
   resumeProperty: "The input of the event {id} has a property {flag}, which is a flag of watch.",
+  badFlagName: "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name.",
+  duplicateFlagName: "The input properties {first} and {second} of {id} both give the CLI flag --{flag}.",
+  badFlagCase: "{where}: options.cli.flagCase must be exact, kebab or any",
+  duplicateFlagSpelling: "The flag --{flag} was given with two spellings: --{first} and --{second}.",
 } as const;
 
 export const FORM_NAMES = { human: "the human form", json: "JSON" } as const;

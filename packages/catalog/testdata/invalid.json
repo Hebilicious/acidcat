@@ -1652,6 +1652,28 @@
       "checkErrors": [
         "target cli has invalid preferredViews for file.format"
       ]
+    },
+    {
+      "name": "cli-flag-case",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ],
+            "options": {
+              "cli": {
+                "flagCase": "camel"
+              }
+            }
+          }
+        },
+        "capabilities": {}
+      },
+      "libraryErrors": [
+        "target cli has invalid flagCase"
+      ]
     }
   ]
 }

@@ -100,6 +100,7 @@ impl CliUi {
 pub(crate) enum Formatted {
     Value,
     Failure,
+    FailureTag,
     Payload,
 }
 
@@ -182,6 +183,7 @@ impl CliFormats {
             let what = match of {
                 Formatted::Value => "the value",
                 Formatted::Failure => "the failures",
+                Formatted::FailureTag => "the failure",
                 Formatted::Payload => "the payload",
             };
             self.problems.push(format!(
@@ -215,6 +217,14 @@ impl CliFormats {
         self.add(Formatted::Failure, &capability.id, format)
     }
 
+    pub fn failure_tag<F: DeserializeOwned>(
+        self,
+        tag: &str,
+        format: impl Fn(&F, &CliUi) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.add(Formatted::FailureTag, tag, format)
+    }
+
     pub fn event<C, X, P: DeserializeOwned>(
         self,
         event: &EventDefinition<C, X, P>,
@@ -228,11 +238,13 @@ impl CliFormats {
         target: &str,
         capability_ids: &[String],
         event_ids: &[String],
+        failure_tags: &[String],
     ) -> Vec<String> {
         let mut problems = self.problems.clone();
         for format in &self.formats {
             let (ids, what) = match format.of {
                 Formatted::Value | Formatted::Failure => (capability_ids, "a capability"),
+                Formatted::FailureTag => (failure_tags, "a failure"),
                 Formatted::Payload => (event_ids, "an event"),
             };
             if !ids.contains(&format.id) {
@@ -250,8 +262,19 @@ impl CliFormats {
             .formats
             .iter()
             .find(|format| format.of == of && format.id == id);
-        if let Some(format) = format
-            && let Ok(Some(text)) = without_panic_message(|| (format.format)(value, ui))
+        if let Some(format) = format {
+            if let Ok(Some(text)) = without_panic_message(|| (format.format)(value, ui)) {
+                return text;
+            }
+            return layout(value);
+        }
+        if of == Formatted::Failure
+            && let Some(tag) = value.get("_tag").and_then(Value::as_str)
+            && let Some(shared) = self
+                .formats
+                .iter()
+                .find(|format| format.of == Formatted::FailureTag && format.id == tag)
+            && let Ok(Some(text)) = without_panic_message(|| (shared.format)(value, ui))
         {
             return text;
         }

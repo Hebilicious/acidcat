@@ -294,12 +294,18 @@ class Catalog:
 
     def _preference_problems(self, name: str, target: dict[str, Any]) -> list[str]:
         cli = (target.get("options") or {}).get("cli")
-        if not isinstance(cli, dict) or "preferredViews" not in cli:
+        if not isinstance(cli, dict):
             return []
+        problems: list[str] = []
+        if "flagCase" in cli:
+            fc = cli["flagCase"]
+            if "cli" not in target["surfaces"] or fc not in ("exact", "kebab", "any"):
+                problems.append(f"target {name} has invalid flagCase")
+        if "preferredViews" not in cli:
+            return problems
         preferences = cli["preferredViews"]
         if not isinstance(preferences, dict):
-            return [f"target {name} has invalid preferredViews"]
-        problems = []
+            return [*problems, f"target {name} has invalid preferredViews"]
         for id, names in preferences.items():
             cap = self._capabilities.get(id, {})
             if ("cli" not in target["surfaces"] or name not in cap.get("audience", []) or not isinstance(names, list)

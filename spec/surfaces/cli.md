@@ -5,7 +5,21 @@ A protocol surface that serves the catalog of a target as a command line. The co
 ## Commands
 
 - **Names.** Each capability in the target is a command. The segments of the id give the path of the command: `aircon.power.set` becomes `aircon power set`. A shared prefix is a command that only contains other commands.
-- **Input.** Each top-level property of the input schema becomes a flag with the same name, for example `--celsius 22` or `--celsius=22`. Each flag that is not a switch takes a value. Such a flag, with no `=`, takes the next argument as its value, also when that argument starts with `-`: `--key --cursor` gives the value `--cursor`. The argument `--help` is the exception: it is not the value of the flag before it, and the program writes the help. The same is true for `-h`, when the program takes it as `--help`. Such a flag with no argument after it is not valid. A switch takes no value, so the argument after it is an argument of its own. If the input schema has a `$ref`, use the type that it refers to, also when the schema has other members, such as a `description`. If a property schema is a `$ref`, use the type that it refers to. A property in `required` is a required flag. The provider validates the input against the schema.
+- **Input.** Each top-level property of the input schema becomes a flag `--<flag-name>`, for example `--celsius 22`, `--celsius=22` or `--retry-after-seconds 60`. `options.cli.flagCase` on the target chooses how `<flag-name>` derives from a property name:
+
+  - `"exact"` (the default, when `options.cli.flagCase` is omitted): `<flag-name>` is the property name verbatim. No conversion occurs.
+  - `"kebab"`: derive `<flag-name>` from the property name in three steps:
+
+    1. Replace each `_` with `-`.
+    2. Insert `-` between an ASCII lowercase letter or digit and an ASCII uppercase letter (`[a-z0-9][A-Z]`), and between an ASCII uppercase letter followed by an ASCII uppercase letter and an ASCII lowercase letter (`[A-Z][A-Z][a-z]`).
+    3. Convert all ASCII uppercase letters to lowercase.
+
+    For example: `retryAfterSeconds` becomes `retry-after-seconds`, `retry_after_seconds` becomes `retry-after-seconds`, `mediaType` becomes `media-type`, `textOnly` becomes `text-only`, `maxAgeMs` becomes `max-age-ms`, `HTTPPort` becomes `http-port`, and `already-kebab` stays `already-kebab`. Each derived flag name MUST match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, MUST NOT be a reserved flag (`--help`, `--version`, or `--cursor` / `--max-age-ms` on an event), and two top-level properties of the same input schema MUST NOT derive the same flag name. `acid-cat check` rejects a catalog that breaks any of these rules, and a program MUST stop with an error when it starts. The command line accepts `--<flag-name>` only, and stores the value in the input object under the original property name from the schema.
+  - `"any"`: uses the same canonical kebab-case `<flag-name>` and the same validation and collision rules as `"kebab"` for `usage`, `list`, `--help` and error messages. On input, the command line accepts any of four spellings for each property: canonical kebab-case (`--retry-after-seconds`), camelCase (`--retryAfterSeconds`, formed by removing `-` and uppercasing the next ASCII letter), snake_case (`--retry_after_seconds`, formed by replacing `-` with `_`), and the original schema property name. Two top-level properties of the same input schema MUST NOT share an accepted spelling. Passing two spellings of the same non-repeated flag on one invocation is rejected as a duplicate flag (exit code 3, empty standard output); for repeated array and filter flags, spellings accumulate in argument order. Under `"kebab"` and `"any"`, an accepted spelling of a top-level property flag MUST NOT be a reserved flag (`--help`, `--version`, or `--cursor` / `--max-age-ms` on an event). Output flags and flag aliases on the default alias MUST NOT collide with any accepted spelling of a property flag. Output view flags (`--view`, `--json`) follow [Output views](#output-views).
+
+  `call <id> '<json>'` and `watch <id> '<json>'` always take the original property names from the schema. When projecting a catalog to a target, keep `options.cli.flagCase` on that target.
+
+  Each flag that is not a switch takes a value. Such a flag, with no `=`, takes the next argument as its value, also when that argument starts with `-`: `--key --cursor` gives the value `--cursor`. The argument `--help` is the exception: it is not the value of the flag before it, and the program writes the help. The same is true for `-h`, when the program takes it as `--help`. Such a flag with no argument after it is not valid. A switch takes no value, so the argument after it is an argument of its own. If the input schema has a `$ref`, use the type that it refers to, also when the schema has other members, such as a `description`. If a property schema is a `$ref`, use the type that it refers to. A property in `required` is a required flag. The provider validates the input against the schema.
 
   | Property schema | Flag value |
   | --- | --- |
@@ -30,7 +44,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
 
   1. The name of the program.
   2. If the capability has an input schema with no top-level `properties` member: `call <id> '<json>'`, with the id of the capability. Nothing comes after it.
-  3. If not, the path of the command, then one part for each flag. The required flags come first, then the optional flags. In each of these two lists, the flags are in code point order of their names.
+  3. If not, the path of the command, then one part for each flag. The required flags come first, then the optional flags. In each of these two lists, the flags are in code point order of their derived flag names.
 
   | Property schema | Required flag | Optional flag |
   | --- | --- | --- |
@@ -46,15 +60,31 @@ A protocol surface that serves the catalog of a target as a command line. The co
   | Other | `--name <json>` | `[--name <json>]` |
 
   If a property schema or an `items` schema is a `$ref`, use the type that it refers to. A value shown as `<json>` or `<document>`, and the input `'<json>'`, also take the value `-`, which reads [standard input](#standard-input). A capability with no input schema, or with `"properties": {}`, has no flags. For example, with the program name `aircon`: `aircon power set --on`, `aircon fan set --speed <auto|low|medium|high>`, `aircon schedule set --days <mon|tue|wed|thu|fri|sat|sun>... [--hours <integer>...]` and `aircon status get`.
-- **Help.** If an argument after the path of a command is `--help`, the program MUST write the help of the capability to standard output, and the exit code is 0. The program does not call the capability. The **help** of a capability, an alias or an event has three parts, each on its own line:
+- **Help.** If an argument after the path of a command is `--help`, the program MUST write the help of the capability to standard output, and the exit code is 0. The program does not call the capability. The **help** of a capability, an alias or an event has these sections, separated by one empty line:
 
-  1. `Usage: ` and the usage.
-  2. An empty line.
-  3. The description.
+  1. `Usage: ` and the **synopsis**. If the input schema has no top-level `properties` member, the synopsis is the full usage (`<program> call <id> '<json>'`, `<program> <alias> '<json>'`, or `<program> watch <id> '<json>' [--cursor <string>] [--max-age-ms <integer>]`). Otherwise, the synopsis is `<program>`, the command path or alias name, any positional arguments of the alias, each required flag in usage order, and `[flags]` when the command, alias or event has at least one optional flag. For an event, `--cursor` and `--max-age-ms` are optional flags, so an event with top-level `properties` or no input schema ends with `[flags]`.
+  2. The description.
+  3. `Arguments:`, when an alias has [positional arguments](#positional-arguments). List each positional argument in the order of `arguments`. For each argument, write two spaces and its exact positional usage token (for example `  <path>`, `  [<path>]`, `  <catalog>...`, or `  <a|b>`). When the property schema (or the type its `$ref` refers to) has a non-empty `description` or a `default` annotation, write one more line indented with six spaces using the same format as `Flags:` (`      <description> (default: <canonical-json>)`, `      <description>`, or `      Default: <canonical-json>`).
+  4. `Flags:`, when the command, alias or event has at least one flag (excluding positional arguments of an alias, and including `--cursor` and `--max-age-ms` for an event). List the required flags first, then the optional flags, each in code point order of derived flag name, with `--cursor` and `--max-age-ms` at the end for an event. For each flag, write two spaces and its exact usage token (for example `  --on`, `  [--strict]`, `  [--deadline <integer>]`, `  [--cursor <string>]` or `  [--max-age-ms <integer>]`). When the property schema (or the type its `$ref` refers to) has a non-empty `description` or a `default` annotation, write one more line indented with six spaces:
+     - Both present: `      <description> (default: <canonical-json>)`
+     - Only `description`: `      <description>`
+     - Only `default`: `      Default: <canonical-json>`
 
-  For example: `aircon power set --help` writes `Usage: aircon power set --on`, an empty line, and `Turn the unit on or off.`
+     Format `<canonical-json>` in compact [canonical JSON](../catalog.md#canonical-form) with no spaces. A `default` annotation in JSON Schema is documentation only; the CLI surface does not inject defaults at run time. For an event, `--cursor` has the description `Resume after this cursor of an occurrence.` and `--max-age-ms` has the description `Do not replay occurrences older than this number of milliseconds.`
+  5. The [filter list](#filters), when the flags include a [filter flag](#filters).
 
-  When the flags of the usage have a [filter flag](#filters), the help has two more parts, each on its own line: an empty line, and the [filter list](#filters).
+  For example: `aircon power set --help` writes:
+
+  ```
+  Usage: aircon power set --on
+
+  Turn the unit on or off.
+
+  Flags:
+    --on
+  ```
+
+  Root `--help` lists each alias with its synopsis (without the program name prefix) so commands with many optional flags stay concise.
 
   A program MAY take the argument `-h` as `--help` in each rule of this surface, unless a flag that the application adds has the name `-h`.
 - **Shared prefix.** The **command list** of a shared prefix has the line `Commands:`, then one line for each capability whose path starts with the words of the shared prefix. Each of these lines is two spaces and the usage of the capability. The capabilities are in the order of `list`. For example, `aircon status` has the command list `Commands:`, `  aircon status get`, `  aircon status report` and `  aircon status export --path <string>`.
@@ -150,7 +180,7 @@ An alias can also have members whose names start with `x-`. A program ignores th
 - **Names.** A **command alias** has a name that is one word, or two words with one space between them, for example `fan high`. A **flag alias** has a name that is `--` and one word. Each word matches `[a-z][a-z0-9]*(-[a-z0-9]+)*`. The first word of the name of a command alias MUST NOT be `call`, `list` or `watch`. The name of a command alias MUST NOT be the path of the command of a capability in the target. The name of a flag alias MUST NOT be `--help`, `--version`, or the name of a different flag of the program, for example a flag that the application adds.
 - **Prefix default.** The name of a command alias MAY be a shared prefix of one word or two words: `inbox` for the capabilities `inbox.adopt` and `inbox.list`, or `aircon power` for `aircon.power.set`. The alias is then the **prefix default** of that shared prefix. The commands under the shared prefix keep their paths. A two-word alias can also have a first word that is a shared prefix, when its name is not the path of a command: `inbox all`.
 - **Group.** The command aliases whose names have the same first word are a **group**. A group can have a one-word alias with that word and two-word aliases: `fan`, `fan auto` and `fan high`.
-- **Call.** The name of an alias is the first argument, or the first two arguments for a two-word alias: `aircon status`, `aircon --on`, `aircon fan high`. The flags come after the name, with the rules of [Commands](#commands). The flags come from the properties of the input schema that are not in the fixed input. A property in the fixed input is not a flag: a flag with its name is not valid. The input is the fixed input with the properties of the flags. The provider validates this input, fixed input included, as it validates the input of each call or subscription. If an argument after the name is `--help`, the program MUST write the [help](#commands) of the alias to standard output, with the usage of the alias, and the exit code is 0.
+- **Call.** The name of an alias is the first argument, or the first two arguments for a two-word alias: `aircon status`, `aircon --on`, `aircon fan high`. The flags come after the name, with the rules of [Commands](#commands). The flags come from the properties of the input schema that are not in the fixed input. A property in the fixed input is not a flag: a flag with its name is not valid. The input is the fixed input with the properties of the flags. The provider validates this input, fixed input included, as it validates the input of each call or subscription. If an argument after the name is `--help`, the program MUST write the [help](#commands) of the alias to standard output, and the exit code is 0.
 - **Dispatch.** The program finds the command or the alias of the arguments in this order:
 
   1. If the arguments start with the path of the command of a capability, the program runs that command: `aircon aircon power set --on`.
@@ -198,7 +228,7 @@ A **positional argument** is a property of the input that an alias takes as a va
   | Property schema | Required argument | Optional argument |
   | --- | --- | --- |
   | `enum` of strings | `<a\|b>`, with the strings in the order of the `enum` | `[<a\|b>]` |
-  | `integer`, `number` or `string` | `<name>`, with the name of the property | `[<name>]` |
+  | `integer`, `number` or `string` | `<name>`, with the derived flag name of the property | `[<name>]` |
   | `array` with simple items | `<value>...`, with `<value>` as above for the `items` schema, for example `<name>...` or `<a\|b>...` | `[<value>...]` |
 
   For example, with `"arguments": ["catalog"]` for a required `array` of strings, and an optional boolean `strict`: `acid-cat check <catalog>... [--strict]`.
@@ -207,9 +237,9 @@ A **positional argument** is a property of the input that an alias takes as a va
 
 - **Names.** `watch <id>` subscribes to the event with that id. If the event is not in the target, the subscription fails as `unknown-capability`, whatever the arguments after the id, also `--help`.
 - **Input.** If the input schema of the event has a top-level `properties` member, each property is a flag, with the rules of [Commands](#commands): `aircon watch aircon.status.changed --room kitchen`. If not, `watch <id> [input]` takes the input as JSON text. The default input is `{}`.
-- **Cursor.** `--cursor <cursor>` gives the cursor, and `--max-age-ms <integer>` gives `maxAgeMs`. Each occurrence on standard output has its cursor, so a script can keep the last cursor, and resume with it after the program stops. They take a value as the flags of the input do. The program reads the arguments from left to right, so `--key --cursor` gives the flag `--key` the value `--cursor`, and `--cursor --key` gives the cursor `--key`. These two flags are not properties of the input. If the input schema of an event has a top-level property `cursor` or `max-age-ms`, the program MUST stop with an error when it starts.
+- **Cursor.** `--cursor <cursor>` gives the cursor, and `--max-age-ms <integer>` gives `maxAgeMs`. Each occurrence on standard output has its cursor, so a script can keep the last cursor, and resume with it after the program stops. They take a value as the flags of the input do. The program reads the arguments from left to right, so `--key --cursor` gives the flag `--key` the value `--cursor`, and `--cursor --key` gives the cursor `--key`. These two flags are not properties of the input. If any accepted spelling of a top-level property of the input schema of an event is `cursor` or `max-age-ms` under the target's `options.cli.flagCase`, `acid-cat check` rejects the catalog and the program MUST stop with an error when it starts.
 - **Usage.** The `usage` of an event is the name of the program, `watch`, the id, the flags as for a capability, and then `[--cursor <string>] [--max-age-ms <integer>]`. If the input schema has no top-level `properties` member, it is the name of the program, `watch <id> '<json>'`, and the same two flags.
-- **Help.** If an argument after `watch <id>` is `--help`, and the event is in the target, the program MUST write the [help](#commands) of the event to standard output, with the usage of the event, and the exit code is 0. The program does not subscribe.
+- **Help.** If an argument after `watch <id>` is `--help`, and the event is in the target, the program MUST write the [help](#commands) of the event to standard output, and the exit code is 0. The program does not subscribe.
 - **Occurrences.** Each occurrence goes to standard output as its JSON on one line, as soon as it comes.
 - **Cancellation.** An interrupt (`SIGINT`) cancels the subscription. If the subscription has not ended within a grace period after the interrupt, the program SHOULD exit with code 130, and write nothing to standard error. At a second interrupt, it SHOULD exit in the same way at once.
 

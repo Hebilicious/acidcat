@@ -3,13 +3,14 @@ import {
   CLI_RESUME_FLAGS,
   cliAliasInput,
   cliAliasOfArgs,
+  cliFlagSpellings,
   cliInputSchema,
   cliValueFlags,
   commandPath,
   isJsonObject,
   ownMember,
 } from "@acid-cat/spec-ts";
-import type { CatalogDocument, CliAliases } from "@acid-cat/spec-ts";
+import type { CatalogDocument, CliAliases, CliFlagCase } from "@acid-cat/spec-ts";
 
 import { filled } from "./cli-output.ts";
 import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./cli-output.generated.ts";
@@ -18,7 +19,7 @@ export type ValueFlagsOf = (args: readonly string[]) => readonly string[];
 
 const VIEW_FLAGS = new Set(["--json", "--view"]);
 
-export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases): ValueFlagsOf {
+export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases, flagCase: CliFlagCase = "exact"): ValueFlagsOf {
   const types = catalog.$defs ?? {};
   const withoutViews = (flags: readonly string[], hasViews: boolean): readonly string[] =>
     hasViews ? flags.filter((flag) => !VIEW_FLAGS.has(flag)) : flags;
@@ -26,7 +27,7 @@ export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases
     .map(([id, capability]) => ({
       path: commandPath(id),
       flags: withoutViews(
-        cliValueFlags({ kind: "capability" }, capability.input === undefined ? undefined : cliInputSchema(capability.input, types)),
+        cliValueFlags({ kind: "capability" }, capability.input === undefined ? undefined : cliInputSchema(capability.input, types), flagCase),
         capability.views !== undefined,
       ),
     }))
@@ -35,14 +36,14 @@ export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases
   const events = new Map(
     Object.entries(catalog.events ?? {}).map(([id, event]) => [
       id,
-      cliValueFlags({ kind: "event" }, event.input === undefined ? undefined : cliInputSchema(event.input, types)),
+      cliValueFlags({ kind: "event" }, event.input === undefined ? undefined : cliInputSchema(event.input, types), flagCase),
     ]),
   );
   const resumeOnly = CLI_RESUME_FLAGS.map((name) => `--${name}`);
   const aliasFlags = new Map(
     declared.aliases.map((alias) => {
       const hasViews = alias.kind === "capability" && ownMember(catalog.capabilities, alias.id)?.views !== undefined;
-      return [alias.name, withoutViews(cliValueFlags(alias, cliAliasInput(catalog, alias)), hasViews)] as const;
+      return [alias.name, withoutViews(cliValueFlags(alias, cliAliasInput(catalog, alias), flagCase), hasViews)] as const;
     }),
   );
   const defaultFlags = declared.default === undefined ? [] : (aliasFlags.get(declared.default.name) ?? []);
@@ -74,7 +75,7 @@ export function checkCommandPaths(paths: readonly (readonly string[])[]): void {
   }
 }
 
-export function takenFlags(catalog: CatalogDocument, aliases: readonly { readonly name: string }[]): ReadonlyMap<string, string> {
+export function takenFlags(catalog: CatalogDocument, aliases: readonly { readonly name: string }[], flagCase: CliFlagCase = "exact"): ReadonlyMap<string, string> {
   const taken = new Map<string, string>();
   const take = (name: string, what: string) => {
     if (!taken.has(name)) taken.set(name, what);
@@ -88,7 +89,9 @@ export function takenFlags(catalog: CatalogDocument, aliases: readonly { readonl
   ];
   for (const { member, id, input } of members) {
     const properties = input === undefined ? undefined : cliInputSchema(input, types).properties;
-    for (const property of Object.keys(isJsonObject(properties) ? properties : {})) take(`--${property}`, `a flag of the ${member} ${id}`);
+    for (const property of Object.keys(isJsonObject(properties) ? properties : {})) {
+      for (const spelling of cliFlagSpellings(property, flagCase)) take(`--${spelling}`, `a flag of the ${member} ${id}`);
+    }
   }
   return taken;
 }

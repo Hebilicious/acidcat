@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { accessScopes, inputPropertyAudienceErrors, isAccess, isOutputViews, viewErrors, bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
+import { accessScopes, inputPropertyAudienceErrors, isAccess, isOutputViews, viewErrors, bundle, cliAliases, cliFlagErrors, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument as Catalog, CatalogEvent } from "@acid-cat/spec-ts";
 import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
@@ -22,7 +22,7 @@ const KNOWN_MEMBERS = {
   target: ["surfaces", "description", "options"],
   capability: ["description", "audience", "access", "input", "output", "views", "failures", "readOnly", "destructive", "idempotent", "state", "inputPropertyAudience"],
   event: ["description", "audience", "access", "input", "payload"],
-  cliOptions: ["aliases", "default", "preferredViews"],
+  cliOptions: ["aliases", "default", "flagCase", "preferredViews"],
   mcpOptions: ["skills"],
 };
 
@@ -134,7 +134,7 @@ function ruleErrors(catalog: Catalog): string[] {
     }
   }
   errors.push(...viewErrors(catalog));
-  for (const [name, target] of Object.entries(catalog.targets)) errors.push(...cliAliases(catalog, name).errors, ...mcpOptionsErrors(name, target));
+  for (const [name, target] of Object.entries(catalog.targets)) errors.push(...cliFlagErrors(catalog, name), ...cliAliases(catalog, name).errors, ...mcpOptionsErrors(name, target));
   return errors;
 }
 

@@ -205,6 +205,12 @@ export class Catalog {
       for (const surface of target.surfaces) {
         if (!NAME.test(surface)) problems.push(`the target ${name} names the malformed surface ${surface}`);
       }
+      const cli = isJsonObject(target.options) ? target.options.cli : undefined;
+      if (isJsonObject(cli) && cli.flagCase !== undefined) {
+        if (!target.surfaces.includes("cli") || (cli.flagCase !== "exact" && cli.flagCase !== "kebab" && cli.flagCase !== "any")) {
+          problems.push(`target ${name} has invalid flagCase`);
+        }
+      }
     }
     for (const [name, schema] of this.#types) {
       if (!TYPE_NAME.test(name)) problems.push(`the type name ${name} is malformed`);

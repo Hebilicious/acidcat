@@ -545,7 +545,7 @@ The default form is JSON, even on a terminal. The `output` option adds a human f
 
 - `flags`: the output flags. Each has `names` (`--word`, or `-x` with one letter or digit) and either `form: "human" | "json"` for a switch, or `values` that map each value to a form. An output flag can appear anywhere before a later `--`. The last output flag wins. A missing or unknown value exits with 3.
 - `default`: `"json"` (the default) or `"auto"`. With `"auto"`, `cliMain` picks the human form when standard output is a terminal, `CI` is not set, and no coding agent is detected. `runCli` takes the form from `io.output`.
-- `formats`: formatters made by `cliFormat`.
+- `formats`: formatters made by `cliFormat` and `cliFailureFormat`.
 
 The agent variables are `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`, `GEMINI_CLI`, `OPENCODE`, `AMP_CURRENT_THREAD_ID`, `AUGMENT_AGENT`, `QWEN_CODE_SESSION_ID`, `PI_CODING_AGENT`, `CRUSH` and `COPILOT_AGENT`. One counts as set unless it is empty, `0`, `false`, `no` or `off`.
 
@@ -569,10 +569,10 @@ The human form changes only how output looks; exit codes, streams, help and `--v
 - `list` prints each command with its description.
 - The generic layout prints `key  value` lines for scalars, an indented block for nested members, arrays of scalars joined with `, `, arrays of flat objects as a table, and other arrays as a `- ` list.
 
-`cliFormat(capabilityOrEvent, formatter)` types the value, each failure and the payload from the schemas. The formatter gets the decoded value and `ui`: `bold`, `dim`, `ok`, `warn`, `error`, and `table(header, rows)`. If decoding fails or the formatter throws, the generic layout is used. Two formats for one id, or a format outside the target, make `runCli` reject.
+`cliFormat(capabilityOrEvent, formatter)` types the value, each failure and the payload from the schemas. `cliFailureFormat(tag, schema?, formatter)` registers a shared failure formatter for a declared failure tag across all capabilities in the target; per-capability failure formatters in `cliFormat` take precedence. Each formatter gets the decoded value and `ui`: `bold`, `dim`, `ok`, `warn`, `error`, and `table(header, rows)`. If decoding fails or the formatter throws, the generic layout is used. Two formats for one id or failure tag, or a format outside the target, make `runCli` reject. Set `options.cli.flagCase` (or `cli: { flagCase }` on a target) to `"exact"` (default), `"kebab"`, or `"any"` to control CLI flag casing.
 
 ```ts
-import { cliFormat, cliMain } from "@acid-cat/core-ts";
+import { cliFailureFormat, cliFormat, cliMain } from "@acid-cat/core-ts";
 import type { CliUi } from "@acid-cat/core-ts";
 
 const statusText = (status: z.infer<typeof Status>, ui: CliUi) => `${ui.bold(status.power ? "on" : "off")} · ${status.mode}`;
@@ -588,7 +588,8 @@ cliMain(aircon, {
       { names: ["--json"], form: "json" },
     ],
     formats: [
-      cliFormat(statusGet, { value: statusText, failures: { Offline: (_, ui) => ui.error("offline") } }),
+      cliFormat(statusGet, statusText),
+      cliFailureFormat("Offline", Offline, (_, ui) => ui.error("offline")),
       cliFormat(statusChanged, statusText),
     ],
   },

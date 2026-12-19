@@ -32,6 +32,84 @@ func CanonicalText(catalog map[string]any) (string, error) {
 	return out.String(), nil
 }
 
+// CanonicalJSON writes any JSON value in compact canonical JSON: keys sorted by code point, no spaces, and ECMAScript
+// number formatting.
+func CanonicalJSON(value any) (string, error) {
+	var out strings.Builder
+	if err := writeCompact(&out, value); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
+func writeCompact(out *strings.Builder, value any) error {
+	switch v := value.(type) {
+	case map[string]any:
+		keys := sortedKeys(v)
+		out.WriteByte('{')
+		for i, key := range keys {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			writeString(out, key)
+			out.WriteByte(':')
+			if err := writeCompact(out, v[key]); err != nil {
+				return err
+			}
+		}
+		out.WriteByte('}')
+	case []any:
+		out.WriteByte('[')
+		for i, item := range v {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			if err := writeCompact(out, item); err != nil {
+				return err
+			}
+		}
+		out.WriteByte(']')
+	case []string:
+		out.WriteByte('[')
+		for i, item := range v {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			writeString(out, item)
+		}
+		out.WriteByte(']')
+	case nil:
+		out.WriteString("null")
+	case bool:
+		out.WriteString(strconv.FormatBool(v))
+	case string:
+		writeString(out, v)
+	case int:
+		return writeCompact(out, int64(v))
+	case int64:
+		if -exactIntegerLimit <= v && v <= exactIntegerLimit {
+			out.WriteString(strconv.FormatInt(v, 10))
+			return nil
+		}
+		return writeCompact(out, float64(v))
+	case uint64:
+		if v <= exactIntegerLimit {
+			out.WriteString(strconv.FormatUint(v, 10))
+			return nil
+		}
+		return writeCompact(out, float64(v))
+	case float64:
+		text, err := number(v)
+		if err != nil {
+			return err
+		}
+		out.WriteString(text)
+	default:
+		return fmt.Errorf("a catalog holds only JSON values, not %T", value)
+	}
+	return nil
+}
+
 type ordered struct {
 	keys   []string
 	values map[string]any

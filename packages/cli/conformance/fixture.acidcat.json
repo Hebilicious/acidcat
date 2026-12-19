@@ -160,6 +160,7 @@
             }
           },
           "default": "quick",
+          "flagCase": "any",
           "preferredViews": {
             "fixture.format": [
               "source",
@@ -466,12 +467,15 @@
       "input": {
         "properties": {
           "count": {
+            "default": 1048576,
+            "description": "Number of items.",
             "type": "integer"
           },
           "extra": {
             "type": "object"
           },
           "label": {
+            "description": "Display label.",
             "type": "string"
           },
           "mode": {
@@ -485,6 +489,8 @@
             "type": "number"
           },
           "steps": {
+            "default": [],
+            "description": "Step numbers.",
             "items": {
               "type": "integer"
             },
@@ -497,6 +503,7 @@
             "type": "array"
           },
           "verbose": {
+            "default": false,
             "type": "boolean"
           }
         },
@@ -508,12 +515,15 @@
       "output": {
         "properties": {
           "count": {
+            "default": 1048576,
+            "description": "Number of items.",
             "type": "integer"
           },
           "extra": {
             "type": "object"
           },
           "label": {
+            "description": "Display label.",
             "type": "string"
           },
           "mode": {
@@ -527,6 +537,8 @@
             "type": "number"
           },
           "steps": {
+            "default": [],
+            "description": "Step numbers.",
             "items": {
               "type": "integer"
             },
@@ -539,6 +551,7 @@
             "type": "array"
           },
           "verbose": {
+            "default": false,
             "type": "boolean"
           }
         },

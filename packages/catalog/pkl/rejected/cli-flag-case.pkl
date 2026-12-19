@@ -1,0 +1,10 @@
+// pkl eval fails with: Expected value of type `"exact"|"kebab"|"any"`, but got `"camel"`.
+amends "../Catalog.pkl"
+
+targets {
+  ["cli"] {
+    surfaces { "cli" }
+    cli { flagCase = "camel" }
+  }
+}
+capabilities {}

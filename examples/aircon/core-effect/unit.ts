@@ -49,7 +49,7 @@ export const unitLayer = makeUnitLayer();
 
 export const onlineStatus = Effect.gen(function* () {
   const unit = yield* Unit;
-  if (!(yield* SubscriptionRef.get(unit.connection)).available) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+  if (!(yield* SubscriptionRef.get(unit.connection)).available) return yield* Effect.fail(catalog.FailureOffline.make({}));
   return unit.status;
 });
 
