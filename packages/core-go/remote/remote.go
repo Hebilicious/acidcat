@@ -63,7 +63,136 @@ type Rules struct {
 	MaximumBytes   int
 }
 
-func Screen(r *http.Request, rules Rules) Rejection {
+func ParseMediaType(ct string) string {
+	mediaType, _, _ := strings.Cut(ct, ";")
+	return strings.ToLower(strings.TrimSpace(mediaType))
+}
+
+func parseQValue(raw string) (float64, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) == 0 {
+		return 0, false
+	}
+	if s[0] != '0' && s[0] != '1' {
+		return 0, false
+	}
+	if len(s) > 1 {
+		if s[1] != '.' || len(s) > 5 {
+			return 0, false
+		}
+		for i := 2; i < len(s); i++ {
+			if s[i] < '0' || s[i] > '9' {
+				return 0, false
+			}
+			if s[0] == '1' && s[i] != '0' {
+				return 0, false
+			}
+		}
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v < 0 || v > 1 {
+		return 0, false
+	}
+	return v, true
+}
+
+// NegotiateHTTPCapabilityAccept chooses "json" or "capnp" from an HTTP Accept header.
+// Empty or absent Accept defaults to "json". Returns ("", false) when no offered type has q > 0 (406).
+func NegotiateHTTPCapabilityAccept(accept string, allowCapnp bool) (string, bool) {
+	if strings.TrimSpace(accept) == "" {
+		return "json", true
+	}
+	jsonSpec, jsonQ := 0, -1.0
+	capnpSpec, capnpQ := 0, -1.0
+
+	consider := func(target string, spec int, q float64) {
+		if target == "json" {
+			if spec > jsonSpec || (spec == jsonSpec && q > jsonQ) {
+				jsonSpec, jsonQ = spec, q
+			}
+		} else if spec > capnpSpec || (spec == capnpSpec && q > capnpQ) {
+			capnpSpec, capnpQ = spec, q
+		}
+	}
+
+	for part := range strings.SplitSeq(accept, ",") {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			continue
+		}
+		segments := strings.Split(trimmed, ";")
+		mediaRange := strings.ToLower(strings.TrimSpace(segments[0]))
+		slash := strings.IndexByte(mediaRange, '/')
+		if slash <= 0 || slash == len(mediaRange)-1 {
+			continue
+		}
+		q := 1.0
+		valid := true
+		for _, rawParam := range segments[1:] {
+			param := strings.TrimSpace(rawParam)
+			if param == "" {
+				continue
+			}
+			key, val, ok := strings.Cut(param, "=")
+			if !ok {
+				continue
+			}
+			if strings.ToLower(strings.TrimSpace(key)) == "q" {
+				parsed, ok := parseQValue(val)
+				if !ok {
+					valid = false
+					break
+				}
+				q = parsed
+			}
+		}
+		if !valid {
+			continue
+		}
+		switch mediaRange {
+		case "application/json":
+			consider("json", 3, q)
+		case facts.HTTPCapnpMediaType:
+			if allowCapnp {
+				consider("capnp", 3, q)
+			}
+		case "application/*":
+			consider("json", 2, q)
+			if allowCapnp {
+				consider("capnp", 2, q)
+			}
+		case "*/*":
+			consider("json", 1, q)
+			if allowCapnp {
+				consider("capnp", 1, q)
+			}
+		}
+	}
+
+	jsonOK := jsonQ > 0
+	capnpOK := allowCapnp && capnpQ > 0
+	if !jsonOK && !capnpOK {
+		return "", false
+	}
+	if jsonOK && !capnpOK {
+		return "json", true
+	}
+	if capnpOK && !jsonOK {
+		return "capnp", true
+	}
+	if capnpQ > jsonQ {
+		return "capnp", true
+	}
+	if jsonQ > capnpQ {
+		return "json", true
+	}
+	if capnpSpec > jsonSpec {
+		return "capnp", true
+	}
+	return "json", true
+}
+
+func ScreenMediaTypes(r *http.Request, rules Rules, allowedMediaTypes ...string) Rejection {
 	if !slices.Contains(rules.Methods, r.Method) {
 		return RejectionMethod
 	}
@@ -75,35 +204,47 @@ func Screen(r *http.Request, rules Rules) Rejection {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return RejectionNone
 	}
-	ct := r.Header.Get("Content-Type")
-	mediaType, _, _ := strings.Cut(ct, ";")
-	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
-	if mediaType != "application/json" {
+	mediaType := ParseMediaType(r.Header.Get("Content-Type"))
+	if !slices.Contains(allowedMediaTypes, mediaType) {
 		return RejectionMediaType
 	}
-	if cl := r.Header.Get("Content-Length"); cl != "" {
-		if n, err := strconv.ParseInt(strings.TrimSpace(cl), 10, 64); err == nil && n > int64(rules.MaximumBytes) {
-			return RejectionTooLarge
+	if rules.MaximumBytes > 0 {
+		if cl := r.Header.Get("Content-Length"); cl != "" {
+			if n, err := strconv.ParseInt(strings.TrimSpace(cl), 10, 64); err == nil && n > int64(rules.MaximumBytes) {
+				return RejectionTooLarge
+			}
 		}
 	}
 	return RejectionNone
+}
+
+func Screen(r *http.Request, rules Rules) Rejection {
+	return ScreenMediaTypes(r, rules, "application/json")
+}
+
+func ReadBoundedBytes(r *http.Request, maxBytes int) ([]byte, Rejection) {
+	if r.Body == nil {
+		return nil, RejectionNone
+	}
+	limit := int64(maxBytes)
+	limited := io.LimitReader(r.Body, limit+1)
+	data, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, RejectionNotUTF8
+	}
+	if int64(len(data)) > limit {
+		return nil, RejectionTooLarge
+	}
+	return data, RejectionNone
 }
 
 func ReadRequest(r *http.Request, rules Rules) (string, Rejection) {
 	if rej := Screen(r, rules); rej != RejectionNone {
 		return "", rej
 	}
-	if r.Body == nil {
-		return "", RejectionNone
-	}
-	limit := int64(rules.MaximumBytes)
-	limited := io.LimitReader(r.Body, limit+1)
-	data, err := io.ReadAll(limited)
-	if err != nil {
-		return "", RejectionNotUTF8
-	}
-	if int64(len(data)) > limit {
-		return "", RejectionTooLarge
+	data, rej := ReadBoundedBytes(r, rules.MaximumBytes)
+	if rej != RejectionNone {
+		return "", rej
 	}
 	if !utf8.Valid(data) {
 		return "", RejectionNotUTF8

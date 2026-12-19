@@ -1310,9 +1310,20 @@ func main() {
 	case "serve":
 		var allowedOrigins []string
 		var webhooks *mcp.WebhookOptions
+		var capnpLimits capnpapi.Limits
 		for i := 1; i < len(args); i++ {
 			if args[i] == "--allowed-origin" && i+1 < len(args) {
 				allowedOrigins = append(allowedOrigins, args[i+1])
+				i++
+			} else if args[i] == "--capnp-max-bytes" && i+1 < len(args) {
+				if n, err := strconv.Atoi(args[i+1]); err == nil && n > 0 {
+					capnpLimits.MaxMessageBytes = n
+				}
+				i++
+			} else if args[i] == "--capnp-traversal-words" && i+1 < len(args) {
+				if n, err := strconv.Atoi(args[i+1]); err == nil && n > 0 {
+					capnpLimits.TraversalLimitWords = n
+				}
 				i++
 			} else if args[i] == "--webhook-ca" && i+1 < len(args) {
 				pemBytes, err := os.ReadFile(args[i+1])
@@ -1339,6 +1350,8 @@ func main() {
 			Store:        acidcat.NewMemoryAttachmentStore(),
 			MaximumBytes: 1_048_576,
 		}
+		httpOpts.CapnpBindings = capnpBindings()
+		httpOpts.CapnpLimits = capnpLimits
 		apiSurf := httpapi.NewSurface(app, appCtx, httpOpts)
 
 		cliOpts := httpapi.DefaultOptions()
@@ -1471,6 +1484,43 @@ func main() {
 			fmt.Printf("capnp://%s\n", capnpServed.Address)
 		}
 		select {}
+
+	case "http-capnp-probe":
+		if len(os.Args) < 3 {
+			panic("usage: fixture http-capnp-probe <url> --bindings <file>")
+		}
+		baseURL := os.Args[2]
+		bindings := capnpBindings()
+		if bindings == nil {
+			panic("http-capnp-probe requires --bindings")
+		}
+		client, err := httpapi.NewClient(baseURL)
+		if err != nil {
+			panic(err)
+		}
+		client = client.CapnpBindings(bindings)
+		ctx := context.Background()
+		echo := client.Invoke(ctx, "fixture.echo", map[string]any{"text": "from-go-http"})
+		if echo.Kind != acidcat.OutcomeValue || echo.Negative || echo.Value.(map[string]any)["text"] != "from-go-http" {
+			panic(fmt.Sprintf("http-capnp echo failed: %+v", echo))
+		}
+		neg := client.Invoke(ctx, "fixture.check", map[string]any{"path": "bad"})
+		if neg.Kind != acidcat.OutcomeValue || !neg.Negative {
+			panic(fmt.Sprintf("http-capnp negative verdict failed: %+v", neg))
+		}
+		ref := client.Invoke(ctx, "fixture.refuse", map[string]any{})
+		if ref.Kind != acidcat.OutcomeFailure || ref.Failure.(map[string]any)["_tag"] != "Refused" {
+			panic(fmt.Sprintf("http-capnp failure failed: %+v", ref))
+		}
+		rl := client.Invoke(ctx, "fixture.guard", map[string]any{"kind": "rate-limited", "retryAfterSeconds": float64(60)})
+		if rl.Kind != acidcat.OutcomeCallFailure || rl.CallFailure.Kind != acidcat.KindRateLimited || rl.CallFailure.RetryAfterSeconds == nil || *rl.CallFailure.RetryAfterSeconds != 60 {
+			panic(fmt.Sprintf("http-capnp rate-limited failed: %+v", rl))
+		}
+		hidden := client.Invoke(ctx, "fixture.hidden", map[string]any{})
+		if hidden.Kind != acidcat.OutcomeCallFailure || hidden.CallFailure.Kind != acidcat.KindUnknownCapability {
+			panic(fmt.Sprintf("http-capnp hidden failed: %+v", hidden))
+		}
+		fmt.Println("OK")
 
 	case "capnp-probe":
 		if len(os.Args) < 3 {

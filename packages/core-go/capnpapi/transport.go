@@ -377,8 +377,8 @@ func (s *Server[C]) validateServe(opts ServeOptions, allowWebSocket bool) error 
 	if invalidFraming(opts.Zstd, opts.ZstdStream, opts.Packed, opts.WebSocket) {
 		return errors.New("select one Zstandard mode on an unpacked TCP or Unix stream")
 	}
-	if b := s.options.Bindings; b != nil && b.target != s.options.Target {
-		return errors.New("typed bindings require a matching target")
+	if b := s.options.Bindings; b != nil && (b.target != s.options.Target || !b.hasRPC) {
+		return errors.New("typed RPC bindings require a matching service target")
 	}
 	return nil
 }

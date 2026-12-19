@@ -16,11 +16,19 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
 )
 
+type capabilityBinding struct {
+	ID     string `json:"id"`
+	Input  string `json:"input"`
+	Result string `json:"result"`
+}
+
 type Bindings struct {
 	codecs  sync.Map
 	target  string
 	handle  uint64
+	hasRPC  bool
 	methods []boundMethod
+	caps    map[string]capabilityBinding
 	types   map[string]layout
 	enums   map[string][]string
 }
@@ -68,26 +76,15 @@ func ParseBindings(data []byte, target string) (*Bindings, error) {
 			ID      string
 			Methods []boundMethod
 		}
-		Handle string
-		Types  map[string]layout
-		Enums  map[string][]string
+		Capabilities map[string][]capabilityBinding
+		Handle       string
+		Types        map[string]layout
+		Enums        map[string][]string
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, err
 	}
-	svc, ok := file.Services[target]
-	if !ok {
-		return nil, fmt.Errorf("no Cap'n Proto service for %q", target)
-	}
-	serviceID, err := strconv.ParseUint(svc.ID, 0, 64)
-	if err != nil {
-		return nil, err
-	}
-	handle, err := strconv.ParseUint(file.Handle, 0, 64)
-	if err != nil {
-		return nil, err
-	}
-	b := &Bindings{target: target, handle: handle, methods: svc.Methods, types: file.Types, enums: file.Enums}
+	b := &Bindings{target: target, caps: make(map[string]capabilityBinding), types: file.Types, enums: file.Enums}
 	for name, l := range b.types {
 		l.keys = make(map[string]struct{}, len(l.Fields))
 		for _, f := range l.Fields {
@@ -100,26 +97,56 @@ func ParseBindings(data []byte, target string) (*Bindings, error) {
 		}
 		b.types[name] = l
 	}
-	for i := range b.methods {
-		m := &b.methods[i]
-		m.Bindings = b
-		m.method = capnp.Method{InterfaceID: serviceID, MethodID: m.Ordinal, MethodName: m.Name}
-		if m.Kind != "state" && m.Kind != "invoke" {
-			m.ifaceID, err = strconv.ParseUint(m.Iface, 0, 64)
-			if err != nil {
-				return nil, err
+	if svc, ok := file.Services[target]; ok {
+		serviceID, err := strconv.ParseUint(svc.ID, 0, 64)
+		if err != nil {
+			return nil, err
+		}
+		handle, err := strconv.ParseUint(file.Handle, 0, 64)
+		if err != nil {
+			return nil, err
+		}
+		b.handle = handle
+		b.hasRPC = true
+		b.methods = svc.Methods
+		for i := range b.methods {
+			m := &b.methods[i]
+			m.Bindings = b
+			m.method = capnp.Method{InterfaceID: serviceID, MethodID: m.Ordinal, MethodName: m.Name}
+			if m.Kind != "state" && m.Kind != "invoke" {
+				m.ifaceID, err = strconv.ParseUint(m.Iface, 0, 64)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if m.Kind == "event" || m.Kind == "batch" {
+				if err := m.bindOccurrence(b.types[m.Result]); err != nil {
+					return nil, fmt.Errorf("%s: %w", m.Result, err)
+				}
+			}
+			if _, ok := b.types[m.Result]; !ok {
+				return nil, fmt.Errorf("missing layout for %s", m.Result)
+			}
+			if m.Kind == "invoke" {
+				b.caps[m.ID] = capabilityBinding{ID: m.ID, Input: m.Input, Result: m.Result}
+			} else if m.Kind == "call" {
+				if _, exists := b.caps[m.ID]; !exists {
+					b.caps[m.ID] = capabilityBinding{ID: m.ID, Input: m.Input, Result: m.Result}
+				}
 			}
 		}
-		if m.Kind == "event" || m.Kind == "batch" {
-			if err := m.bindOccurrence(b.types[m.Result]); err != nil {
-				return nil, fmt.Errorf("%s: %w", m.Result, err)
-			}
-		}
-		if _, ok := b.types[m.Result]; !ok {
-			return nil, fmt.Errorf("missing layout for %s", m.Result)
-		}
+		return b, nil
 	}
-	return b, nil
+	if caps, ok := file.Capabilities[target]; ok {
+		for _, capEntry := range caps {
+			if _, ok := b.types[capEntry.Result]; !ok {
+				return nil, fmt.Errorf("missing layout for %s", capEntry.Result)
+			}
+			b.caps[capEntry.ID] = capEntry
+		}
+		return b, nil
+	}
+	return nil, fmt.Errorf("no Cap'n Proto service for %q", target)
 }
 
 func (b *Bindings) find(kind, id string) *boundMethod {
@@ -461,8 +488,13 @@ func objectOf(items []any) (map[string]any, error) {
 func (b *Bindings) readStruct(s capnp.Struct, l layout) (any, error) {
 	obj := make(map[string]any, l.required)
 	for _, f := range l.Fields {
-		if f.Arm != nil && s.Uint16(capnp.DataOffset(*l.Tag)*2) != *f.Arm {
-			continue
+		if f.Arm != nil {
+			if l.Tag == nil {
+				return nil, errors.New("missing union tag")
+			}
+			if s.Uint16(capnp.DataOffset(*l.Tag)*2) != *f.Arm {
+				continue
+			}
 		}
 		if f.Optional || f.Nullable {
 			present := s.HasPtr(uint16(f.Offset))
