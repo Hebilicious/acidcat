@@ -228,22 +228,47 @@ impl CliOutput {
         args: &[String],
         auto: impl FnOnce() -> OutputForm,
     ) -> Result<(OutputForm, Vec<String>), (i32, String)> {
-        let (chosen, rest) = self
-            .choose(args)
+        let (form, rest, _) = self.decide_with(args, auto, |_| Vec::new())?;
+        Ok((form, rest))
+    }
+
+    pub(super) fn decide_with(
+        &self,
+        args: &[String],
+        auto: impl FnOnce() -> OutputForm,
+        value_flags_of: impl Fn(&[String]) -> Vec<String>,
+    ) -> Result<(OutputForm, Vec<String>, bool), (i32, String)> {
+        let (chosen, rest, explicit_json) = self
+            .choose_with(args, value_flags_of)
             .map_err(|message| (INVALID_INPUT_EXIT_CODE, message))?;
         let form = chosen.unwrap_or_else(|| match self.default {
             OutputDefault::Auto => auto(),
             OutputDefault::Json => OutputForm::Json,
         });
-        Ok((form, rest))
+        Ok((form, rest, explicit_json))
     }
 
     /// The form that the output flags in the arguments choose, and the other arguments, or the message of a bad value.
     #[doc(hidden)]
     pub fn choose(&self, args: &[String]) -> Result<(Option<OutputForm>, Vec<String>), String> {
+        let (form, rest, _) = self.choose_with(args, |_| Vec::new())?;
+        Ok((form, rest))
+    }
+
+    pub(super) fn choose_with(
+        &self,
+        args: &[String],
+        value_flags_of: impl Fn(&[String]) -> Vec<String>,
+    ) -> Result<(Option<OutputForm>, Vec<String>, bool), String> {
         let mut rest = Vec::new();
         let mut form = None;
-        let mut items = program_arguments(args).iter();
+        let mut explicit_json = false;
+        let allow_short_help = !self
+            .flags
+            .iter()
+            .any(|flag| flag.names.iter().any(|name| name == "-h"));
+        let is_help_arg = |word: &str| word == "--help" || (allow_short_help && word == "-h");
+        let mut items = program_arguments(args).iter().peekable();
         while let Some(arg) = items.next() {
             if arg == "--" {
                 rest.push(arg.clone());
@@ -259,8 +284,14 @@ impl CliOutput {
                 .iter()
                 .find(|flag| flag.names.iter().any(|each| each == name));
             match flag.map(|flag| &flag.choice) {
-                Some(Choice::Form(chosen)) if inline.is_none() => form = Some(*chosen),
+                Some(Choice::Form(chosen)) if inline.is_none() => {
+                    form = Some(*chosen);
+                    explicit_json |= name == "--json";
+                }
                 Some(Choice::Values(values)) => {
+                    if inline.is_none() && items.peek().is_some_and(|next| is_help_arg(next)) {
+                        continue;
+                    }
                     let value = inline.or_else(|| items.next().map(String::as_str));
                     let chosen = values
                         .iter()
@@ -276,10 +307,18 @@ impl CliOutput {
                     };
                     form = Some(chosen);
                 }
-                _ => rest.push(arg.clone()),
+                _ => {
+                    rest.push(arg.clone());
+                    if inline.is_none()
+                        && value_flags_of(&rest).iter().any(|each| each == arg)
+                        && let Some(next) = items.next_if(|next| !is_help_arg(next))
+                    {
+                        rest.push(next.clone());
+                    }
+                }
             }
         }
-        Ok((form, rest))
+        Ok((form, rest, explicit_json))
     }
 }
 
@@ -336,4 +375,56 @@ fn is_short_name(name: &str) -> bool {
     chars.next() == Some('-')
         && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
         && chars.next().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choose_with_respects_value_flags_help_and_explicit_json() {
+        let words = |s: &[&str]| s.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let values = [("human", OutputForm::Human), ("json", OutputForm::Json)];
+        let output = CliOutput::new()
+            .values(["--output"], values)
+            .switch(["--json"], OutputForm::Json);
+        let flags = |p: &[String]| {
+            if p.first().map(String::as_str) == Some("gen") {
+                words(&["--out"])
+            } else {
+                vec![]
+            }
+        };
+        for (args, expected) in [
+            (
+                &["gen", "--out", "--json"][..],
+                (None, &["gen", "--out", "--json"][..], false),
+            ),
+            (
+                &["gen", "--out=--json", "--json"][..],
+                (Some(OutputForm::Json), &["gen", "--out=--json"][..], true),
+            ),
+            (
+                &["check", "--output", "json"][..],
+                (Some(OutputForm::Json), &["check"][..], false),
+            ),
+            (
+                &["check", "--output", "--help"][..],
+                (None, &["check", "--help"][..], false),
+            ),
+        ] {
+            assert_eq!(
+                output.choose_with(&words(args), flags),
+                Ok((expected.0, words(expected.1), expected.2))
+            );
+        }
+        let short_h = CliOutput::new()
+            .switch(["-h"], OutputForm::Human)
+            .values(["--output"], values);
+        assert!(
+            short_h
+                .choose_with(&words(&["check", "--output", "-h"]), flags)
+                .is_err()
+        );
+    }
 }

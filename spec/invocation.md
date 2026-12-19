@@ -81,7 +81,7 @@ Availability can change at any time. A session MUST decide each call on the avai
 A **session** is one period in which one client calls the capabilities of one target, and follows its [events](events.md). Each surface decides when its sessions open and close. For example, the MCP surface through HTTP opens one session for each request, and the MCP surface through stdio opens one session for each process.
 
 - A session serves one client. A provider MUST NOT give the calls of two clients the same session. When a session closes, it cancels all its calls, and each client must keep its calls when a different client goes away.
-- An input MUST NOT contain identity data, credentials or tokens, except the credentials that a sign-in or refresh operation needs to issue credentials. The session holds the identity of its client.
+- An input MUST NOT contain the caller's identity data, credentials or tokens, except the credentials that a sign-in or refresh operation needs to issue credentials. The session holds the identity of its client.
 - A session is **open**, then **closing**, then **closed**. When a session starts to close, it accepts no new calls and cancels its work. A call after this time fails as `cancelled`. Its subscriptions end as [Events](events.md#sessions-and-concurrency) tells.
 - A provider MAY give sessions the services that it needs, for example authentication or storage. This specification does not define these services.
 - A provider SHOULD let the work of a capability and the provider of an event read the target of their session.

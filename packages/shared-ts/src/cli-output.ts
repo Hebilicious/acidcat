@@ -1,4 +1,5 @@
 import type { ViewRequest } from "@acid-cat/spec-ts";
+import type { ValueFlagsOf } from "./cli-commands.ts";
 import { viewArguments } from "./cli-views.ts";
 import type { ViewCommands } from "./cli-views.ts";
 import {
@@ -98,31 +99,59 @@ export type OutputChoice = { readonly form: Form | undefined; readonly args: rea
 // Package runners, such as `pnpm` and `npx`, pass a `--` before the arguments of the program.
 export const programArguments = (args: readonly string[]): readonly string[] => (args[0] === "--" ? args.slice(1) : args);
 
-export function outputChoice(flags: readonly OutputFlag[], args: readonly string[]): OutputChoice {
+const isHelpArgument = (arg: string, allowShortHelp: boolean): boolean =>
+  arg === "--help" || (allowShortHelp && arg === "-h");
+
+type ParsedOutputChoice =
+  | { readonly form: Form | undefined; readonly args: readonly string[]; readonly explicitJson: boolean; readonly error?: undefined }
+  | { readonly error: string };
+
+function parseOutputChoice(flags: readonly OutputFlag[], args: readonly string[], valueFlagsOf?: ValueFlagsOf): ParsedOutputChoice {
   const rest: string[] = [];
   let form: Form | undefined;
-  const items = programArguments(args).values();
-  for (const arg of items) {
+  let explicitJson = false;
+  const allowShortHelp = !flags.some(({ names }) => names.includes("-h"));
+  const items = programArguments(args);
+  for (let index = 0; index < items.length; index++) {
+    const arg = items[index];
+    if (arg === undefined) continue;
     if (arg === "--") {
-      rest.push(arg, ...items);
+      rest.push(...items.slice(index));
       break;
     }
     const [name = arg, inline] = arg.startsWith("--") ? arg.split(/=(.*)/s, 2) : [arg];
     const flag = flags.find(({ names }) => names.includes(name));
     if (flag === undefined || (flag.values === undefined && inline !== undefined)) {
       rest.push(arg);
+      if (inline === undefined && valueFlagsOf !== undefined && valueFlagsOf(rest).includes(arg)) {
+        const next = items[index + 1];
+        if (next !== undefined && !isHelpArgument(next, allowShortHelp)) {
+          rest.push(next);
+          index += 1;
+        }
+      }
       continue;
     }
     if (flag.values === undefined) {
       form = flag.form;
+      if (name === "--json") explicitJson = true;
       continue;
     }
-    const value = inline ?? items.next().value;
+    if (inline === undefined) {
+      const next = items[index + 1];
+      if (next !== undefined && isHelpArgument(next, allowShortHelp)) continue;
+    }
+    const value = inline ?? items[++index];
     const chosen = value === undefined || !Object.hasOwn(flag.values, value) ? undefined : flag.values[value];
     if (chosen === undefined) return { error: filled(MESSAGES.badValue, { name, values: joined(sortedValues(flag.values).map(([each]) => each), OR_WORD) }) };
     form = chosen;
   }
-  return { form, args: rest };
+  return { form, args: rest, explicitJson };
+}
+
+export function outputChoice(flags: readonly OutputFlag[], args: readonly string[], valueFlagsOf?: ValueFlagsOf): OutputChoice {
+  const parsed = parseOutputChoice(flags, args, valueFlagsOf);
+  return parsed.error !== undefined ? { error: parsed.error } : { form: parsed.form, args: parsed.args };
 }
 
 export type OutputRun = { readonly view?: ViewRequest; readonly form: Form; readonly args: readonly string[]; readonly exitCode?: undefined } | { readonly exitCode: number; readonly error: string };
@@ -133,14 +162,13 @@ export function outputRun(
   fallback: "auto" | "json" | undefined,
   auto: () => Form,
   commands?: ViewCommands,
+  valueFlagsOf?: ValueFlagsOf,
 ): OutputRun {
-  const chosen = outputChoice(flags, args);
+  const chosen = parseOutputChoice(flags, args, valueFlagsOf);
   if (chosen.error !== undefined) return { exitCode: INVALID_INPUT_EXIT_CODE, error: chosen.error };
   const form = chosen.form ?? (fallback === "auto" ? auto() : "json");
   if (commands === undefined) return { form, args: chosen.args };
-  const raw = programArguments(args);
-  const stop = raw.indexOf("--");
-  const selected = viewArguments(chosen.args, commands, raw.slice(0, stop === -1 ? undefined : stop).includes("--json"));
+  const selected = viewArguments(chosen.args, commands, chosen.explicitJson, valueFlagsOf);
   if (selected.error !== undefined) return { exitCode: INVALID_INPUT_EXIT_CODE, error: JSON.stringify({ kind: "invalid-input", message: selected.error }) };
   return { ...selected, form: selected.view === "json" ? "json" : form };
 }

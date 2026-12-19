@@ -5,7 +5,7 @@ import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { GenerateError, scopeCatalog, uniqueNames, upperFirst, words } from "./model.ts";
 import type { GenerateOptions } from "./model.ts";
-import { filterSchemas, mapValueSchema, nullableInner, objectShape, referencedName, typeName, variantsOf } from "./schema-shape.ts";
+import { filterSchemas, isPlain, mapValueSchema, nullableInner, objectShape, referencedName, typeName, variantsOf } from "./schema-shape.ts";
 
 export interface CapnpLockedField {
   readonly ordinal: number;
@@ -588,13 +588,17 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       return structName;
     }
 
-    if (typeName(schema) === "object" && isJsonObject(schema.properties)) {
+    if (typeName(schema) === "object" && isJsonObject(schema.properties) && isPlain(schema)) {
       const structName = uniqueType(capnpPascal(hintName, "Object"));
       const requiredSet = new Set(Array.isArray(schema.required) ? schema.required.filter((entry): entry is string => typeof entry === "string") : []);
       const extra = isJsonObject(schema.additionalProperties) ? schema.additionalProperties : undefined;
       const fields = emitStructFields(structName, schema.properties, requiredSet, extra);
       registerDecl({ kind: "struct", name: structName, fields });
       return structName;
+    }
+
+    if (typeName(schema) === "object" && isJsonObject(schema.properties)) {
+      return proto.jsonValue;
     }
 
     if (typeName(schema) === "array") {
@@ -713,11 +717,15 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       registerDecl({ kind: "struct", name: capnpName, fields });
       continue;
     }
-    if (typeName(schema) === "object" && isJsonObject(schema.properties)) {
+    if (typeName(schema) === "object" && isJsonObject(schema.properties) && isPlain(schema)) {
       const requiredSet = new Set(Array.isArray(schema.required) ? schema.required.filter((entry): entry is string => typeof entry === "string") : []);
       const extra = isJsonObject(schema.additionalProperties) ? schema.additionalProperties : undefined;
       const fields = emitStructFields(capnpName, schema.properties, requiredSet, extra);
       registerDecl({ kind: "struct", name: capnpName, fields });
+      continue;
+    }
+    if (typeName(schema) === "object" && isJsonObject(schema.properties)) {
+      registerDecl({ kind: "struct", name: capnpName, mode: "wrapper", fields: [{ name: "value", type: proto.jsonValue }] });
       continue;
     }
     const unionBranches = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : undefined;

@@ -43,7 +43,7 @@ import type { Availability, CallFailure, CatalogCapability, CatalogDocument, Cli
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { CliAttachmentOpenError, nodeReadAttachmentFile, registerCliAttachment } from "@acid-cat/shared-ts/cli-attachments";
 import type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
-import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
+import { checkCommandPaths, commandValueFlags, takenFlags } from "@acid-cat/shared-ts/cli-commands";
 
 export type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
 import { autoForm, filled, outputErrors, outputFlagHelp, outputRun, ui as cliUi } from "@acid-cat/shared-ts/cli-output";
@@ -201,7 +201,14 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const outputFlags = options.output?.flags ?? [];
   const flagErrors = outputErrors(outputFlags, takenFlags(catalog, aliases));
   if (flagErrors.length > 0) throw new Error(flagErrors.join("\n"));
-  const chosen: OutputRun = outputRun(outputFlags, argv, options.output?.default, () => io.output ?? "json", viewCommands(catalog, declared));
+  const chosen: OutputRun = outputRun(
+    outputFlags,
+    argv,
+    options.output?.default,
+    () => io.output ?? "json",
+    viewCommands(catalog, declared),
+    commandValueFlags(catalog, declared),
+  );
   const args = chosen.exitCode === undefined ? chosen.args : [];
   const output: CliForm = chosen.exitCode === undefined ? chosen.form : "json";
   const formatOf = (id: string): CliFormat | undefined => formats.find((format) => format.id === id);

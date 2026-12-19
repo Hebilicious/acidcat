@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 )
@@ -19,7 +20,7 @@ func beforeStop(args []string) []string {
 	return args
 }
 
-func (p *printer) viewArgs(entry map[string]any, args []string) ([]string, *acidcat.CallFailure) {
+func (p *printer) viewArgs(entry map[string]any, args []string, valueFlags []string) ([]string, *acidcat.CallFailure) {
 	views, ok := entry["views"].(map[string]any)
 	if !ok {
 		return args, nil
@@ -40,7 +41,12 @@ func (p *printer) viewArgs(entry map[string]any, args []string) ([]string, *acid
 				return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, fmt.Sprintf("Unknown view %s.", p.choice.name))
 			}
 		default:
-			rest = append(rest, flags[i])
+			arg := flags[i]
+			rest = append(rest, arg)
+			if !strings.Contains(arg, "=") && slices.Contains(valueFlags, arg) && i+1 < len(flags) {
+				i++
+				rest = append(rest, flags[i])
+			}
 		}
 	}
 	if p.choice.name != "" && p.choice.json {
