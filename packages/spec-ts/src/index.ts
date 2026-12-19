@@ -14,6 +14,7 @@ import {
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
   HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_CAPNP_MEDIA_TYPE,
   HTTP_STATUS,
   HTTP_WS_CLOSE_REASON_MAX_BYTES,
   HTTP_WS_PING,
@@ -95,12 +96,14 @@ export {
   CORS_EXPOSE_HEADERS,
   HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
   HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
+  HTTP_CAPNP_MEDIA_TYPE,
   HTTP_CORS_ALLOW_METHODS,
   HTTP_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
   HTTP_CAPABILITY_UPDATE_TYPES,
   HTTP_STATUS,
+  HTTP_VERDICT_HEADER,
   HTTP_WS_CLOSE_CODES,
   HTTP_WS_CLOSE_REASON_MAX_BYTES,
   HTTP_WS_INIT_TIMEOUT_MS,
@@ -1293,13 +1296,98 @@ export function isAllowedOrigin(origin: string, request: Request, allowedOrigins
   return typeof allowedOrigins === "function" ? allowedOrigins(origin, request) : allowedOrigins.includes(origin);
 }
 
+/** Extract the lowercased media type before any `;` parameters. */
+export function parseMediaType(headerValue: string | null): string {
+  return ((headerValue ?? "").split(";")[0] ?? "").trim().toLowerCase();
+}
+
+function parseQValue(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/u.test(trimmed)) return undefined;
+  return Number(trimmed);
+}
+
+/**
+ * Negotiate the response format for `POST {base}/capabilities/{id}` from an `Accept` header
+ * (spec/surfaces/http.md#binary-capn-proto-payloads). Absent or empty `Accept` defaults to `"json"`.
+ * Returns `undefined` when no offered format has `q > 0` (406 Not Acceptable).
+ */
+export function negotiateHttpCapabilityAccept(acceptHeader: string | null, allowCapnp: boolean): "json" | "capnp" | undefined {
+  if (acceptHeader === null || acceptHeader.trim() === "") return "json";
+  let jsonSpec = 0;
+  let jsonQ = -1;
+  let capnpSpec = 0;
+  let capnpQ = -1;
+
+  for (const part of acceptHeader.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed === "") continue;
+    const segments = trimmed.split(";");
+    const range = (segments[0] ?? "").trim().toLowerCase();
+    const slash = range.indexOf("/");
+    if (slash <= 0 || slash === range.length - 1) continue;
+    let q = 1;
+    let valid = true;
+    for (let i = 1; i < segments.length; i++) {
+      const param = segments[i]?.trim() ?? "";
+      if (param === "") continue;
+      const eq = param.indexOf("=");
+      if (eq <= 0) continue;
+      const key = param.slice(0, eq).trim().toLowerCase();
+      if (key === "q") {
+        const parsed = parseQValue(param.slice(eq + 1));
+        if (parsed === undefined) {
+          valid = false;
+          break;
+        }
+        q = parsed;
+      }
+    }
+    if (!valid) continue;
+
+    const consider = (target: "json" | "capnp", spec: number) => {
+      if (target === "json") {
+        if (spec > jsonSpec || (spec === jsonSpec && q > jsonQ)) {
+          jsonSpec = spec;
+          jsonQ = q;
+        }
+      } else if (spec > capnpSpec || (spec === capnpSpec && q > capnpQ)) {
+        capnpSpec = spec;
+        capnpQ = q;
+      }
+    };
+
+    if (range === "application/json") {
+      consider("json", 3);
+    } else if (range === HTTP_CAPNP_MEDIA_TYPE) {
+      if (allowCapnp) consider("capnp", 3);
+    } else if (range === "application/*") {
+      consider("json", 2);
+      if (allowCapnp) consider("capnp", 2);
+    } else if (range === "*/*") {
+      consider("json", 1);
+      if (allowCapnp) consider("capnp", 1);
+    }
+  }
+
+  const jsonOk = jsonQ > 0;
+  const capnpOk = allowCapnp && capnpQ > 0;
+  if (!jsonOk && !capnpOk) return undefined;
+  if (jsonOk && !capnpOk) return "json";
+  if (capnpOk && !jsonOk) return "capnp";
+  if (capnpQ > jsonQ) return "capnp";
+  if (jsonQ > capnpQ) return "json";
+  if (capnpSpec > jsonSpec) return "capnp";
+  return "json";
+}
+
 /** The first rule that a request breaks, before its body is read: method, origin, media type, declared length. */
 export function screenRequest(
   request: Request,
   rules: {
     readonly methods: readonly string[];
     readonly allowedOrigins: AllowedOrigins;
-    readonly mediaType: string;
+    readonly mediaType: string | readonly string[];
     readonly maximumBytes: number;
   },
 ): Rejection | undefined {
@@ -1307,8 +1395,9 @@ export function screenRequest(
   const origin = request.headers.get("Origin");
   if (origin !== null && !isAllowedOrigin(origin, request, rules.allowedOrigins)) return "origin";
   if (request.method === "GET" || request.method === "HEAD") return undefined;
-  const mediaType = ((request.headers.get("Content-Type") ?? "").split(";")[0] ?? "").trim().toLowerCase();
-  if (mediaType !== rules.mediaType) return "media-type";
+  const mediaType = parseMediaType(request.headers.get("Content-Type"));
+  const allowed = typeof rules.mediaType === "string" ? mediaType === rules.mediaType : rules.mediaType.includes(mediaType);
+  if (!allowed) return "media-type";
   const declared = Number(request.headers.get("Content-Length") ?? "");
   if (Number.isFinite(declared) && declared > rules.maximumBytes) return "too-large";
   return undefined;

@@ -2,9 +2,15 @@ import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
+import {
+  capnpCallFailureResponse,
+  capnpMaxBytesForRequest,
+  capnpOutcomeResponse,
+} from "@acid-cat/shared-ts/http-capnp";
+import type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, applyResponseHook, callFailureResponse, catalogResponse, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admittedHttp, applyResponseHook, callFailureResponse, catalogResponse, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   CallFailureError,
   callFailure,
@@ -29,6 +35,7 @@ import { closeWithServer } from "./server-closing.ts";
 import { idlePuller, textStream } from "./stream.ts";
 
 export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
+export type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 export type { AllowedOrigins } from "@acid-cat/spec-ts";
 
 export type HttpOptions<Context> = Omit<HttpSettings<Context>, "onResponse"> &
@@ -77,6 +84,8 @@ export interface HttpSettings<Context = unknown> {
   readonly onResponse?: ((response: Omit<ResponseDecoration<never>, "context">) => void | Promise<void>) | undefined;
   /** Enable HTTP attachment routes (`/attachments`, `/attachments/{handle}`). */
   readonly attachments?: HttpAttachmentsOptions<Context> | undefined;
+  /** Enable stateless binary Cap'n Proto payloads (`application/capnp`) on `POST {base}/capabilities/{id}`. */
+  readonly capnp?: HttpCapnpCodec | undefined;
 }
 
 export interface HttpHandler {
@@ -110,6 +119,11 @@ export function httpHandler<Context>(
   const [app, resolved] = args;
   if (!("context" in resolved) && !("createContext" in resolved)) throw new TypeError("Give the option context or createContext.");
   const attachmentStore = resolved.attachments === undefined ? undefined : (resolved.attachments.store ?? memoryAttachmentStore());
+  const target = resolved.target ?? "api";
+  const capnpCodec = resolved.capnp;
+  const targetCapIds = new Set(
+    app.capabilities.filter((entry) => entry.audience.includes(target)).map((entry) => entry.id),
+  );
   const ws = createHttpWebSocket(wsBackend(app, resolved), resolved);
 
   const handleHttp = async (request: Request): Promise<Response> => {
@@ -136,7 +150,8 @@ export function httpHandler<Context>(
       }
     }
 
-    const body = await admitted("http", request, resolved);
+    const capnpMaxBytes = capnpMaxBytesForRequest(capnpCodec, request.method, path, (id) => targetCapIds.has(id));
+    const body = await admittedHttp(request, resolved, path, capnpMaxBytes);
     if (body instanceof Response) return body;
 
     const opened = await openContext<Context>(resolved, request);
@@ -186,20 +201,20 @@ export function httpHandler<Context>(
           const id = route === undefined ? undefined : decodedId(route.id);
           if (route === undefined || id === undefined) {
             response = jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
+          } else if (route.kind === "capability") {
+            response = await invokeCapabilityHttp(session, id, body, capnpCodec, request.signal);
           } else {
             let input: unknown;
             let invalidJson = false;
             try {
-              input = body.text === "" ? {} : JSON.parse(body.text);
+              input = body.format === "json" ? (body.text === "" ? {} : JSON.parse(body.text)) : undefined;
+              if (body.format !== "json") invalidJson = true;
             } catch {
               invalidJson = true;
             }
             if (invalidJson) {
               const failure = notJson(session, route.kind, id, request.signal);
               response = callFailureResponse(failure);
-            } else if (route.kind === "capability") {
-              const outcome = await session.invoke(id, input, { signal: request.signal });
-              response = isCallFailure(outcome) ? callFailureResponse(outcome) : jsonResponse(200, outcome);
             } else {
               const subscribed = await subscribe(session, id, input, url, request, {
                 keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS,
@@ -298,22 +313,63 @@ function decodedId(encoded: string): string | undefined {
   }
 }
 
+async function invokeCapabilityHttp(
+  session: Session,
+  id: string,
+  body:
+    | { readonly format: "json"; readonly text: string; readonly responseFormat: "json" | "capnp" }
+    | { readonly format: "capnp"; readonly bytes: Uint8Array; readonly responseFormat: "json" | "capnp" },
+  capnpCodec: HttpCapnpCodec | undefined,
+  signal: AbortSignal,
+): Promise<Response> {
+  const answerFailure = (failure: CallFailure): Response =>
+    body.responseFormat === "capnp" && capnpCodec !== undefined
+      ? capnpCallFailureResponse(capnpCodec, failure)
+      : callFailureResponse(failure);
+  let input: unknown;
+  if (body.format === "capnp") {
+    const before = beforeBodyDecode(session, "capability", id, signal);
+    if (before !== undefined) return answerFailure(before);
+    const decoded = capnpCodec?.decodeInput(id, body.bytes);
+    if (decoded === undefined || !decoded.ok) {
+      return answerFailure(callFailure("invalid-input", decoded?.reason ?? "The request body is not valid Cap'n Proto."));
+    }
+    input = decoded.value;
+  } else {
+    try {
+      input = body.text === "" ? {} : JSON.parse(body.text);
+    } catch {
+      return answerFailure(notJson(session, "capability", id, signal));
+    }
+  }
+  const outcome = await session.invoke(id, input, { signal });
+  if (isCallFailure(outcome)) return answerFailure(outcome);
+  if (body.responseFormat === "capnp" && capnpCodec !== undefined) {
+    return capnpOutcomeResponse(capnpCodec, id, outcome);
+  }
+  return jsonResponse(200, outcome);
+}
+
+function beforeBodyDecode(session: Session, kind: "capability" | "event", id: string, signal: AbortSignal): CallFailure | undefined {
+  if (session.signal.aborted || signal.aborted) return callFailure("cancelled", "The call was cancelled.");
+  if (kind === "event") {
+    if (!session.eventHandles.has(id)) return callFailure("unknown-capability", `There is no event ${id}.`);
+    return undefined;
+  }
+  const handle = session.handles.get(id);
+  if (handle === undefined) return callFailure("unknown-capability", `There is no capability ${id}.`);
+  const availability = handle.availability.getSnapshot();
+  if (!availability.available) return callFailure("unavailable", availability.reason);
+  return undefined;
+}
+
 /**
  * The call failure of a request whose body is not JSON. The kinds before `invalid-input` apply first
  * (spec/invocation.md#call-failures, spec/events.md#subscribing): `cancelled`, `unknown-capability`, then `unavailable`
  * for a capability.
  */
 function notJson(session: Session, kind: "capability" | "event", id: string, signal: AbortSignal): CallFailure {
-  if (session.signal.aborted || signal.aborted) return callFailure("cancelled", "The call was cancelled.");
-  if (kind === "event") {
-    if (!session.eventHandles.has(id)) return callFailure("unknown-capability", `There is no event ${id}.`);
-  } else {
-    const handle = session.handles.get(id);
-    if (handle === undefined) return callFailure("unknown-capability", `There is no capability ${id}.`);
-    const availability = handle.availability.getSnapshot();
-    if (!availability.available) return callFailure("unavailable", availability.reason);
-  }
-  return callFailure("invalid-input", "The request body is not JSON.");
+  return beforeBodyDecode(session, kind, id, signal) ?? callFailure("invalid-input", "The request body is not JSON.");
 }
 
 function sseStream<T>(

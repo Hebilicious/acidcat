@@ -105,7 +105,7 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
     }
   }
   const transport = await connectCapnpTransportNode(connectOpts);
-  const api = bindings?.services.api;
+  const api = bindings?.services?.api;
   const invokeOnly = api && mode === "gate" && bindings ? {
     ...bindings,
     services: { api: { ...api, methods: api.methods.filter((m) => m.id !== "fixture.hold" || m.kind !== "call") } },

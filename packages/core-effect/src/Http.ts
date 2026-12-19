@@ -2,9 +2,16 @@ import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
+import {
+  capnpCallFailureResponse,
+  capnpMaxBytesForRequest,
+  capnpOutcomeResponse,
+} from "@acid-cat/shared-ts/http-capnp";
+import type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, callFailureResponse, catalogResponse, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admittedHttp, callFailureResponse, catalogResponse, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import type { AdmittedHttpBody } from "@acid-cat/shared-ts/remote";
 import {
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
@@ -29,6 +36,7 @@ import type { Streaming } from "./internal/web.ts";
 import * as Session from "./Session.ts";
 
 export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
+export type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 export type { AllowedOrigins } from "@acid-cat/spec-ts";
 export type { ClientHeaders, ClientResponse, HttpClientWebSocket, HttpEventTransport, WebSocketFactory } from "./internal/httpClient.ts";
 
@@ -83,6 +91,8 @@ export interface Options<R = never> {
   readonly onResponse?: ((response: ResponseDecoration) => Effect.Effect<void, never, R>) | undefined;
   /** Enable HTTP attachment routes (`/attachments`, `/attachments/{handle}`). */
   readonly attachments?: AttachmentsOptions<R> | undefined;
+  /** Enable stateless binary Cap'n Proto payloads (`application/capnp`) on `POST {base}/capabilities/{id}`. */
+  readonly capnp?: HttpCapnpCodec | undefined;
 }
 
 export interface WebHandler {
@@ -140,6 +150,7 @@ export function toWebHandler<R, E, RO = never>(
 
 function webHandler<R, E, RO>(app: App.App<R>, layer: Layer.Layer<R | RO, E, IncomingRequest>, options: Options<RO>): WebHandler {
   const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
+  const capnpCodec = options.capnp;
   const { answer, openContext } = answerWith(layer, options.services);
   const ws = createHttpWebSocket(
     {
@@ -170,11 +181,15 @@ function webHandler<R, E, RO>(app: App.App<R>, layer: Layer.Layer<R | RO, E, Inc
           : await answer(request, (scope) => answerAttachment(request, attachmentRoute, attachmentStore, options, scope));
       return withCorsHeaders(request, options, response);
     }
-    const body = await admitted("http", request, options);
+    const target = options.target ?? "api";
+    const capnpMaxBytes = capnpMaxBytesForRequest(capnpCodec, request.method, path, (id) =>
+      app.capabilities.some((entry) => entry.id === id && entry.audience.includes(target)),
+    );
+    const body = await admittedHttp(request, options, path, capnpMaxBytes);
     const response =
       body instanceof Response
         ? body
-        : await answer(request, (scope) => respond(app, request, body.text, options, scope, attachmentStore));
+        : await answer(request, (scope) => respond(app, request, body, options, scope, attachmentStore, capnpCodec));
     return withCorsHeaders(request, options, response);
   };
 
@@ -289,6 +304,7 @@ const openWsSession = <R, RO = never>(app: App.App<R>, options: Options<RO>, rel
  */
 export const handle = <R, RO = never>(app: App.App<R>, request: Request, options: Options<RO>): Effect.Effect<Response, never, R | RO> => {
   const attachmentStore = options.attachments?.store;
+  const capnpCodec = options.capnp;
   const preflight = corsPreflight("http", request, options, { attachments: attachmentStore !== undefined });
   if (preflight !== undefined) return Effect.succeed(preflight);
   const url = new URL(request.url);
@@ -305,9 +321,13 @@ export const handle = <R, RO = never>(app: App.App<R>, request: Request, options
         : Effect.flatMap(Scope.make(), (scope) => answerAttachment(request, attachmentRoute, attachmentStore, options, scope));
     return result.pipe(Effect.map((response) => withCorsHeaders(request, options, response)));
   }
+  const target = options.target ?? "api";
+  const capnpMaxBytes = capnpMaxBytesForRequest(capnpCodec, request.method, path, (id) =>
+    app.capabilities.some((entry) => entry.id === id && entry.audience.includes(target)),
+  );
   return Effect.flatMap(
-    Effect.promise(() => admitted("http", request, options)),
-    (body) => (body instanceof Response ? Effect.succeed(body) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, body.text, options, scope, attachmentStore))),
+    Effect.promise(() => admittedHttp(request, options, path, capnpMaxBytes)),
+    (body) => (body instanceof Response ? Effect.succeed(body) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, body, options, scope, attachmentStore, capnpCodec))),
   ).pipe(Effect.map((response) => withCorsHeaders(request, options, response)));
 };
 
@@ -333,10 +353,11 @@ const answerAttachment = <RO>(
 const respond = <R, RO>(
   app: App.App<R>,
   request: Request,
-  body: string,
+  body: AdmittedHttpBody,
   options: Options<RO>,
   scope: Scope.Closeable,
   attachmentStore?: AttachmentStore,
+  capnpCodec?: HttpCapnpCodec,
 ): Effect.Effect<Response, never, R | RO> =>
   Effect.gen(function* () {
     const url = new URL(request.url);
@@ -372,17 +393,50 @@ const respond = <R, RO>(
     const route = request.method === "POST" && path !== undefined ? routeOf(path) : undefined;
     if (route === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
 
-    let input: unknown;
-    try {
-      input = body === "" ? {} : JSON.parse(body);
-    } catch {
-      const failure = yield* failureBeforeInput(app, session, route);
-      if (failure !== undefined) return callFailureResponse(failure);
-      return jsonResponse(422, callFailure("invalid-input", "The request body is not JSON."));
+    if (route.kind === "event") {
+      let input: unknown;
+      try {
+        if (body.format !== "json") throw new Error("Expected JSON.");
+        input = body.text === "" ? {} : JSON.parse(body.text);
+      } catch {
+        const failure = yield* failureBeforeInput(app, session, route);
+        if (failure !== undefined) return callFailureResponse(failure);
+        return jsonResponse(422, callFailure("invalid-input", "The request body is not JSON."));
+      }
+      return yield* subscribe(session, route.id, input, request, url, options, scope);
     }
-    if (route.kind === "event") return yield* subscribe(session, route.id, input, request, url, options, scope);
+
+    const answerFailure = (failure: CallFailure, responseFormat: "json" | "capnp"): Response =>
+      responseFormat === "capnp" && capnpCodec !== undefined
+        ? capnpCallFailureResponse(capnpCodec, failure)
+        : callFailureResponse(failure);
+
+    const responseFormat = body.responseFormat;
+
+    let input: unknown;
+    if (body.format === "capnp") {
+      const failure = yield* failureBeforeInput(app, session, route);
+      if (failure !== undefined) return answerFailure(failure, responseFormat);
+      const decoded = capnpCodec?.decodeInput(route.id, body.bytes);
+      if (decoded === undefined || !decoded.ok) {
+        return answerFailure(callFailure("invalid-input", decoded?.reason ?? "The request body is not valid Cap'n Proto."), responseFormat);
+      }
+      input = decoded.value;
+    } else {
+      try {
+        input = body.text === "" ? {} : JSON.parse(body.text);
+      } catch {
+        const failure = yield* failureBeforeInput(app, session, route);
+        if (failure !== undefined) return answerFailure(failure, responseFormat);
+        return answerFailure(callFailure("invalid-input", "The request body is not JSON."), responseFormat);
+      }
+    }
     const outcome = yield* session.invoke(route.id, input).pipe(cancelOnAbort(request.signal));
-    return isCallFailure(outcome) ? callFailureResponse(outcome) : jsonResponse(200, outcome);
+    if (isCallFailure(outcome)) return answerFailure(outcome, responseFormat);
+    if (responseFormat === "capnp" && capnpCodec !== undefined) {
+      return capnpOutcomeResponse(capnpCodec, route.id, outcome);
+    }
+    return jsonResponse(200, outcome);
   }).pipe(Effect.flatMap(decorateResponse(options.onResponse, request)), closeUnlessStreaming(scope));
 
 const failureBeforeInput = <R>(

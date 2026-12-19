@@ -56,6 +56,8 @@ const (
 	MissingCapabilityMessage         = "The server does not serve this capability."
 	InterruptGraceMs                 = 1000
 	SSEMediaType                     = "text/event-stream"
+	HTTPCapnpMediaType               = "application/capnp"
+	HTTPVerdictHeader                = "X-AcidCat-Verdict"
 	HTTPCapabilitiesStreamPath       = "/capabilities/stream"
 	HTTPCapabilityStateSuffix        = "/state"
 	HTTPWSSubprotocol                = "acidcat.events.v1"
@@ -133,7 +135,7 @@ const (
 	MCPServerCardMediaType                 = "application/mcp-server-card+json"
 	MCPServerCardSchema                    = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
 	MCPServerCardCacheControl              = "public, max-age=3600"
-	CORSCredentialHeaders                  = "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-Attachment-SHA256, X-Request-Id"
+	CORSCredentialHeaders                  = "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-AcidCat-Verdict, X-Attachment-SHA256, X-Request-Id"
 	CORSExposeHeaders                      = "*"
 	HTTPCORSAllowMethods                   = "GET, POST"
 	HTTPCORSDefaultAllowHeaders            = "Content-Type, Authorization, Last-Event-ID"

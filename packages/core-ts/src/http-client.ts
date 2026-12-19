@@ -1,6 +1,8 @@
 import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { httpClientAttachmentStore } from "@acid-cat/shared-ts/http-attachments";
+import { decodeHttpCapnpResponse, prepareHttpCapnpInvoke } from "@acid-cat/shared-ts/http-capnp";
+import type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 import { appendHeaderEntries, broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { DynamicHeaders, WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
@@ -10,12 +12,15 @@ import {
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_CAPNP_MEDIA_TYPE,
   HTTP_STATUS,
+  HTTP_VERDICT_HEADER,
   isJsonObject,
   isOccurrence,
   parseCallFailure,
   parseCapabilityUpdate,
   parseListedCapability,
+  parseMediaType,
   SSE_MEDIA_TYPE,
   unavailable,
 } from "@acid-cat/spec-ts";
@@ -49,6 +54,8 @@ export interface HttpClientOptions {
   readonly events?: HttpEventTransport | undefined;
   /** The factory that opens a WebSocket when `events` is `"websocket"`. The default uses the global `WebSocket`. */
   readonly webSocket?: WebSocketFactory | undefined;
+  /** Optional Cap'n Proto codec from `httpCapnpCodec(...)` to negotiate binary `application/capnp` on capability calls. */
+  readonly capnp?: HttpCapnpCodec | undefined;
 }
 
 /**
@@ -88,6 +95,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
   }
   const dynamicHeaders = typeof rawHeaders === "function" ? rawHeaders : undefined;
   const onResponse = options.onResponse;
+  const capnp = options.capnp;
   const send = options.fetch ?? fetch;
   const wsPool =
     options.events === "websocket"
@@ -95,7 +103,17 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       : undefined;
   const notAnswering = () => callFailure("unavailable", `The server at ${base} does not answer.`);
 
-  async function request(method: "GET" | "POST", path: string, init: { readonly body?: string; readonly signal?: AbortSignal | undefined; readonly lastEventId?: string | undefined }): Promise<Response | CallFailure> {
+  async function request(
+    method: "GET" | "POST",
+    path: string,
+    init: {
+      readonly body?: string | Uint8Array;
+      readonly contentType?: string;
+      readonly accept?: string;
+      readonly signal?: AbortSignal | undefined;
+      readonly lastEventId?: string | undefined;
+    },
+  ): Promise<Response | CallFailure> {
     if (aborted(init.signal)) return cancelled();
     const requestHeaders = new Headers(staticHeaders);
     if (dynamicHeaders !== undefined) {
@@ -109,7 +127,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       const invalid = appendHeaderEntries(requestHeaders, entries);
       if (invalid !== undefined) return callFailure("invalid-input", invalid);
     }
-    requestHeaders.set("Accept", `application/json, ${SSE_MEDIA_TYPE}`);
+    requestHeaders.set("Accept", init.accept ?? `application/json, ${SSE_MEDIA_TYPE}`);
     if (init.lastEventId !== undefined) {
       try {
         requestHeaders.set("Last-Event-ID", init.lastEventId);
@@ -118,10 +136,11 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       }
     }
     const { body } = init;
-    if (method === "POST") requestHeaders.set("Content-Type", "application/json");
+    if (method === "POST") requestHeaders.set("Content-Type", init.contentType ?? "application/json");
+    const wireBody = body instanceof Uint8Array ? new Blob([new Uint8Array(body)]) : body;
     let response: Response;
     try {
-      response = await send(`${base}${path}`, { method, headers: requestHeaders, ...(body === undefined ? {} : { body }), ...(init.signal === undefined ? {} : { signal: init.signal }) });
+      response = await send(`${base}${path}`, { method, headers: requestHeaders, ...(wireBody === undefined ? {} : { body: wireBody }), ...(init.signal === undefined ? {} : { signal: init.signal }) });
     } catch {
       return aborted(init.signal) ? cancelled() : notAnswering();
     }
@@ -195,8 +214,8 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
     async invoke(id, input, callOptions = {}) {
       const { signal } = callOptions;
       if (aborted(signal)) return cancelled();
-      const payload = JSON.stringify(input ?? {});
-      const attempt = () => request("POST", `/capabilities/${encodeURIComponent(id)}`, { body: payload, signal });
+      const { useCapnp, payload, contentType, accept } = prepareHttpCapnpInvoke(capnp, id, input);
+      const attempt = () => request("POST", `/capabilities/${encodeURIComponent(id)}`, { body: payload, contentType, ...(accept === undefined ? {} : { accept }), signal });
       let response = await attempt();
       if (response instanceof Response && response.status === HTTP_STATUS.unauthenticated && options.onUnauthorized && !aborted(signal)) {
         let retry: boolean;
@@ -213,6 +232,19 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
         }
       }
       if (!(response instanceof Response)) return response;
+      if (useCapnp && capnp !== undefined && parseMediaType(response.headers.get("Content-Type")) === HTTP_CAPNP_MEDIA_TYPE) {
+        const raw = await boundedBytes(response, signal, Math.min(MAXIMUM_ANSWER_BYTES, capnp.maxMessageBytes));
+        if (!(raw instanceof Uint8Array)) return raw;
+        return decodeHttpCapnpResponse(
+          capnp,
+          id,
+          response.status,
+          raw,
+          response.headers.get(HTTP_VERDICT_HEADER),
+          response.headers.get("Retry-After"),
+          notAnAnswer,
+        );
+      }
       const answer = await read(response, callOptions.signal);
       if (!("status" in answer)) return answer;
       if (answer.status !== 200) return failureOf(answer.body, answer.retryAfter);
@@ -264,26 +296,37 @@ function failureOf(body: unknown, retryAfter?: string | null): CallFailure {
   return parseCallFailure(body, retryAfter) ?? notAnAnswer;
 }
 
-async function boundedText(response: Response, signal: AbortSignal | undefined): Promise<string | CallFailure> {
-  if (response.body === null) return "";
+async function boundedBytes(response: Response, signal: AbortSignal | undefined, limit: number): Promise<Uint8Array | CallFailure> {
+  if (response.body === null) return new Uint8Array(0);
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
+  const chunks: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
       const chunk = await reader.read();
-      if (chunk.done) return text + decoder.decode();
+      if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > MAXIMUM_ANSWER_BYTES) {
+      if (size > limit) {
         await reader.cancel().catch(() => undefined);
         return notAnAnswer;
       }
-      text += decoder.decode(chunk.value, { stream: true });
+      chunks.push(chunk.value);
     }
   } catch {
     return aborted(signal) ? cancelled() : broken;
   }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function boundedText(response: Response, signal: AbortSignal | undefined): Promise<string | CallFailure> {
+  const bytes = await boundedBytes(response, signal, MAXIMUM_ANSWER_BYTES);
+  return bytes instanceof Uint8Array ? new TextDecoder().decode(bytes) : bytes;
 }
 
 interface Message {
