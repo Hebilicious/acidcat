@@ -104,6 +104,7 @@ tasks:
       go -C ../core-go build -o ../core-suite/.out/go-fixture ./cmd/fixture
       cargo build --locked --manifest-path ../core-rust/Cargo.toml --example fixture
       node ../cli/.out/programs/src/main.mjs generate ../cli/conformance/fixture.acidcat.json --capnp --target api --out .out/fixture.capnp --bindings .out/fixture.bindings.json
+      node ../cli/.out/programs/src/main.mjs generate ../cli/conformance/fixture.acidcat.json --capnp --messages-only --target api --out .out/fixture-messages.capnp --lock .out/fixture.capnp.lock.json --bindings .out/fixture-messages.bindings.json
       node --test test/capnp-interop.test.ts
     inputs:
       - "test/capnp-interop.test.ts"

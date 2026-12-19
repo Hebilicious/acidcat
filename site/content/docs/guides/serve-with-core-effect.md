@@ -305,6 +305,8 @@ Set `bearerToken` on the client for Gate authentication. For a typed service, ru
 
 `@acid-cat/core-effect/Capnp` provides `serve`, `client`, and `provider`, and `@acid-cat/core-effect/NodeCapnp` provides scoped `serve`, `serveSocket`, `serveTlsAlpn`, and `connect` for the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over TCP, TLS 1.3 (ALPN `acidcat-capnp`, with single-port HTTP/2 + HTTP/1.1 + Cap'n Proto multiplexing), Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Both subpath entries use `capnp-es` as an optional peer dependency so applications that do not use Cap'n Proto pay zero bundle or install cost.
 
+To negotiate [stateless binary Cap'n Proto payloads](/spec/surfaces/http/#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, pass `capnp: Capnp.httpCodec(bindings, { target, limits })` from `@acid-cat/core-effect/Capnp` to `Http.toWebHandler`, `Http.handle`, and `Http.client`. Both full RPC bindings and `--messages-only` bindings work.
+
 ## Read more
 
 - The full [`@acid-cat/core-effect` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md): availability and state, poll and webhook delivery, events beside your own MCP server, output for a person, and application flags.

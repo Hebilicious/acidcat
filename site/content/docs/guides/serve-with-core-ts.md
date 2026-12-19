@@ -294,6 +294,8 @@ Set `bearerToken` on the client for Gate authentication. For a typed service, ru
 
 `@acid-cat/core-ts/capnp` serves the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over Level 1 two-party Cap'n Proto RPC (`serveCapnpTransport`, `capnpClient`, and `capnpProvider`), and `@acid-cat/core-ts/node-capnp` provides `serveCapnp`, `serveCapnpConnectionSocket`, `serveTlsAlpn`, and `connectCapnp` over TCP, TLS 1.3 (ALPN `acidcat-capnp`, with single-port HTTP/2 + HTTP/1.1 + Cap'n Proto multiplexing), Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Both subpath entries use `capnp-es` as an optional peer dependency so applications that do not use Cap'n Proto pay zero bundle or install cost.
 
+To negotiate [stateless binary Cap'n Proto payloads](/spec/surfaces/http/#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, pass `capnp: httpCapnpCodec(bindings, { target, limits })` from `@acid-cat/core-ts/capnp` to `httpHandler` and `httpClient`. Both full RPC bindings and `--messages-only` bindings work.
+
 ## Read more
 
 - The full [`@acid-cat/core-ts` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md): every option, poll and webhook delivery, human output, and a server that is a capability of the command line.

@@ -7,9 +7,16 @@ import {
   HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_CAPNP_MEDIA_TYPE,
   HTTP_CORS_ALLOW_METHODS,
+  HTTP_VERDICT_HEADER,
+  isCallFailure,
   parseCapabilityUpdate,
+  parseMediaType,
 } from "@acid-cat/spec-ts";
+import { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
+import { createHttpCapnpCodec } from "@acid-cat/shared-ts/capnp/http-codec";
+import type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, negativeReport, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isOutcome, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
@@ -34,7 +41,13 @@ async function entriesOf(response: Response): Promise<readonly Entry[]> {
 
 export async function checkHttp(
   base: string,
-  options: { readonly maximumBytes: number; readonly deadline: number; readonly signal?: AbortSignal | undefined; readonly allowedOrigin?: string | undefined },
+  options: {
+    readonly maximumBytes: number;
+    readonly deadline: number;
+    readonly signal?: AbortSignal | undefined;
+    readonly allowedOrigin?: string | undefined;
+    readonly capnpBindings?: string | undefined;
+  },
 ): Promise<Checks> {
   const checks = new Checks("http", options.deadline, options.signal);
   const sessions = new Sessions();
@@ -158,6 +171,19 @@ export async function checkHttp(
   await checks.run("a media type other than JSON is rejected with 415", `${RULE}#requests`, async (signal) => {
     await status(await post(signal, "fixture.echo", { text: "x" }, { "Content-Type": "text/plain" }), 415);
   });
+  await checks.run("an Accept header excluding supported media types is rejected with 406", `${RULE}#binary-capn-proto-payloads`, async (signal) => {
+    await status(await post(signal, "fixture.echo", { text: "x" }, { Accept: "text/plain" }), 406);
+  });
+  if (options.capnpBindings === undefined) {
+    await checks.run("application/capnp is rejected with 415 and 406 when bindings are not configured", `${RULE}#binary-capn-proto-payloads`, async (signal) => {
+      await status(await post(signal, "fixture.echo", new Uint8Array(0), { "Content-Type": HTTP_CAPNP_MEDIA_TYPE }), 415);
+      await status(await post(signal, "fixture.echo", { text: "x" }, { Accept: HTTP_CAPNP_MEDIA_TYPE }), 406);
+      const fallback = await post(signal, "fixture.echo", { text: "fallback" }, { Accept: `${HTTP_CAPNP_MEDIA_TYPE}, application/json;q=0.5` });
+      expectEqual(fallback.status, 200, "fallback status");
+      expectEqual(parseMediaType(fallback.headers.get("Content-Type")), "application/json", "fallback Content-Type");
+      expectEqual(await readJson(fallback), { ok: true, value: { text: "fallback" } }, "fallback body");
+    });
+  }
   await checks.run("a body over the limit is rejected with 413", `${RULE}#requests`, async (signal) => {
     await status(await post(signal, "fixture.echo", " ".repeat(options.maximumBytes + 1)), 413);
   });
@@ -205,9 +231,174 @@ export async function checkHttp(
 
   await checkAvailabilityAndState(checks, base, options.deadline, post, kindOf);
   await checkAttachments(checks, base, options.maximumBytes, post);
+  if (options.capnpBindings !== undefined) {
+    const codec = createHttpCapnpCodec(parseCapnpBindings(options.capnpBindings), { target: "api" });
+    await checkHttpCapnp(checks, base, codec, options.maximumBytes, options.deadline, post, starts, sessions);
+  }
   await checkEvents(checks, base, post, starts, options.maximumBytes, sessions);
   await sessions.check(checks);
   return checks;
+}
+
+const HTTP_CAPNP = `${RULE}#binary-capn-proto-payloads`;
+
+async function checkHttpCapnp(
+  checks: Checks,
+  base: string,
+  codec: HttpCapnpCodec,
+  maximumBytes: number,
+  deadline: number,
+  postJson: (signal: AbortSignal, id: string, body: unknown, headers?: Record<string, string>) => Promise<Response>,
+  starts: (signal: AbortSignal) => Promise<StartsCounts>,
+  sessions: Sessions,
+): Promise<void> {
+  const sendCapnp = (
+    signal: AbortSignal,
+    id: string,
+    body: Uint8Array | string,
+    headers: Record<string, string> = {},
+  ) =>
+    recordCall(
+      sessions.open("a binary HTTP Cap'n Proto request"),
+      `POST /capabilities/${id} (capnp)`,
+      signal,
+      () =>
+        fetch(`${base}/capabilities/${id}`, {
+          method: "POST",
+          headers: { "Content-Type": HTTP_CAPNP_MEDIA_TYPE, Accept: HTTP_CAPNP_MEDIA_TYPE, ...headers },
+          body: typeof body === "string" ? body : new Blob([new Uint8Array(body)]),
+          signal,
+        }),
+      async (response) => {
+        if (parseMediaType(response.headers.get("Content-Type")) !== HTTP_CAPNP_MEDIA_TYPE) {
+          const outcome = await readJson(response.clone()).catch(() => undefined);
+          return isOutcome(outcome) ? outcomeName(outcome) : undefined;
+        }
+        const raw = new Uint8Array(await response.clone().arrayBuffer());
+        if (response.status === 200) {
+          const negative = response.headers.get(HTTP_VERDICT_HEADER)?.trim().toLowerCase() === "negative";
+          const outcome = codec.decodeOutcome(id, raw, negative);
+          return isCallFailure(outcome) ? outcome.kind : outcome.ok ? "value" : "failure";
+        }
+        return codec.decodeCallFailure(raw)?.kind;
+      },
+    );
+
+  const readCapnpOutcome = async (id: string, response: Response) => {
+    expectEqual(response.status, 200, "status");
+    expectEqual(parseMediaType(response.headers.get("Content-Type")), HTTP_CAPNP_MEDIA_TYPE, "Content-Type");
+    const raw = new Uint8Array(await response.arrayBuffer());
+    const negative = response.headers.get(HTTP_VERDICT_HEADER)?.trim().toLowerCase() === "negative";
+    return codec.decodeOutcome(id, raw, negative);
+  };
+
+  const readCapnpFailure = async (response: Response, expectedStatus: number) => {
+    expectEqual(response.status, expectedStatus, "status");
+    expectEqual(parseMediaType(response.headers.get("Content-Type")), HTTP_CAPNP_MEDIA_TYPE, "Content-Type");
+    const raw = new Uint8Array(await response.arrayBuffer());
+    const decoded = codec.decodeCallFailure(raw);
+    expect(decoded !== undefined, "response body must decode as AcidCatCallFailure");
+    return decoded;
+  };
+
+  await checks.run("binary Cap'n Proto request and response carry values, negative verdicts, failures, and filters", HTTP_CAPNP, async (signal) => {
+    const echo = await sendCapnp(signal, "fixture.echo", codec.encodeInput("fixture.echo", { text: "binary-http" }));
+    expectEqual(echo.headers.get(HTTP_VERDICT_HEADER), null, "positive verdict omits verdict header");
+    expectEqual(await readCapnpOutcome("fixture.echo", echo), { ok: true, value: { text: "binary-http" } }, "echo outcome");
+
+    const negative = await sendCapnp(signal, "fixture.check", codec.encodeInput("fixture.check", { path: "bad" }));
+    expectEqual(negative.headers.get(HTTP_VERDICT_HEADER), "negative", "X-AcidCat-Verdict header");
+    expectEqual(await readCapnpOutcome("fixture.check", negative), { ok: true, value: negativeReport, verdict: "negative" }, "negative verdict outcome");
+
+    const refusedEmpty = await sendCapnp(signal, "fixture.refuse", new Uint8Array(0));
+    const refusedEmptyOutcome = await readCapnpOutcome("fixture.refuse", refusedEmpty);
+    expect(!isCallFailure(refusedEmptyOutcome) && !refusedEmptyOutcome.ok && memberOf(refusedEmptyOutcome.error, "_tag") === "Refused", "empty body parameterless failure");
+
+    const refusedStruct = await sendCapnp(signal, "fixture.refuse", codec.encodeInput("fixture.refuse", {}));
+    const refusedStructOutcome = await readCapnpOutcome("fixture.refuse", refusedStruct);
+    expect(!isCallFailure(refusedStructOutcome) && !refusedStructOutcome.ok && memberOf(refusedStructOutcome.error, "_tag") === "Refused", "empty struct parameterless failure");
+
+    const paged = await sendCapnp(signal, "fixture.pages", codec.encodeInput("fixture.pages", { count: 25, where: EVEN_FILTER }));
+    expectEqual(await readCapnpOutcome("fixture.pages", paged), { ok: true, value: { items: pageItems(1, 20, isEven), nextCursor: "20" } }, "paged filter outcome");
+  });
+
+  await checks.run("mixed JSON and Cap'n Proto negotiation preserves JSON default on Accept */*", HTTP_CAPNP, async (signal) => {
+    const capnpToJson = await sendCapnp(signal, "fixture.echo", codec.encodeInput("fixture.echo", { text: "capnp-to-json" }), { Accept: "application/json" });
+    expectEqual(capnpToJson.status, 200, "capnp->json status");
+    expectEqual(parseMediaType(capnpToJson.headers.get("Content-Type")), "application/json", "capnp->json Content-Type");
+    expectEqual(await readJson(capnpToJson), { ok: true, value: { text: "capnp-to-json" } }, "capnp->json body");
+
+    const capnpToWildcard = await sendCapnp(signal, "fixture.echo", codec.encodeInput("fixture.echo", { text: "wildcard" }), { Accept: "*/*" });
+    expectEqual(capnpToWildcard.status, 200, "capnp->*/* status");
+    expectEqual(parseMediaType(capnpToWildcard.headers.get("Content-Type")), "application/json", "capnp->*/* Content-Type");
+    expectEqual(await readJson(capnpToWildcard), { ok: true, value: { text: "wildcard" } }, "capnp->*/* body");
+
+    const jsonToCapnp = await sendCapnp(signal, "fixture.echo", JSON.stringify({ text: "json-to-capnp" }), { "Content-Type": "application/json", Accept: HTTP_CAPNP_MEDIA_TYPE });
+    expectEqual(await readCapnpOutcome("fixture.echo", jsonToCapnp), { ok: true, value: { text: "json-to-capnp" } }, "json->capnp outcome");
+  });
+
+  await checks.run("call failures with Accept: application/capnp return AcidCatCallFailure with matching HTTP status and Retry-After", HTTP_CAPNP, async (signal) => {
+    const hidden = await sendCapnp(signal, "fixture.hidden", new Uint8Array([0xff, 0x00, 0x01]));
+    expectEqual((await readCapnpFailure(hidden, 404))?.kind, "unknown-capability", "404 kind");
+
+    const unauth = await sendCapnp(signal, "fixture.guard", codec.encodeInput("fixture.guard", { kind: "unauthenticated" }));
+    expectEqual((await readCapnpFailure(unauth, 401))?.kind, "unauthenticated", "401 kind");
+
+    const forbidden = await sendCapnp(signal, "fixture.guard", codec.encodeInput("fixture.guard", { kind: "forbidden" }));
+    expectEqual((await readCapnpFailure(forbidden, 403))?.kind, "forbidden", "403 kind");
+
+    const rateLimited = await sendCapnp(signal, "fixture.guard", codec.encodeInput("fixture.guard", { kind: "rate-limited", retryAfterSeconds: 60 }));
+    expectEqual(rateLimited.headers.get("retry-after"), "60", "Retry-After header");
+    const rl = await readCapnpFailure(rateLimited, 429);
+    expectEqual(rl?.kind, "rate-limited", "429 kind");
+    expectEqual(rl?.retryAfterSeconds, 60, "retryAfterSeconds");
+
+    const crash = await sendCapnp(signal, "fixture.crash", new Uint8Array(0));
+    expectEqual((await readCapnpFailure(crash, 500))?.kind, "internal", "500 kind");
+
+    await postJson(signal, "fixture.switch.set", { on: false });
+    try {
+      const unavail = await sendCapnp(signal, "fixture.toggle", new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+      expectEqual((await readCapnpFailure(unavail, 503))?.kind, "unavailable", "503 precedes malformed input");
+    } finally {
+      await postJson(AbortSignal.timeout(deadline), "fixture.switch.set", { on: true });
+    }
+  });
+
+  await checks.run("malformed Cap'n Proto inputs, schema violations, oversized bodies, and event routes are rejected cleanly", HTTP_CAPNP, async (signal) => {
+    const before = await starts(signal);
+
+    const garbage = await sendCapnp(signal, "fixture.echo", new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+    expectEqual((await readCapnpFailure(garbage, 422))?.kind, "invalid-input", "garbage bytes -> 422");
+
+    const validEcho = codec.encodeInput("fixture.echo", { text: "ok" });
+    const trailing = new Uint8Array(validEcho.byteLength + 8);
+    trailing.set(validEcho);
+    const trailingRes = await sendCapnp(signal, "fixture.echo", trailing);
+    expectEqual((await readCapnpFailure(trailingRes, 422))?.kind, "invalid-input", "trailing bytes -> 422");
+
+    const nonEmptyForParameterless = await sendCapnp(signal, "fixture.refuse", validEcho);
+    expectEqual((await readCapnpFailure(nonEmptyForParameterless, 422))?.kind, "invalid-input", "non-empty struct for parameterless -> 422");
+
+    const schemaInvalid = await sendCapnp(signal, "fixture.pages", codec.encodeInput("fixture.pages", { count: 10, limit: 0 }));
+    expectEqual((await readCapnpFailure(schemaInvalid, 422))?.kind, "invalid-input", "JSON Schema violation -> 422");
+
+    expectEqual((await starts(signal)).echo, before.echo, "fixture.echo must not run on invalid binary input");
+
+    const oversized = await sendCapnp(signal, "fixture.echo", new Uint8Array(maximumBytes + 1));
+    expectEqual(oversized.status, 413, "oversized Content-Length -> 413");
+
+    const streamedOver = await postChunked(`${base}/capabilities/fixture.echo`, maximumBytes + 1, { "Content-Type": HTTP_CAPNP_MEDIA_TYPE, Accept: HTTP_CAPNP_MEDIA_TYPE }, signal);
+    expectEqual(streamedOver.status, 413, "oversized chunked -> 413");
+
+    const eventCapnp = await fetch(`${base}/events/fixture.ticks`, {
+      method: "POST",
+      headers: { "Content-Type": HTTP_CAPNP_MEDIA_TYPE, Accept: HTTP_CAPNP_MEDIA_TYPE },
+      body: new Uint8Array(0),
+      signal,
+    });
+    expectEqual(eventCapnp.status, 415, "POST /events with application/capnp -> 415");
+  });
 }
 
 const AVAILABILITY_AND_STATE = `${RULE}#availability-and-state`;

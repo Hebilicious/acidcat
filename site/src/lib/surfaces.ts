@@ -55,7 +55,7 @@ export const surfaces: readonly Surface[] = [
     output: "POST /capabilities/aircon.power.set",
     name: "HTTP API",
     who: "Other programs",
-    text: "A POST to /capabilities/{id} with the input as the body gives the outcome. A POST to /events/{id} streams the occurrences as server-sent events.",
+    text: "A POST to /capabilities/{id} sends JSON or binary Cap'n Proto (application/capnp) and returns the outcome. A POST to /events/{id} streams occurrences as server-sent events.",
     language: "http",
     code: 'POST /capabilities/aircon.power.set\nContent-Type: application/json\n\n{ "on": true }',
     spec: "spec/surfaces/http.md",

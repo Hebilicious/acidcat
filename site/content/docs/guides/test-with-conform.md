@@ -55,7 +55,7 @@ Use `--cors-credentials <base> --allowed-origin <origin>`. Enable credentials on
      --webmcp http://127.0.0.1:3000/page
    ```
 
-   - `--mcp` and `--http` take the URL of a running server. For HTTP, give the base URL, before `/capabilities`.
+   - `--mcp` and `--http` take the URL of a running server. For HTTP, give the base URL, before `/capabilities`. Pass `--capnp-bindings <file>` with `--http` to also check stateless binary `application/capnp` capability payloads.
    - `--capnp` takes a Cap'n Proto endpoint (`capnp://`, `tcp://`, `unix://`, `ws://`, or `wss://`), with optional `--capnp-mode gate`, `--capnp-token <token>`, `--capnp-zstd` or `--capnp-zstd-stream`, and `--capnp-bindings <file>`.
    - Set `--capnp-buffer-limit` to the server buffer limit to test slow clients.
    - `--cli` and `--mcp-stdio` take a command. `conform` starts the program as a process.

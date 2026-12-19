@@ -3,7 +3,7 @@ AcidCat (Application Capability Identification Catalog) is an open specification
 - a command line;
 - an MCP server, for agents;
 - WebMCP tools in a web page;
-- an HTTP API;
+- an HTTP API (JSON or stateless binary `application/capnp` capability payloads, SSE and WebSocket events);
 - Cap'n Proto RPC with authenticated typed calls, batches of up to 128 events, TLS 1.3 ALPN multiplexing (`acidcat-capnp` alongside HTTP/2 and HTTP/1.1), and optional stateless or streaming Zstandard on TCP and Unix sockets;
 - typed calls from code.
 

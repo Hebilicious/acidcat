@@ -1,5 +1,6 @@
 import { App, Capability, Http, Mcp, Remote, Session } from "@acid-cat/core-effect";
 import type { Provider } from "@acid-cat/core-effect";
+import * as Capnp from "@acid-cat/core-effect/Capnp";
 import * as NodeCapnp from "@acid-cat/core-effect/NodeCapnp";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import * as Skill from "@acid-cat/core-effect/Skill";
@@ -7,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeStdio from "@effect/platform-node/NodeStdio";
 import { Console, Context, Effect, Layer, Option, SubscriptionRef } from "effect";
 
+import airconBindingsJson from "../catalog/aircon.bindings.json" with { type: "json" };
 import * as catalog from "./catalog.generated.ts";
 import { onlineStatus, RequestAuth, Unit, unitApp } from "./unit.ts";
 
@@ -46,6 +48,8 @@ export const requestAuthLayer = Layer.effect(
 export const requestPrincipal = (token: string | undefined) => () =>
   RequestAuth.use(({ role }) => Effect.succeed(token !== undefined && role === token ? Option.some("admin") : Option.none<string>()));
 
+const httpCapnp = Capnp.httpCodec(Capnp.parseCapnpBindings(JSON.stringify(airconBindingsJson)), { target: "api" });
+
 const serverRun = Capability.make({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
@@ -71,6 +75,7 @@ const serverRun = Capability.make({
               {
                 target: "api",
                 base: "/api",
+                capnp: httpCapnp,
                 services: "per-request",
                 attachments: { ...attachments, owner: requestPrincipal(adminToken) },
                 onResponse: ({ request, status, headers }) =>
@@ -84,6 +89,7 @@ const serverRun = Capability.make({
           : Http.toWebHandler(application, {
               target: "api",
               base: "/api",
+              capnp: httpCapnp,
               attachments,
               onResponse: ({ request, headers }) =>
                 Effect.sync(() => {

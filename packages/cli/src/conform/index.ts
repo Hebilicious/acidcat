@@ -168,7 +168,7 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
     signal?.throwIfAborted();
   }
   if (options.http !== undefined) {
-    results.push(...(await checkHttp(options.http, { maximumBytes, deadline, signal, allowedOrigin: options.allowedOrigin })).results);
+    results.push(...(await checkHttp(options.http, { maximumBytes, deadline, signal, allowedOrigin: options.allowedOrigin, capnpBindings: options.capnpBindings })).results);
     results.push(...(await checkProperties("http", httpInvoke(options.http), deadline, signal)).results);
     signal?.throwIfAborted();
   }
