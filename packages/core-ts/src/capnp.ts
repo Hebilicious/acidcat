@@ -4,6 +4,9 @@ import { encodeJsonBytes } from "@acid-cat/shared-ts/capnp/acidcat-schema";
 import type { WireCapabilityInfo, WireCapabilityUpdate } from "@acid-cat/shared-ts/capnp/acidcat-schema";
 import { bindService } from "@acid-cat/shared-ts/capnp/bindings";
 import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
+import { createHttpCapnpCodec } from "@acid-cat/shared-ts/capnp/http-codec";
+import type { HttpCapnpCodecOptions } from "@acid-cat/shared-ts/capnp/http-codec";
+import type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
 import type { CapnpActiveCallHandle, CapnpAuthStatus, CapnpClientOptions } from "@acid-cat/shared-ts/capnp/client";
 import { memoryCapnpTransportPair, webSocketCapnpTransport } from "@acid-cat/shared-ts/capnp/framing";
@@ -27,6 +30,7 @@ import { createSession, maxAgeOf, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";
 
 export { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
+export { createHttpCapnpCodec as httpCapnpCodec };
 export { CapnpClient, memoryCapnpTransportPair, webSocketCapnpTransport };
 export type {
   BinaryWebSocketLike,
@@ -39,6 +43,8 @@ export type {
   CapnpConnectionTransport,
   CapnpLimits,
   CapnpServedConnection,
+  HttpCapnpCodec,
+  HttpCapnpCodecOptions,
 };
 
 export interface CapnpAttachmentsOptions {

@@ -53,7 +53,7 @@ export type { McpHandshakeOptions } from "@acid-cat/mcp-handshake";
 export { main as mcpStdioMain, runMcpStdio } from "./mcp-stdio.ts";
 export type { McpStdioIo, McpStdioOptions, McpStdioSettings } from "./mcp-stdio.ts";
 export { httpHandler } from "./http.ts";
-export type { HttpAttachmentsOptions, HttpHandler, HttpOptions, HttpSettings, HttpWebSocket, HttpWebSocketUpgrade } from "./http.ts";
+export type { HttpAttachmentsOptions, HttpCapnpCodec, HttpHandler, HttpOptions, HttpSettings, HttpWebSocket, HttpWebSocketUpgrade } from "./http.ts";
 export { isRefusal, refuse } from "./context.ts";
 export type { ContextOption, Refusal, ResponseDecoration, ResponseHook } from "./context.ts";
 export { main as cliMain, runCli } from "./cli.ts";

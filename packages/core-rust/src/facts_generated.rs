@@ -75,6 +75,8 @@ pub(crate) const PUBLIC_ACCESS: &str = "public";
 pub(crate) const MISSING_CAPABILITY_MESSAGE: &str = "The server does not serve this capability.";
 pub(crate) const INTERRUPT_GRACE_MS: u64 = 1000;
 pub(crate) const SSE_MEDIA_TYPE: &str = "text/event-stream";
+pub(crate) const HTTP_CAPNP_MEDIA_TYPE: &str = "application/capnp";
+pub(crate) const HTTP_VERDICT_HEADER: &str = "X-AcidCat-Verdict";
 pub(crate) const HTTP_CAPABILITIES_STREAM_PATH: &str = "/capabilities/stream";
 pub(crate) const HTTP_CAPABILITY_STATE_SUFFIX: &str = "/state";
 pub(crate) const HTTP_CAPABILITY_UPDATE_TYPES: [&str; 2] = ["availability", "state"];
@@ -172,8 +174,7 @@ pub(crate) const MCP_SERVER_CARD_CORS_HEADERS: [(&str, &str); 4] = [
     ),
     ("Access-Control-Expose-Headers", "ETag"),
 ];
-pub(crate) const CORS_CREDENTIAL_HEADERS: &str =
-    "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-Attachment-SHA256, X-Request-Id";
+pub(crate) const CORS_CREDENTIAL_HEADERS: &str = "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-AcidCat-Verdict, X-Attachment-SHA256, X-Request-Id";
 pub(crate) const CORS_EXPOSE_HEADERS: &str = "*";
 pub(crate) const HTTP_CORS_ALLOW_METHODS: &str = "GET, POST";
 pub(crate) const HTTP_CORS_DEFAULT_ALLOW_HEADERS: &str =

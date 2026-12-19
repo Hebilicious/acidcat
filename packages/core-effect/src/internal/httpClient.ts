@@ -1,6 +1,8 @@
 import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { httpClientAttachmentStore } from "@acid-cat/shared-ts/http-attachments";
+import { decodeHttpCapnpResponse, prepareHttpCapnpInvoke } from "@acid-cat/shared-ts/http-capnp";
+import type { HttpCapnpCodec } from "@acid-cat/shared-ts/http-capnp";
 import { appendHeaderEntries, broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
@@ -8,11 +10,14 @@ import {
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_CAPNP_MEDIA_TYPE,
   HTTP_STATUS,
+  HTTP_VERDICT_HEADER,
   isOccurrence,
   normalizeCallFailure,
   parseCallFailure,
   parseCapabilityUpdate,
+  parseMediaType,
   SSE_MEDIA_TYPE,
 } from "@acid-cat/spec-ts";
 import type { CallFailure, CapabilityUpdate, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
@@ -71,6 +76,8 @@ export interface ClientOptions {
   readonly events?: HttpEventTransport | undefined;
   /** The factory that opens a WebSocket when `events` is `"websocket"`. The default uses the global `WebSocket`. */
   readonly webSocket?: WebSocketFactory | undefined;
+  /** Optional Cap'n Proto codec from `Capnp.httpCodec(...)` to negotiate binary `application/capnp` on capability calls. */
+  readonly capnp?: HttpCapnpCodec | undefined;
 }
 
 export function make(base: string, options: ClientOptions = {}): Client {
@@ -86,6 +93,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
   }
   const dynamicHeaders = typeof rawHeaders === "function" ? rawHeaders : undefined;
   const onResponse = options.onResponse;
+  const capnp = options.capnp;
   const layer = options.layer ?? FetchHttpClient.layer;
   const wsPool =
     options.events === "websocket"
@@ -97,7 +105,13 @@ export function make(base: string, options: ClientOptions = {}): Client {
       : undefined;
   const unreachable = callFailure("unavailable", `The server at ${root} does not answer.`);
 
-  const send = (method: "GET" | "POST", path: string, body: string | undefined, extra: Readonly<Record<string, string>> = {}) =>
+  const send = (
+    method: "GET" | "POST",
+    path: string,
+    body: string | Uint8Array | undefined,
+    extra: Readonly<Record<string, string>> = {},
+    contentType = "application/json",
+  ) =>
     Effect.gen(function* () {
       const requestHeaders = new Headers(staticHeaders);
       if (dynamicHeaders !== undefined) {
@@ -109,7 +123,8 @@ export function make(base: string, options: ClientOptions = {}): Client {
       let request = HttpClientRequest.make(method)(`${root}${path}`, {
         headers: { ...Object.fromEntries(requestHeaders), Accept: `application/json, ${SSE_MEDIA_TYPE}`, ...extra },
       });
-      if (body !== undefined) request = HttpClientRequest.bodyText(request, body, "application/json");
+      if (typeof body === "string") request = HttpClientRequest.bodyText(request, body, contentType);
+      else if (body instanceof Uint8Array) request = HttpClientRequest.bodyUint8Array(request, body, contentType);
       const answer = yield* http.execute(request).pipe(Effect.mapError(() => new CallFailed(unreachable)));
       if (onResponse !== undefined) {
         yield* onResponse({ status: answer.status, headers: new Headers(answer.headers) });
@@ -130,11 +145,25 @@ export function make(base: string, options: ClientOptions = {}): Client {
 
   const invoke = (id: string, input: unknown): Effect.Effect<Outcome<unknown, unknown>> =>
     Effect.gen(function* () {
-      const request = send("POST", `/capabilities/${encodeURIComponent(id)}`, JSON.stringify(input));
+      const { useCapnp, payload, contentType, accept } = prepareHttpCapnpInvoke(capnp, id, input);
+      const extra: Record<string, string> = accept === undefined ? {} : { Accept: accept };
+      const request = send("POST", `/capabilities/${encodeURIComponent(id)}`, payload, extra, contentType);
       const attempt = (refresh?: ClientOptions["onUnauthorized"]) =>
         Effect.scoped(Effect.gen(function* () {
           const answer = yield* request;
           if (answer.status === HTTP_STATUS.unauthenticated && refresh && (yield* refresh(id))) return undefined;
+          if (useCapnp && capnp !== undefined && parseMediaType(answer.headers["content-type"] ?? null) === HTTP_CAPNP_MEDIA_TYPE) {
+            const bytes = yield* readBytes(answer, Math.min(MAXIMUM_ANSWER_BYTES, capnp.maxMessageBytes));
+            return decodeHttpCapnpResponse(
+              capnp,
+              id,
+              answer.status,
+              bytes,
+              answer.headers[HTTP_VERDICT_HEADER.toLowerCase()],
+              answer.headers["retry-after"],
+              notAnAnswer,
+            );
+          }
           const body = yield* readJson(answer);
           if (answer.status !== 200) return failureOf(body, answer.headers["retry-after"]);
           return Option.getOrElse(Schema.decodeUnknownOption(CallResult)(body), () => notAnAnswer);
@@ -258,30 +287,37 @@ function failureOf(body: unknown, retryAfter?: string | null): CallFailure {
   return parseCallFailure(body, retryAfter) ?? notAnAnswer;
 }
 
-const readJson = (answer: HttpClientResponse.HttpClientResponse): Effect.Effect<unknown, CallFailed> =>
+const readBytes = (answer: HttpClientResponse.HttpClientResponse, limit: number): Effect.Effect<Uint8Array, CallFailed> =>
   answer.stream.pipe(
     Stream.mapError(() => new CallFailed(broken)),
     Stream.runFoldEffect(
       () => ({ chunks: new Array<Uint8Array>(), size: 0 }),
       (read, chunk) => {
         const size = read.size + chunk.length;
-        if (size > MAXIMUM_ANSWER_BYTES) return Effect.fail(new CallFailed(notAnAnswer));
+        if (size > limit) return Effect.fail(new CallFailed(notAnAnswer));
         read.chunks.push(chunk);
         return Effect.succeed({ chunks: read.chunks, size });
       },
     ),
-    Effect.flatMap(({ chunks }) => {
+    Effect.map(({ chunks }) => {
       const bytes = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
       let offset = 0;
       for (const chunk of chunks) {
         bytes.set(chunk, offset);
         offset += chunk.length;
       }
-      return Option.match(parseJson(new TextDecoder().decode(bytes)), {
+      return bytes;
+    }),
+  );
+
+const readJson = (answer: HttpClientResponse.HttpClientResponse): Effect.Effect<unknown, CallFailed> =>
+  readBytes(answer, MAXIMUM_ANSWER_BYTES).pipe(
+    Effect.flatMap((bytes) =>
+      Option.match(parseJson(new TextDecoder().decode(bytes)), {
         onNone: () => Effect.fail(new CallFailed(notAnAnswer)),
         onSome: Effect.succeed,
-      });
-    }),
+      }),
+    ),
   );
 
 export interface Message {

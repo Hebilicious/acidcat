@@ -39,9 +39,16 @@ interface Method {
   readonly iface?: string;
 }
 
+export interface CapnpCapabilityEntry {
+  readonly id: string;
+  readonly input?: string;
+  readonly result: string;
+}
+
 export interface CapnpBindings {
-  readonly services: Readonly<Record<string, { readonly id: string; readonly methods: readonly Method[] }>>;
-  readonly handle: string;
+  readonly services?: Readonly<Record<string, { readonly id: string; readonly methods: readonly Method[] }>>;
+  readonly capabilities?: Readonly<Record<string, readonly CapnpCapabilityEntry[]>>;
+  readonly handle?: string;
   readonly types: Readonly<Record<string, Layout>>;
   readonly enums: Readonly<Record<string, readonly string[]>>;
 }
@@ -87,9 +94,11 @@ function decodedScalar(value: unknown, variants?: readonly string[]): unknown {
   return value;
 }
 
-function size(layout: Layout): ObjectSize {
+export function layoutSize(layout: Layout): ObjectSize {
   return new ObjectSize(layout.words * 8, layout.pointers);
 }
+
+const size = layoutSize;
 
 function listClass(bindings: CapnpBindings, type: string): ListCtor<unknown> {
   if (type.startsWith("List(")) return PointerList(listClass(bindings, type.slice(5, -1)));
@@ -209,7 +218,7 @@ function unionField(bindings: CapnpBindings, layout: Layout, value: unknown): Fi
   return required(field, "union arm");
 }
 
-function writeStruct(bindings: CapnpBindings, target: Struct, layout: Layout, value: unknown): void {
+export function writeStruct(bindings: CapnpBindings, target: Struct, layout: Layout, value: unknown): void {
   if (layout.tag !== undefined) {
     const field = unionField(bindings, layout, value);
     utils.setUint16(layout.tag * 2, required(field.arm, "discriminant"), target);
@@ -244,7 +253,7 @@ function selectedField(layout: Layout, source: Struct): Field {
   return required(layout.fields.find((f) => f.arm === arm), "union discriminant");
 }
 
-function readStruct(bindings: CapnpBindings, source: Struct, layout: Layout): unknown {
+export function readStruct(bindings: CapnpBindings, source: Struct, layout: Layout): unknown {
   if (layout.tag !== undefined) {
     const field = selectedField(layout, source);
     const item = readField(bindings, source, field.offset, field.type);
@@ -317,36 +326,11 @@ export class BoundMethod {
   }
 
   writeOutcome(parent: Struct, outcome: Outcome<unknown, unknown>): void {
-    const layout = this.result;
-    const target = initChildStruct(parent, 0, size(layout));
-    const tag = required(layout.tag, "outcome tag") * 2;
-    if (!isCallFailure(outcome)) {
-      try {
-        const name = outcome.ok ? "value" : "failure";
-        const field = required(layout.fields.find((f) => f.name === name), "outcome");
-        utils.setUint16(tag, required(field.arm, "outcome arm"), target);
-        writeField(this.bindings, target, field.offset, field.type, outcome.ok ? outcome.value : outcome.error);
-        return;
-      } catch {
-        outcome = callFailure("internal", "Invalid typed outcome.");
-      }
-    }
-    const failure = required(layout.fields.find((f) => f.name === "callFailure"), "callFailure");
-    utils.setUint16(tag, required(failure.arm, "callFailure arm"), target);
-    writeCallFailure(initChildStruct(target, failure.offset, SIZE.CallFailure), outcome);
+    writeOutcomeStruct(this.bindings, this.result, initChildStruct(parent, 0, size(this.result)), outcome);
   }
 
   readOutcome(source: Struct): Outcome<unknown, unknown> {
-    try {
-      const field = selectedField(this.result, source);
-      if (field.name === "callFailure") return readCallFailure(readChildStruct(source, field.offset));
-      const value = readField(this.bindings, source, field.offset, field.type);
-      if (field.name === "value") return ok(value);
-      if (field.name === "failure") return { ok: false, error: value };
-    } catch {
-      return callFailure("internal", "Invalid typed outcome.");
-    }
-    return callFailure("internal", "Unknown outcome arm.");
+    return readOutcomeStruct(this.bindings, this.result, source);
   }
 
   writeOccurrence(parent: Struct, occurrence: Occurrence): void {
@@ -389,10 +373,67 @@ interface ServiceCapability {
   readonly forwardedTo?: unknown;
 }
 
+export function writeOutcomeStruct(
+  bindings: CapnpBindings,
+  layout: Layout,
+  target: Struct,
+  outcome: Outcome<unknown, unknown>,
+): void {
+  const tag = required(layout.tag, "outcome tag") * 2;
+  if (!isCallFailure(outcome)) {
+    try {
+      const name = outcome.ok ? "value" : "failure";
+      const field = required(layout.fields.find((f) => f.name === name), "outcome");
+      utils.setUint16(tag, required(field.arm, "outcome arm"), target);
+      writeField(bindings, target, field.offset, field.type, outcome.ok ? outcome.value : outcome.error);
+      return;
+    } catch {
+      outcome = callFailure("internal", "Invalid typed outcome.");
+    }
+  }
+  const failure = required(layout.fields.find((f) => f.name === "callFailure"), "callFailure");
+  utils.setUint16(tag, required(failure.arm, "callFailure arm"), target);
+  writeCallFailure(initChildStruct(target, failure.offset, SIZE.CallFailure), outcome);
+}
+
+export function readOutcomeStruct(bindings: CapnpBindings, layout: Layout, source: Struct): Outcome<unknown, unknown> {
+  try {
+    const field = selectedField(layout, source);
+    if (field.name === "callFailure") return readCallFailure(readChildStruct(source, field.offset));
+    const value = readField(bindings, source, field.offset, field.type);
+    if (field.name === "value") return ok(value);
+    if (field.name === "failure") return { ok: false, error: value };
+  } catch {
+    return callFailure("internal", "Invalid typed outcome.");
+  }
+  return callFailure("internal", "Unknown outcome arm.");
+}
+
+export function resolveCapabilityEntries(bindings: CapnpBindings, target: string): readonly CapnpCapabilityEntry[] {
+  const service = bindings.services?.[target];
+  if (service !== undefined) {
+    const byId = new Map<string, CapnpCapabilityEntry>();
+    for (const method of service.methods) {
+      if (method.kind === "invoke" || (method.kind === "call" && !byId.has(method.id))) {
+        byId.set(method.id, {
+          id: method.id,
+          ...(method.input === undefined ? {} : { input: method.input }),
+          result: method.result,
+        });
+      }
+    }
+    return [...byId.values()];
+  }
+  const caps = bindings.capabilities?.[target];
+  if (caps !== undefined) return caps;
+  throw new TypeError(`No Cap'n Proto bindings for target "${target}".`);
+}
+
 export function bindService(options: BindingOptions, capabilities: readonly ServiceCapability[] = []) {
   const { bindings, target = "api" } = options;
   if (bindings === undefined) return undefined;
-  const service = required(bindings.services[target], target);
+  const service = required(bindings.services?.[target], target);
+  const handle = required(bindings.handle, "handle");
   const methods = service.methods.map((method) => new BoundMethod(bindings, method));
   const ordinary = new Set(capabilities
     .filter((cap) => cap.audience.includes(target) && cap.forwardedTo === undefined && !cap.finishAfterCancel)
@@ -400,7 +441,7 @@ export function bindService(options: BindingOptions, capabilities: readonly Serv
   return {
     id: BigInt(service.id),
     cancellableInvokes: service.methods.filter((m) => m.kind === "invoke" && ordinary.has(m.id)).map((m) => m.id),
-    handle: BigInt(bindings.handle),
+    handle: BigInt(handle),
     byOrdinal: (ordinal: number) => methods.find((m) => m.method.ordinal === ordinal),
     find: (kind: string, id: string) => methods.find((m) => m.method.kind === kind && m.method.id === id),
   };
@@ -428,14 +469,28 @@ function isMethod(method: unknown): method is Method {
       (method.kind === "call" || method.kind === "event" || method.kind === "batch") && typeof method.iface === "string");
 }
 
+function isCapabilityEntry(entry: unknown): entry is CapnpCapabilityEntry {
+  return isJsonObject(entry) && typeof entry.id === "string" && typeof entry.result === "string" &&
+    (entry.input === undefined || typeof entry.input === "string");
+}
+
 function isBindings(value: unknown): value is CapnpBindings {
-  return isJsonObject(value) && typeof value.handle === "string" && isJsonObject(value.types) &&
-    isJsonObject(value.services) && isJsonObject(value.enums) &&
-    Object.values(value.types).every((t) => isJsonObject(t) && isOffset(t.words) && isOffset(t.pointers) &&
+  if (!isJsonObject(value) || !isJsonObject(value.types) || !isJsonObject(value.enums)) return false;
+  const hasRpc = value.services !== undefined && value.handle !== undefined;
+  const hasMessagesOnly = value.capabilities !== undefined;
+  if (!hasRpc && !hasMessagesOnly) return false;
+  if (value.handle !== undefined && typeof value.handle !== "string") return false;
+  if (value.services !== undefined) {
+    if (!isJsonObject(value.services) || !Object.values(value.services).every((s) => isJsonObject(s) && typeof s.id === "string" &&
+      Array.isArray(s.methods) && s.methods.every(isMethod))) return false;
+  }
+  if (value.capabilities !== undefined) {
+    if (!isJsonObject(value.capabilities) || !Object.values(value.capabilities).every((list) =>
+      Array.isArray(list) && list.every(isCapabilityEntry))) return false;
+  }
+  return Object.values(value.types).every((t) => isJsonObject(t) && isOffset(t.words) && isOffset(t.pointers) &&
       (t.tag === undefined || isOffset(t.tag)) && (t.mode === undefined || typeof t.mode === "string") &&
       Array.isArray(t.fields) && t.fields.every(isField)) &&
-    Object.values(value.services).every((s) => isJsonObject(s) && typeof s.id === "string" &&
-      Array.isArray(s.methods) && s.methods.every(isMethod)) &&
     Object.values(value.enums).every((e) => Array.isArray(e) && e.every((v) => typeof v === "string"));
 }
 

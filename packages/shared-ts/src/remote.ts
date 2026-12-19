@@ -5,6 +5,7 @@ import {
   corsAllowHeaders,
   HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
   HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
+  HTTP_CAPNP_MEDIA_TYPE,
   HTTP_CORS_ALLOW_METHODS,
   HTTP_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_STATUS,
@@ -15,13 +16,15 @@ import {
   MCP_CORS_DEFAULT_ALLOW_HEADERS,
   MCP_REJECTIONS,
   mergeVaryHeader,
+  negotiateHttpCapabilityAccept,
   normalizeRetryAfterSeconds,
+  parseMediaType,
   screenRequest,
 } from "@acid-cat/spec-ts";
 import type { AllowedOrigins, CallFailure, CatalogDocument, Rejection } from "@acid-cat/spec-ts";
 
 import { perCatalog } from "./catalog.ts";
-import { readBounded } from "./request-body.ts";
+import { readBounded, readBoundedBytes } from "./request-body.ts";
 
 const jsonTextResponse = (status: number, text: string): Response =>
   new Response(text, { status, headers: { "Content-Type": "application/json" } });
@@ -124,6 +127,53 @@ export function withCorsHeaders(request: Request, settings: Screening, response:
   }
   headers.set("Vary", mergeVaryHeader(headers.get("Vary"), ["Origin"]));
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+export type AdmittedHttpBody =
+  | { readonly format: "json"; readonly text: string; readonly responseFormat: "json" | "capnp" }
+  | { readonly format: "capnp"; readonly bytes: Uint8Array; readonly responseFormat: "json" | "capnp" };
+
+export async function admittedHttp(
+  request: Request,
+  options: Screening,
+  path: string | undefined,
+  capnpMaxMessageBytes?: number,
+): Promise<Response | AdmittedHttpBody> {
+  const maximumBytes = options.maximumBytes ?? 1_048_576;
+  const isCapabilityPost = request.method === "POST" && path !== undefined && path.startsWith("/capabilities/");
+  const hasCapnp = capnpMaxMessageBytes !== undefined;
+  const mediaTypes = isCapabilityPost && hasCapnp ? ["application/json", HTTP_CAPNP_MEDIA_TYPE] : "application/json";
+  const requestMediaType = request.method === "POST" ? parseMediaType(request.headers.get("Content-Type")) : "";
+  const isCapnpRequest = isCapabilityPost && hasCapnp && requestMediaType === HTTP_CAPNP_MEDIA_TYPE;
+  const effectiveMaxBytes = isCapnpRequest ? Math.min(maximumBytes, capnpMaxMessageBytes) : maximumBytes;
+
+  const screened = screenRequest(request, {
+    methods: ["GET", "POST"],
+    allowedOrigins: options.allowedOrigins ?? [],
+    mediaType: mediaTypes,
+    maximumBytes: Number.POSITIVE_INFINITY,
+  });
+  if (screened !== undefined) return httpRejection(screened);
+
+  let responseFormat: "json" | "capnp" = "json";
+  if (isCapabilityPost) {
+    const negotiated = negotiateHttpCapabilityAccept(request.headers.get("Accept"), hasCapnp);
+    if (negotiated === undefined) return new Response(null, { status: 406, headers: { "Cache-Control": "no-store" } });
+    responseFormat = negotiated;
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    const declared = Number(request.headers.get("Content-Length") ?? "");
+    if (Number.isFinite(declared) && declared > effectiveMaxBytes) return httpRejection("too-large");
+  }
+
+  if (isCapnpRequest) {
+    const raw = await readBoundedBytes(request, effectiveMaxBytes);
+    return "rejection" in raw ? httpRejection(raw.rejection) : { format: "capnp", bytes: raw.bytes, responseFormat };
+  }
+
+  const body = await readBounded(request, effectiveMaxBytes);
+  return "rejection" in body ? httpRejection(body.rejection) : { format: "json", text: body.text, responseFormat };
 }
 
 export async function admitted(surface: "http" | "mcp", request: Request, options: Screening): Promise<Response | { readonly text: string }> {

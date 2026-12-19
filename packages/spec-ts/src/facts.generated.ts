@@ -46,6 +46,10 @@ export const INTERRUPT_GRACE_MS = 1000;
 
 export const SSE_MEDIA_TYPE = "text/event-stream";
 
+export const HTTP_CAPNP_MEDIA_TYPE = "application/capnp";
+
+export const HTTP_VERDICT_HEADER = "X-AcidCat-Verdict";
+
 export const HTTP_CAPABILITIES_STREAM_PATH = "/capabilities/stream";
 
 export const HTTP_CAPABILITY_STATE_SUFFIX = "/state";
@@ -192,7 +196,7 @@ export const MCP_SERVER_CARD_CORS_HEADERS = {
   "Access-Control-Expose-Headers": "ETag",
 } as const;
 
-export const CORS_CREDENTIAL_HEADERS = "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-Attachment-SHA256, X-Request-Id";
+export const CORS_CREDENTIAL_HEADERS = "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-AcidCat-Verdict, X-Attachment-SHA256, X-Request-Id";
 export const CORS_EXPOSE_HEADERS = "*";
 
 export const HTTP_CORS_ALLOW_METHODS = "GET, POST";

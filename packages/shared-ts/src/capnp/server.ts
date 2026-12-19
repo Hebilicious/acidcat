@@ -604,7 +604,7 @@ class SessionController {
 
     const handleCap: RpcCapability = {
       call: (ifaceId, methodId) => {
-        if (ifaceId !== (bound ? BigInt(bound.bindings.handle) : ACIDCAT_IFACE.SubscriptionHandle) || methodId !== SUBSCRIPTION_HANDLE_METHOD.cancel) {
+        if (ifaceId !== (bound && bound.bindings.handle !== undefined ? BigInt(bound.bindings.handle) : ACIDCAT_IFACE.SubscriptionHandle) || methodId !== SUBSCRIPTION_HANDLE_METHOD.cancel) {
           throw new RpcExceptionError("Unimplemented method on SubscriptionHandle.", Exception_Type.UNIMPLEMENTED);
         }
         subEntry.cancel();

@@ -339,6 +339,8 @@ const publicAccess = string(field(facts, "publicAccess"));
 const missingCapabilityMessage = string(field(facts, "missingCapabilityMessage"));
 const interruptGraceMs = integer(field(facts, "interruptGraceMs"));
 const sseMediaType = string(field(facts, "sseMediaType"));
+const httpCapnpMediaType = string(field(facts, "httpCapnpMediaType"));
+const httpVerdictHeader = string(field(facts, "httpVerdictHeader"));
 const httpCapabilitiesStreamPath = string(field(facts, "httpCapabilitiesStreamPath"));
 const httpCapabilityStateSuffix = string(field(facts, "httpCapabilityStateSuffix"));
 const httpCapabilityUpdateTypes = list(field(facts, "httpCapabilityUpdateTypes")).map(string);
@@ -801,6 +803,10 @@ const specFacts = [
   "",
   `export const SSE_MEDIA_TYPE = ${JSON.stringify(sseMediaType)};`,
   "",
+  `export const HTTP_CAPNP_MEDIA_TYPE = ${JSON.stringify(httpCapnpMediaType)};`,
+  "",
+  `export const HTTP_VERDICT_HEADER = ${JSON.stringify(httpVerdictHeader)};`,
+  "",
   `export const HTTP_CAPABILITIES_STREAM_PATH = ${JSON.stringify(httpCapabilitiesStreamPath)};`,
   "",
   `export const HTTP_CAPABILITY_STATE_SUFFIX = ${JSON.stringify(httpCapabilityStateSuffix)};`,
@@ -1067,6 +1073,8 @@ const rustFacts = [
   rustConst("MISSING_CAPABILITY_MESSAGE", "&str", rustString(missingCapabilityMessage)),
   rustConst("INTERRUPT_GRACE_MS", "u64", String(interruptGraceMs)),
   rustConst("SSE_MEDIA_TYPE", "&str", rustString(sseMediaType)),
+  rustConst("HTTP_CAPNP_MEDIA_TYPE", "&str", rustString(httpCapnpMediaType)),
+  rustConst("HTTP_VERDICT_HEADER", "&str", rustString(httpVerdictHeader)),
   rustConst("HTTP_CAPABILITIES_STREAM_PATH", "&str", rustString(httpCapabilitiesStreamPath)),
   rustConst("HTTP_CAPABILITY_STATE_SUFFIX", "&str", rustString(httpCapabilityStateSuffix)),
   rustList("HTTP_CAPABILITY_UPDATE_TYPES", httpCapabilityUpdateTypes),
@@ -1293,6 +1301,8 @@ const goFacts = [
     ["MissingCapabilityMessage", goString(missingCapabilityMessage)],
     ["InterruptGraceMs", String(interruptGraceMs)],
     ["SSEMediaType", goString(sseMediaType)],
+    ["HTTPCapnpMediaType", goString(httpCapnpMediaType)],
+    ["HTTPVerdictHeader", goString(httpVerdictHeader)],
     ["HTTPCapabilitiesStreamPath", goString(httpCapabilitiesStreamPath)],
     ["HTTPCapabilityStateSuffix", goString(httpCapabilityStateSuffix)],
     ["HTTPWSSubprotocol", goString(httpWsSubprotocol)],

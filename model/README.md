@@ -114,6 +114,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `KEEPALIVE_MS` | Time after which a stream sends a keepalive | same | read by `remote::KEEPALIVE` |
 | `INTERRUPT_GRACE_MS` | Default time after an interrupt before the command line exits with code 130. A program can give another time | same | read by `cli::INTERRUPT_GRACE` |
 | `SSE_MEDIA_TYPE` | Media type of server-sent events | same | same |
+| `HTTP_CAPNP_MEDIA_TYPE`, `HTTP_VERDICT_HEADER` | Binary Cap'n Proto HTTP media type (`application/capnp`) and negative-verdict response header (`X-AcidCat-Verdict`) | same | same |
 | `CORS_EXPOSE_HEADERS`, `HTTP_CORS_ALLOW_METHODS`, `HTTP_CORS_DEFAULT_ALLOW_HEADERS`, `HTTP_ATTACHMENTS_CORS_ALLOW_METHODS`, `HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS`, `MCP_CORS_ALLOW_METHODS`, `MCP_CORS_DEFAULT_ALLOW_HEADERS` | CORS headers of the HTTP and MCP surfaces | same | same |
 | `HTTP_CAPABILITIES_STREAM_PATH`, `HTTP_CAPABILITY_STATE_SUFFIX`, `HTTP_CAPABILITY_UPDATE_TYPES` | Path, state suffix and update types of HTTP availability and state observation | same | same |
 | `ATTACHMENT_FORMAT`, `ATTACHMENT_HANDLE_MIN_LENGTH`, `ATTACHMENT_HANDLE_MAX_LENGTH`, `ATTACHMENT_FAILURE_TAG`, `ATTACHMENT_DEFAULT_MEDIA_TYPE`, `ATTACHMENT_DEFAULT_NAME`, `ATTACHMENT_NAME_HEADER`, `ATTACHMENT_SHA256_HEADER`, `ATTACHMENT_MAX_BYTES_DEFAULT`, `MCP_ATTACHMENT_SCHEME`, `MCP_ATTACHMENT_MAX_READ_BYTES` | Attachment schema format, handle limits, HTTP headers, defaults and MCP read limits | same | same |

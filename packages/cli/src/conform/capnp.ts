@@ -800,7 +800,7 @@ export async function checkCapnp(options: CapnpConformOptions): Promise<Checks> 
     }
 
     await checks.run("generated Cap'n Proto bindings support typed calls, verdicts, failures, filters, state reads, and cancellation", `${RULE}#generated-service`, async (signal) => {
-      const api = parsedBindings.services.api;
+      const api = parsedBindings.services?.api;
       const invokeOnly: CapnpBindings = api !== undefined && mode === "gate"
         ? {
             ...parsedBindings,
