@@ -156,6 +156,22 @@ async fn main() {
                 .filter(|pair| pair[0] == "--allowed-origin")
                 .map(|pair| pair[1].clone())
                 .collect();
+            #[cfg(feature = "capnp")]
+            let capnp_limits = {
+                let mut limits = acid_cat_core::capnp::CapnpLimits::default();
+                for pair in args.windows(2) {
+                    if pair[0] == "--capnp-max-bytes"
+                        && let Ok(n) = pair[1].parse::<usize>()
+                    {
+                        limits.max_message_bytes = n;
+                    } else if pair[0] == "--capnp-traversal-words"
+                        && let Ok(n) = pair[1].parse::<usize>()
+                    {
+                        limits.traversal_limit_words = n;
+                    }
+                }
+                limits
+            };
             let http = HttpSurface::new(
                 app.clone(),
                 context.clone(),
@@ -166,6 +182,10 @@ async fn main() {
                         HttpAttachments::new(Arc::new(MemoryAttachmentStore::new()))
                             .maximum_bytes(1_048_576),
                     ),
+                    #[cfg(feature = "capnp")]
+                    capnp_bindings: fixture_bindings(&args),
+                    #[cfg(feature = "capnp")]
+                    capnp_limits,
                     ..HttpOptions::default()
                 },
             );
@@ -380,6 +400,51 @@ async fn main() {
                 println!("capnp://{}", served.address);
             }
             std::future::pending::<()>().await;
+        }
+        #[cfg(feature = "capnp")]
+        Some("http-capnp-probe") => {
+            use acid_cat_core::http::HttpClient;
+            use acid_cat_core::{Kind, Outcome};
+            let base = args.get(1).expect("base url");
+            let bindings = fixture_bindings(&args).expect("--bindings required");
+            let client = HttpClient::new(base)
+                .expect("valid http client url")
+                .capnp_bindings(bindings);
+            let echo = client
+                .invoke("fixture.echo", &json!({ "text": "from-rust-http" }))
+                .await;
+            assert_eq!(echo, Outcome::Value(json!({ "text": "from-rust-http" })));
+            let neg = client
+                .invoke("fixture.check", &json!({ "path": "bad" }))
+                .await;
+            assert!(
+                matches!(neg, Outcome::Negative(_)),
+                "expected negative verdict, got {neg:?}"
+            );
+            let refused = client.invoke("fixture.refuse", &json!({})).await;
+            match refused {
+                Outcome::Failure(val) => assert_eq!(val["_tag"], "Refused"),
+                other => panic!("expected Refused failure, got {other:?}"),
+            }
+            let rl = client
+                .invoke(
+                    "fixture.guard",
+                    &json!({ "kind": "rate-limited", "retryAfterSeconds": 60 }),
+                )
+                .await;
+            match rl {
+                Outcome::CallFailure(cf) => {
+                    assert_eq!(cf.kind, Kind::RateLimited);
+                    assert_eq!(cf.retry_after_seconds, Some(60));
+                }
+                other => panic!("expected rate-limited call failure, got {other:?}"),
+            }
+            let hidden = client.invoke("fixture.hidden", &json!({})).await;
+            match hidden {
+                Outcome::CallFailure(cf) => assert_eq!(cf.kind, Kind::UnknownCapability),
+                other => panic!("expected unknown-capability, got {other:?}"),
+            }
+            println!("OK");
         }
         #[cfg(feature = "capnp")]
         Some("capnp-probe") => {

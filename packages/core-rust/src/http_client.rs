@@ -26,6 +26,8 @@ use crate::facts_generated::{
     HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES, HTTP_WS_SUBPROTOCOL,
     SSE_MEDIA_TYPE, http_ws_close_codes,
 };
+#[cfg(feature = "capnp")]
+use crate::facts_generated::{HTTP_CAPNP_MEDIA_TYPE, HTTP_VERDICT_HEADER};
 use crate::http_ws::{self, ServerMessage};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
 use crate::provider::{CapabilityUpdate, CapabilityUpdateStream};
@@ -62,6 +64,10 @@ pub struct HttpClient {
     unix_socket: Option<std::path::PathBuf>,
     events: EventTransport,
     ws_pool: Arc<WsPool>,
+    #[cfg(feature = "capnp")]
+    capnp_bindings: Option<crate::capnp::Bindings>,
+    #[cfg(feature = "capnp")]
+    capnp_limits: crate::capnp::CapnpLimits,
 }
 
 impl std::fmt::Debug for HttpClient {
@@ -113,6 +119,10 @@ impl HttpClient {
             unix_socket: None,
             events: EventTransport::Sse,
             ws_pool: Arc::new(WsPool::default()),
+            #[cfg(feature = "capnp")]
+            capnp_bindings: None,
+            #[cfg(feature = "capnp")]
+            capnp_limits: crate::capnp::CapnpLimits::default(),
         })
     }
 
@@ -176,6 +186,18 @@ impl HttpClient {
         self
     }
 
+    #[cfg(feature = "capnp")]
+    pub fn capnp_bindings(mut self, bindings: crate::capnp::Bindings) -> Self {
+        self.capnp_bindings = Some(bindings);
+        self
+    }
+
+    #[cfg(feature = "capnp")]
+    pub fn capnp_limits(mut self, limits: crate::capnp::CapnpLimits) -> Self {
+        self.capnp_limits = limits;
+        self
+    }
+
     pub fn base(&self) -> &str {
         &self.base
     }
@@ -226,8 +248,49 @@ impl HttpClient {
     /// request, and the server cancels the call.
     pub async fn invoke(&self, id: &str, input: &Value) -> Outcome {
         let path = format!("/capabilities/{}", path_segment(id));
-        let body = Bytes::from(input.to_string());
-        let attempt = || self.send(Method::POST, &path, Some(body.clone()), None);
+        #[cfg(feature = "capnp")]
+        let use_capnp = self
+            .capnp_bindings
+            .as_ref()
+            .is_some_and(|b| b.has_capability(id));
+        #[cfg(not(feature = "capnp"))]
+        let use_capnp = false;
+
+        let (body, content_type, accept): (Bytes, &'static str, Option<String>) = if use_capnp {
+            #[cfg(feature = "capnp")]
+            {
+                let accept = format!("{HTTP_CAPNP_MEDIA_TYPE}, application/json;q=0.5");
+                match self
+                    .capnp_bindings
+                    .as_ref()
+                    .and_then(|b| b.encode_http_input(id, input).ok())
+                {
+                    Some(encoded) => (Bytes::from(encoded), HTTP_CAPNP_MEDIA_TYPE, Some(accept)),
+                    None => (
+                        Bytes::from(input.to_string()),
+                        "application/json",
+                        Some(accept),
+                    ),
+                }
+            }
+            #[cfg(not(feature = "capnp"))]
+            {
+                (Bytes::from(input.to_string()), "application/json", None)
+            }
+        } else {
+            (Bytes::from(input.to_string()), "application/json", None)
+        };
+
+        let attempt = || {
+            self.send_with_media(
+                Method::POST,
+                &path,
+                Some(body.clone()),
+                content_type,
+                accept.as_deref(),
+                None,
+            )
+        };
         let mut answer = attempt().await;
         if let Ok(response) = &answer
             && response.status() == StatusCode::UNAUTHORIZED
@@ -241,6 +304,48 @@ impl HttpClient {
             Ok(answer) => answer,
             Err(failure) => return Outcome::CallFailure(failure),
         };
+        #[cfg(feature = "capnp")]
+        if use_capnp
+            && let Some(bindings) = &self.capnp_bindings
+            && crate::remote::parse_media_type(
+                answer
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok()),
+            ) == HTTP_CAPNP_MEDIA_TYPE
+        {
+            let status = answer.status().as_u16();
+            let retry_after = answer
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let negative = answer
+                .headers()
+                .get(HTTP_VERDICT_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("negative"));
+            let limit = MAXIMUM_ANSWER.min(self.capnp_limits.max_message_bytes);
+            let raw = match read_bytes(answer.into_body(), limit).await {
+                Ok(bytes) => bytes,
+                Err(failure) => return Outcome::CallFailure(failure),
+            };
+            if status != 200 {
+                let mut decoded =
+                    match crate::capnp::Bindings::decode_http_call_failure(&raw, self.capnp_limits)
+                    {
+                        Ok(cf) => cf,
+                        Err(_) => return Outcome::CallFailure(not_an_answer()),
+                    };
+                if decoded.retry_after_seconds.is_none()
+                    && let Some(seconds) = parse_retry_after_header(retry_after.as_deref())
+                {
+                    decoded = decoded.with_retry_after_seconds(seconds);
+                }
+                return Outcome::CallFailure(decoded);
+            }
+            return bindings.decode_http_outcome(id, &raw, negative, self.capnp_limits);
+        }
         let (status, retry_after, body) = match read(answer).await {
             Ok(read) => read,
             Err(failure) => return Outcome::CallFailure(failure),
@@ -359,11 +464,13 @@ impl HttpClient {
         Ok(all)
     }
 
-    async fn send(
+    async fn send_with_media(
         &self,
         method: Method,
         path: &str,
         body: Option<Bytes>,
+        content_type: &str,
+        accept: Option<&str>,
         last_event_id: Option<&str>,
     ) -> Result<http::Response<Incoming>, CallFailure> {
         let unreachable = || {
@@ -387,6 +494,7 @@ impl HttpClient {
             .parse()
             .map_err(|_| CallFailure::new(Kind::InvalidInput, format!("{path} is not a path.")))?;
         let mut sender = self.connect(&url).await.map_err(|_| unreachable())?;
+        let default_accept = format!("application/json, {SSE_MEDIA_TYPE}");
         let mut request = Request::builder()
             .method(method)
             .uri(url.path_and_query().map_or("/", |path| path.as_str()))
@@ -394,12 +502,9 @@ impl HttpClient {
                 header::HOST,
                 url.authority().map_or("", |authority| authority.as_str()),
             )
-            .header(
-                header::ACCEPT,
-                format!("application/json, {SSE_MEDIA_TYPE}"),
-            );
+            .header(header::ACCEPT, accept.unwrap_or(&default_accept));
         if body.is_some() {
-            request = request.header(header::CONTENT_TYPE, "application/json");
+            request = request.header(header::CONTENT_TYPE, content_type);
         }
         if let Some(cursor) = last_event_id {
             request = request.header("Last-Event-ID", cursor);
@@ -418,6 +523,17 @@ impl HttpClient {
             hook(answer.status(), answer.headers());
         }
         Ok(answer)
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Bytes>,
+        last_event_id: Option<&str>,
+    ) -> Result<http::Response<Incoming>, CallFailure> {
+        self.send_with_media(method, path, body, "application/json", None, last_event_id)
+            .await
     }
 
     async fn subscribe_ws(
@@ -1008,6 +1124,20 @@ fn path_segment(id: &str) -> String {
         .collect()
 }
 
+async fn read_bytes(mut body: Incoming, limit: usize) -> Result<Vec<u8>, CallFailure> {
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| broken())?;
+        if let Ok(data) = frame.into_data() {
+            if bytes.len() + data.len() > limit {
+                return Err(not_an_answer());
+            }
+            bytes.extend_from_slice(&data);
+        }
+    }
+    Ok(bytes)
+}
+
 async fn read(
     answer: http::Response<Incoming>,
 ) -> Result<(u16, Option<String>, Value), CallFailure> {
@@ -1017,17 +1147,7 @@ async fn read(
         .get(header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let mut body = answer.into_body();
-    let mut bytes = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|_| broken())?;
-        if let Ok(data) = frame.into_data() {
-            if bytes.len() + data.len() > MAXIMUM_ANSWER {
-                return Err(not_an_answer());
-            }
-            bytes.extend_from_slice(&data);
-        }
-    }
+    let bytes = read_bytes(answer.into_body(), MAXIMUM_ANSWER).await?;
     let json = serde_json::from_slice(&bytes).map_err(|_| not_an_answer())?;
     Ok((status, retry_after, json))
 }

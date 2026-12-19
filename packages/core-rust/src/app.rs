@@ -1418,6 +1418,14 @@ impl<C> Application<C> {
             .unwrap_or_else(|| Arc::new(target_catalog(&self.catalog, target)))
     }
 
+    #[cfg(feature = "capnp")]
+    pub(crate) fn has_target_capability(&self, target: &str, id: &str) -> bool {
+        self.target_catalog(target)
+            .get("capabilities")
+            .and_then(Value::as_object)
+            .is_some_and(|caps| caps.contains_key(id))
+    }
+
     /// The description of the application, which is the default MCP instructions.
     pub fn description(&self) -> Option<&str> {
         self.catalog.get("description").and_then(Value::as_str)

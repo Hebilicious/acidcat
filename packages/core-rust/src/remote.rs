@@ -111,7 +111,157 @@ pub(crate) fn request_origin(headers: &HeaderMap) -> RequestOrigin {
     }
 }
 
-pub(crate) fn screen<B>(request: &Request<B>, rules: &Rules<'_>) -> Option<Rejection> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HttpPayloadFormat {
+    Json,
+    Capnp,
+}
+
+pub(crate) fn parse_media_type(header_value: Option<&str>) -> String {
+    header_value
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn parse_q_value(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || (bytes[0] != b'0' && bytes[0] != b'1') {
+        return None;
+    }
+    if bytes.len() > 1 {
+        if bytes[1] != b'.' || bytes.len() > 5 {
+            return None;
+        }
+        for &b in &bytes[2..] {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            if bytes[0] == b'1' && b != b'0' {
+                return None;
+            }
+        }
+    }
+    let q: f64 = s.parse().ok()?;
+    (0.0..=1.0).contains(&q).then_some(q)
+}
+
+pub(crate) fn negotiate_http_capability_accept(
+    accept: Option<&str>,
+    allow_capnp: bool,
+) -> Option<HttpPayloadFormat> {
+    let Some(header_val) = accept.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some(HttpPayloadFormat::Json);
+    };
+    let mut json_spec = 0u8;
+    let mut json_q = -1.0f64;
+    let mut capnp_spec = 0u8;
+    let mut capnp_q = -1.0f64;
+
+    let mut consider = |fmt: HttpPayloadFormat, spec: u8, q: f64| match fmt {
+        HttpPayloadFormat::Json => {
+            if spec > json_spec || (spec == json_spec && q > json_q) {
+                json_spec = spec;
+                json_q = q;
+            }
+        }
+        HttpPayloadFormat::Capnp => {
+            if spec > capnp_spec || (spec == capnp_spec && q > capnp_q) {
+                capnp_spec = spec;
+                capnp_q = q;
+            }
+        }
+    };
+
+    for part in header_val.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut segments = trimmed.split(';');
+        let range = segments
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let Some(slash) = range.find('/') else {
+            continue;
+        };
+        if slash == 0 || slash == range.len() - 1 {
+            continue;
+        }
+        let mut q = 1.0f64;
+        let mut valid = true;
+        for raw_param in segments {
+            let param = raw_param.trim();
+            if param.is_empty() {
+                continue;
+            }
+            let Some((key, val)) = param.split_once('=') else {
+                continue;
+            };
+            if key.trim().eq_ignore_ascii_case("q") {
+                match parse_q_value(val) {
+                    Some(parsed) => q = parsed,
+                    None => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if !valid {
+            continue;
+        }
+        if range == "application/json" {
+            consider(HttpPayloadFormat::Json, 3, q);
+        } else if range == crate::facts_generated::HTTP_CAPNP_MEDIA_TYPE {
+            if allow_capnp {
+                consider(HttpPayloadFormat::Capnp, 3, q);
+            }
+        } else if range == "application/*" {
+            consider(HttpPayloadFormat::Json, 2, q);
+            if allow_capnp {
+                consider(HttpPayloadFormat::Capnp, 2, q);
+            }
+        } else if range == "*/*" {
+            consider(HttpPayloadFormat::Json, 1, q);
+            if allow_capnp {
+                consider(HttpPayloadFormat::Capnp, 1, q);
+            }
+        }
+    }
+
+    let json_ok = json_q > 0.0;
+    let capnp_ok = allow_capnp && capnp_q > 0.0;
+    match (json_ok, capnp_ok) {
+        (false, false) => None,
+        (true, false) => Some(HttpPayloadFormat::Json),
+        (false, true) => Some(HttpPayloadFormat::Capnp),
+        (true, true) => {
+            if capnp_q > json_q {
+                Some(HttpPayloadFormat::Capnp)
+            } else if json_q > capnp_q {
+                Some(HttpPayloadFormat::Json)
+            } else if capnp_spec > json_spec {
+                Some(HttpPayloadFormat::Capnp)
+            } else {
+                Some(HttpPayloadFormat::Json)
+            }
+        }
+    }
+}
+
+pub(crate) fn screen_media_types<B>(
+    request: &Request<B>,
+    rules: &Rules<'_>,
+    allowed_media_types: &[&str],
+    check_content_length: bool,
+) -> Option<Rejection> {
     if !rules.methods.contains(request.method()) {
         return Some(Rejection::Method);
     }
@@ -131,24 +281,28 @@ pub(crate) fn screen<B>(request: &Request<B>, rules: &Rules<'_>) -> Option<Rejec
     if request.method() == Method::GET || request.method() == Method::HEAD {
         return None;
     }
-    let media_type = header_text(request.headers(), header::CONTENT_TYPE.as_str())
-        .unwrap_or_default()
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    if media_type != "application/json" {
+    let media_type = parse_media_type(header_text(
+        request.headers(),
+        header::CONTENT_TYPE.as_str(),
+    ));
+    if !allowed_media_types.iter().any(|m| *m == media_type) {
         return Some(Rejection::MediaType);
     }
-    let declared = header_text(request.headers(), header::CONTENT_LENGTH.as_str())
-        .and_then(|text| text.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > rules.maximum_bytes as u64) {
-        return Some(Rejection::TooLarge);
+    if check_content_length {
+        let declared = header_text(request.headers(), header::CONTENT_LENGTH.as_str())
+            .and_then(|text| text.trim().parse::<u64>().ok());
+        if declared.is_some_and(|length| length > rules.maximum_bytes as u64) {
+            return Some(Rejection::TooLarge);
+        }
     }
     None
 }
 
+pub(crate) fn screen<B>(request: &Request<B>, rules: &Rules<'_>) -> Option<Rejection> {
+    screen_media_types(request, rules, &["application/json"], true)
+}
+
+#[cfg(feature = "native")]
 pub(crate) async fn read_request(
     request: Request<RequestBody>,
     rules: &Rules<'_>,
@@ -157,11 +311,15 @@ pub(crate) async fn read_request(
         return Err(rejection);
     }
     let (parts, mut body) = request.into_parts();
-    let text = read_bounded(&mut body, rules.maximum_bytes).await?;
+    let bytes = read_bounded_bytes(&mut body, rules.maximum_bytes).await?;
+    let text = String::from_utf8(bytes).map_err(|_| Rejection::NotUtf8)?;
     Ok((parts, text))
 }
 
-async fn read_bounded(body: &mut RequestBody, maximum_bytes: usize) -> Result<String, Rejection> {
+pub(crate) async fn read_bounded_bytes(
+    body: &mut RequestBody,
+    maximum_bytes: usize,
+) -> Result<Vec<u8>, Rejection> {
     let mut bytes = Vec::new();
     while let Some(frame) = body.frame().await {
         let Ok(frame) = frame else {
@@ -174,7 +332,7 @@ async fn read_bounded(body: &mut RequestBody, maximum_bytes: usize) -> Result<St
             bytes.extend_from_slice(&data);
         }
     }
-    String::from_utf8(bytes).map_err(|_| Rejection::NotUtf8)
+    Ok(bytes)
 }
 
 pub(crate) fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

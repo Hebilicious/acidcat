@@ -6,7 +6,7 @@ mod app;
 mod attachments;
 #[cfg(feature = "native")]
 mod client;
-#[allow(dead_code)]
+#[cfg_attr(not(all(feature = "native", feature = "capnp")), allow(dead_code))]
 mod facts_generated;
 mod filter;
 #[cfg(feature = "native")]
