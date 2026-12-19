@@ -6,6 +6,14 @@ export declare const data: readonly PublishedPackage[];
 
 /** Every package of the release configuration, with its released version and its description. */
 export default {
-  watch: ["../../../release-please-config.json", "../../../.release-please-manifest.json", "../../../packages/README.md"],
+  watch: [
+    "../../../kazix.pkl",
+    "../../../packages/README.md",
+    "../../../packages/**/package.json",
+    "../../../packages/**/Cargo.toml",
+    "../../../packages/**/pyproject.toml",
+    "../../../packages/catalog/pkl/version.txt",
+    "../../../packages/**/CHANGELOG.md",
+  ],
   load: (): Promise<PublishedPackage[]> => readPublishedPackages(fileURLToPath(new URL("../../..", import.meta.url))),
 };

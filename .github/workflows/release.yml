@@ -1,7 +1,7 @@
 name: Release
 
-# GitHub starts no workflows for tags that GITHUB_TOKEN makes, and holds the checks of pull requests that GITHUB_TOKEN
-# opens.
+# Tags and release pull requests use an OIDC-brokered installation token from kazix-app, so GitHub runs checks on the
+# release pull request and starts each registry workflow when a release tag is pushed.
 on:
   push:
     branches: [main]
@@ -14,35 +14,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-please:
-    name: release-please
+  release:
+    name: Kazix Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        id: app
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          fetch-depth: 0
 
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        id: release
+      - name: Publish tags and GitHub Releases
+        uses: Hebilicious/kazix@f72178be3c1cf5c406a22b34dc485ad7d4171af4 # v0.6.0
         with:
-          token: ${{ steps.app.outputs.token }}
+          version: "0.6.0"
+          command: github release
+          oidc-url: https://kazix-app.hebilicious.workers.dev
 
-      # release-please makes one tag for each package, and release-npm.yml starts from one tag for all of them. A run
-      # can stop after it released packages/cli, so each run makes the npm tag when the release exists without it.
-      - name: Tag the npm release
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: |
-          set -euo pipefail
-          tag_sha() {
-            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$1" --jq '.object.sha' 2>"$RUNNER_TEMP/error"; then return 0; fi
-            if grep -q 'HTTP 404' "$RUNNER_TEMP/error"; then return 1; fi
-            cat "$RUNNER_TEMP/error" >&2
-            exit 1
-          }
-          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/.release-please-manifest.json?ref=$GITHUB_SHA" --jq '.content' | base64 -d | jq -r '."packages/cli"')
-          if ! sha=$(tag_sha "@acid-cat/cli@$version"); then echo "No release of @acid-cat/cli@$version."; exit 0; fi
-          if tag_sha "npm/v$version" >/dev/null; then echo "npm/v$version exists."; exit 0; fi
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/npm/v$version" -f sha="$sha"
+      - name: Create or update release pull request
+        uses: Hebilicious/kazix@f72178be3c1cf5c406a22b34dc485ad7d4171af4 # v0.6.0
+        with:
+          version: "0.6.0"
+          command: ci release-pr
+          base: main
+          oidc-url: https://kazix-app.hebilicious.workers.dev

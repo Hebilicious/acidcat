@@ -1,0 +1,166 @@
+amends "package://pkg.pkl-lang.org/github.com/Hebilicious/kazix/kazix@0.6.0#/Kazix.pkl"
+
+base = "origin/main"
+
+packages {
+  ["@acid-cat/spec-ts"] = module.npmPackage("packages/spec-ts")
+  ["@acid-cat/mcp-handshake"] = module.npmPackage("packages/mcp-handshake")
+  ["@acid-cat/catalog"] = module.npmPackage("packages/catalog/typescript")
+  ["@acid-cat/cli"] = module.npmPackage("packages/cli")
+  ["@acid-cat/core-effect"] = module.npmPackage("packages/core-effect")
+  ["@acid-cat/core-ts"] = module.npmPackage("packages/core-ts")
+  ["@acid-cat/capnp-ts"] = module.npmPackage("packages/capnp-ts")
+  ["@acid-cat/shared-ts"] = module.npmPackage("packages/shared-ts")
+
+  ["catalog-python"] = (module.pythonPackage("packages/catalog/python")) {
+    displayName = "acid-cat-catalog (PyPI)"
+    tag = "pypi/v{version}"
+  }
+
+  ["catalog-rust"] = (module.cargoPackage("packages/catalog/rust", "acid-cat-catalog")) {
+    displayName = "acid-cat-catalog (crates.io)"
+    paths = new Listing { "packages/catalog/rust/**" }
+    tag = "crates/v{version}"
+    version {
+      extraFiles {
+        new CargoLockVersionFile {
+          path = "examples/aircon/catalog/rust/Cargo.lock"
+          `package` = "acid-cat-catalog"
+        }
+        new CargoLockVersionFile {
+          path = "packages/core-rust/Cargo.lock"
+          `package` = "acid-cat-catalog"
+        }
+        new CargoLockVersionFile {
+          path = "examples/aircon/core-rust/Cargo.lock"
+          `package` = "acid-cat-catalog"
+        }
+        new CargoLockVersionFile {
+          path = "packages/core-suite/test/rust-harness/Cargo.lock"
+          `package` = "acid-cat-catalog"
+        }
+        new CargoLockVersionFile {
+          path = "explore/Cargo.lock"
+          `package` = "acid-cat-catalog"
+        }
+      }
+    }
+  }
+
+  ["core-rust"] = (module.cargoPackage("packages/core-rust", "acid-cat-core")) {
+    displayName = "acid-cat-core"
+    paths = new Listing { "packages/core-rust/**" }
+    dependsOn { "catalog-rust" }
+    tag = "crates-core/v{version}"
+    version {
+      extraFiles {
+        new CargoLockVersionFile {
+          path = "examples/aircon/core-rust/Cargo.lock"
+          `package` = "acid-cat-core"
+        }
+        new CargoLockVersionFile {
+          path = "packages/core-suite/test/rust-harness/Cargo.lock"
+          `package` = "acid-cat-core"
+        }
+        new CargoLockVersionFile {
+          path = "explore/Cargo.lock"
+          `package` = "acid-cat-core"
+        }
+      }
+    }
+  }
+
+  ["catalog-go"] = (module.goModule("packages/catalog/go")) {
+    displayName = "github.com/Hebilicious/acidcat/packages/catalog/go"
+  }
+
+  ["core-go"] = (module.goModule("packages/core-go")) {
+    displayName = "github.com/Hebilicious/acidcat/packages/core-go"
+  }
+
+  ["catalog-pkl"] {
+    displayName = "acid-cat-catalog (Pkl)"
+    paths { "packages/catalog/pkl/**" }
+    tag = "acid-cat-catalog@{version}"
+    changelog = "packages/catalog/pkl/CHANGELOG.md"
+    version {
+      bump = "release"
+      files {
+        new PatternVersionFile {
+          path = "packages/catalog/pkl/version.txt"
+          pattern = #"^(?<version>\S+)"#
+        }
+        new PatternVersionFile {
+          path = "packages/catalog/pkl/README.md"
+          pattern = #"acid-cat-catalog@(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)#/Catalog\.pkl"#
+        }
+      }
+    }
+  }
+
+  ["tooling"] = module.toolingPackage(new Listing {
+    ".agents/**"
+    ".claude/**"
+    ".github/**"
+    ".moon/**"
+    "benchmarks/**"
+    "examples/**"
+    "explore/**"
+    "model/**"
+    "packages/README.md"
+    "packages/core-suite/**"
+    "schemas/**"
+    "scripts/**"
+    "site/**"
+    "skills/**"
+    "spec/**"
+    "test-support/**"
+    "*.md"
+    "*.json"
+    "*.yaml"
+    "*.yml"
+    ".editorconfig"
+    ".gitignore"
+    ".prototools"
+    "LICENSE"
+    "kazix.pkl"
+  })
+}
+
+groups {
+  ["npm"] {
+    mode = "fixed"
+    packages {
+      "@acid-cat/spec-ts"
+      "@acid-cat/mcp-handshake"
+      "@acid-cat/catalog"
+      "@acid-cat/cli"
+      "@acid-cat/core-effect"
+      "@acid-cat/core-ts"
+      "@acid-cat/capnp-ts"
+      "@acid-cat/shared-ts"
+    }
+    tag = "npm/v{version}"
+    replacePackageTags = true
+  }
+}
+
+release {
+  mode = "deterministic"
+  source = "notes-or-commits"
+  preMajor {
+    majorAsMinor = true
+  }
+  templates {
+    prTitle = "chore(release): release main"
+  }
+}
+
+app {
+  enabled = true
+  webhookReleasePr = false
+  oidcToken = true
+  allowedWorkflows {
+    ".github/workflows/release.yml"
+  }
+}

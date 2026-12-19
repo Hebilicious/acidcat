@@ -35,6 +35,7 @@
     "@acid-cat/cli": "workspace:*",
     "@hebilicious/cssforge": "catalog:",
     "@hebilicious/cssforge-unplugin": "catalog:",
+    "@kazix/core": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
     "@vaporpress/cloudflare": "catalog:",
     "@types/node": "catalog:",

@@ -8,7 +8,7 @@
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/cli": "workspace:*",
     "@acid-cat/core-suite": "workspace:*",
-    "@conventional-commits/parser": "catalog:",
+    "@kazix/core": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "esbuild": "catalog:",

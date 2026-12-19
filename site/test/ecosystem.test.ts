@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { catalogLanguages, cores, ownCore, syncKeys } from "../src/lib/ecosystem.ts";
+import { readKazixPackages } from "../src/lib/packages.ts";
 
 const repository = new URL("../../", import.meta.url).pathname;
 const docs = new URL("../content/docs/", import.meta.url).pathname;
@@ -45,10 +46,9 @@ test("each Moon project under packages/catalog is a catalog language in the regi
   assert.deepEqual(sorted(catalogLanguages.map((language) => language.directory)), sorted(projects), "Change catalogLanguages in site/src/lib/ecosystem.ts.");
 });
 
-test("each released packages/core-* package is a core in the registry, and the reverse", async () => {
-  const raw: unknown = JSON.parse(await readFile(join(repository, "release-please-config.json"), "utf8"));
-  const packages = typeof raw === "object" && raw !== null && "packages" in raw && typeof raw.packages === "object" && raw.packages !== null ? Object.keys(raw.packages) : [];
-  const found = packages.filter((directory) => directory.startsWith("packages/core-"));
+test("each released packages/core-* package is a core in the registry, and the reverse", () => {
+  const packages = readKazixPackages(repository);
+  const found = packages.map((entry) => entry.directory).filter((directory) => directory.startsWith("packages/core-"));
   assert.deepEqual(sorted(cores.map((core) => core.directory)), sorted(found), "Change cores in site/src/lib/ecosystem.ts.");
 });
 

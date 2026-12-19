@@ -5,7 +5,8 @@ export const root = path.resolve(import.meta.dirname, "..");
 
 export const GENERATED_DIRECTORIES = ["**/node_modules/**", ".worktrees/**", ".moon/**", "**/target/**", "**/dist/**", "**/.out/**"];
 const REJECTED_TEST_INPUTS = ["**/rejected/**"];
-const ignored = [...GENERATED_DIRECTORIES, ...REJECTED_TEST_INPUTS];
+const NON_CATALOG_PKL = ["kazix.pkl"];
+const ignored = [...GENERATED_DIRECTORIES, ...REJECTED_TEST_INPUTS, ...NON_CATALOG_PKL];
 
 export const pklSources = (): string[] =>
   globSync("**/*.pkl", { cwd: root, exclude: ignored })

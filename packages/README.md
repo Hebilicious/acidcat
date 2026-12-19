@@ -75,36 +75,32 @@ Each command of the command line of a core comes from the catalog. A server, or 
 
 ## Publishing
 
-[release-please](https://github.com/googleapis/release-please) makes the releases in [`release.yml`](../.github/workflows/release.yml). [`release-please-config.json`](../release-please-config.json) holds its settings, and [`.release-please-manifest.json`](../.release-please-manifest.json) holds each package's version.
+[Kazix](https://github.com/Hebilicious/kazix) makes the releases in [`release.yml`](../.github/workflows/release.yml). [`kazix.pkl`](../kazix.pkl) holds its settings, and each package's manifest (or latest tag for Go modules) holds its version.
 
-To release, merge the release pull request. release-please then tags each released package and creates its GitHub release, and each new tag starts its registry's release workflow.
+To release, merge the release pull request (`kazix-release/main`). On push to `main`, `release.yml` runs `kazix github release` to push each release tag and create its GitHub release, and each new tag starts its registry's release workflow.
 
 ### The release pull request
 
-release-please reads the commits on `main` (titles of the form `type(scope): subject`) and keeps one release pull request open.
+Kazix reads the commits on `main` (`source = "notes-or-commits"`, with optional `.kazix/notes/*.json` overrides) and keeps one release pull request (`chore(release): release main` on `kazix-release/main`) open.
 
-- release-please reads each squash commit with `@conventional-commits/parser`. When the parser fails, release-please skips the commit without a warning, and no package gets a release for it. The squash commit is the pull request title and its body, which GitHub wraps at 72 columns. The parser fails, for example, on a line that starts with `f(g(x))`. The `semantic` check parses the squash commit with the same parser version (`scripts/check-commit-message.ts`), and fails when the parser fails. To fix it, change the line in the body, or put the commit in a `BEGIN_COMMIT_OVERRIDE` … `END_COMMIT_OVERRIDE` block in the body. release-please reads the text after the first marker as the commit, so do not write a marker in other text of the body.
-- A package gets a release when a commit of type `feat`, `fix`, `perf`, `refactor` or `revert`, or a breaking change (`!`), changes a file in its directory. Other types, and files outside the packages, give no release. `changelog-sections` in `release-please-config.json` sets this rule for each package.
-- Before 1.0, `feat` and a breaking change (`!`) increase the minor version. The other types increase the patch version.
-- The pull request changes the versions in the package files and each package's `CHANGELOG.md`, which release-please writes.
-- The six npm packages are linked: they always have the same version and are released together.
-- The private packages `@acid-cat/shared-ts` and `@acid-cat/capnp-ts` are in the same group, because the build of each TypeScript package that uses them bundles them. A change to either one alone then releases the npm packages. release-please gives them a version, a tag and a GitHub release, but no workflow publishes them. `moon run npm-packages` checks that both stay in that group. Test-only private workspace packages such as `@acid-cat/core-suite` are never bundled and are not in the release group.
-- On each push to `main`, release-please writes the pull request again on top of `main` (`always-update` in `release-please-config.json`). After each run it is up to date with `main`, which the rules of `main` require before a merge. It holds one commit, so it passes the `semantic` check. Do not update its branch by hand.
+- A package gets a release when an explicit `.kazix/notes/*.json` change note targets it, or when a commit of type `feat`, `fix`, `perf` or `revert`, or a breaking change (`!`), changes a file in its directory. Other types, and files outside the versioned packages, give no release.
+- Before 1.0, `feat` and a breaking change (`!`) increase the minor version (`preMajor.majorAsMinor = true`). `fix`, `perf` and `revert` increase the patch version.
+- The pull request changes the versions in the package files and each package's `CHANGELOG.md`, which Kazix writes.
+- The six npm packages are in the fixed `npm` group in `kazix.pkl`: they always have the same version, release together, and publish one group tag (`npm/v<version>`).
+- The private packages `@acid-cat/shared-ts` and `@acid-cat/capnp-ts` are in the same `npm` group, because the build of each TypeScript package that uses them bundles them. A change to either one alone then releases the npm packages. `moon run npm-packages` checks that both stay in that group. Test-only private workspace packages such as `@acid-cat/core-suite` are never bundled and are not in the release group.
+- On each push to `main`, `release.yml` updates the release pull request on top of `main` (`kazix ci release-pr`). Do not update its branch by hand.
 
 ### Rust crates that depend on each other
 
-- Five Rust crates use `acid-cat-catalog` or `acid-cat-core` through a path: `packages/core-rust`, the two crates in `examples/aircon`, `packages/core-suite/test/rust-harness`, and `explore`. Each of these crates' `Cargo.lock` records the version it uses.
-- The `extra-files` of the two published crates in `release-please-config.json` list these lock files, so the release pull request changes the version in each one.
+- Five Rust crates use `acid-cat-catalog` or `acid-cat-core` through a path: `packages/core-rust`, the two crates in `examples/aircon`, `packages/core-suite/test/rust-harness`, and `explore`. Each crate's `Cargo.lock` records the version it uses.
+- `kazix.pkl` lists each `Cargo.lock` as a `CargoLockVersionFile`, so the release pull request updates the version in every lockfile.
 - Each Rust test runs cargo with `--locked`, so a lock file with an old version fails the test.
-- The release pull request also changes the version of `acid-cat-catalog` that `packages/core-rust/Cargo.toml` requires. crates.io does not have that version before the release, so `moon run core-rust:package` builds the core with `acid-cat-catalog` from `packages/catalog/rust`.
+- `core-rust` declares `dependsOn { "catalog-rust" }` in `kazix.pkl`, so a release of `acid-cat-catalog` also updates the `acid-cat-catalog` dependency version in `packages/core-rust/Cargo.toml`. crates.io does not have that version before the release, so `moon run core-rust:package` builds the core with `acid-cat-catalog` from `packages/catalog/rust`.
 - One release can publish `acid-cat-catalog` and `acid-cat-core` together. The core's release workflow waits until crates.io has the `acid-cat-catalog` version that the core requires, then publishes the core.
 
-### The `heb-release` GitHub App
+### The `kazix-app` GitHub App (OIDC)
 
-release-please uses a token of the GitHub App `heb-release`, not the workflow's own token. GitHub starts no workflow for a tag that a workflow token pushes, and it holds the checks of a pull request that a workflow token opens. With the App's token, the release pull request gets its checks, and each tag starts its registry's release workflow.
-
-- The App needs write access to contents, pull requests and issues.
-- The repository holds the App's client ID in the variable `RELEASE_APP_CLIENT_ID` and its private key in the secret `RELEASE_APP_PRIVATE_KEY`.
+`release.yml` mints a short-lived repository-scoped installation token from `https://kazix-app.hebilicious.workers.dev/token` via GitHub Actions OIDC (`id-token: write`), rather than `GITHUB_TOKEN` or repository secrets. GitHub starts no workflow for a tag that `GITHUB_TOKEN` pushes, and holds checks on a pull request that `GITHUB_TOKEN` opens. With the OIDC-brokered installation token, the release pull request gets its checks, and each tag starts its registry's release workflow. `app.allowedWorkflows` in `kazix.pkl` restricts token minting to `.github/workflows/release.yml` on `main`.
 
 ### Registries
 
@@ -112,7 +108,7 @@ Each registry has its own release workflow. A tag pushed by hand on `main` also 
 
 | Registry | Packages | Tag | Workflow |
 | --- | --- | --- | --- |
-| npm | The six npm packages, all at one version | `npm/v0.1.0`. `release.yml` makes it on each run when the release of `@acid-cat/cli` exists without it | `release-npm.yml`: `moon run verify`, then `scripts/publish-npm.ts` |
+| npm | The six npm packages, all at one version | `npm/v0.1.0` (the fixed `npm` group tag in `kazix.pkl`) | `release-npm.yml`: `moon run verify`, then `scripts/publish-npm.ts` |
 | PyPI | `acid-cat-catalog` | `pypi/v0.1.0` | `release-pypi.yml` |
 | crates.io | `acid-cat-catalog` | `crates/v0.1.0` | `release-crates.yml` |
 | crates.io | `acid-cat-core` | `crates-core/v0.1.0` | `release-crates-core.yml` |
@@ -150,7 +146,7 @@ crates.io accepts a trusted publisher only for a crate that exists.
 
 ### Pkl
 
-`PklProject` reads the version from `version.txt`, which release-please changes. `moon run catalog-pkl:test` writes the package into `packages/catalog/pkl/.out/`, and the workflow attaches these files to the release `acid-cat-catalog@<version>`. pkg.pkl-lang.org redirects `package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@<version>` to that release.
+`PklProject` reads the version from `version.txt`, which Kazix changes (along with the example version in `packages/catalog/pkl/README.md`). `moon run catalog-pkl:test` writes the package into `packages/catalog/pkl/.out/`, and the workflow attaches these files to the release `acid-cat-catalog@<version>`. pkg.pkl-lang.org redirects `package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@<version>` to that release.
 
 ### Go
 

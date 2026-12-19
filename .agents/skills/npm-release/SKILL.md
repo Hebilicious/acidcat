@@ -1,27 +1,27 @@
 ---
 name: npm-release
 description: |
-    Releases and publishes the npm packages of AcidCat (`@acid-cat/*`): the release pull request of release-please, the workflow `release-npm.yml`, trusted publishing and provenance, a new npm package, a failed npm release, and npm login and 2FA from the shell of an agent. Use when you release, when a release fails, when you add an npm package, when you check the trusted publisher of a package, or when you change `scripts/publish-npm.ts` or `.github/workflows/release-npm.yml`.
+    Releases and publishes the npm packages of AcidCat (`@acid-cat/*`): the Kazix release pull request, the workflow `release-npm.yml`, trusted publishing and provenance, a new npm package, a failed npm release, and npm login and 2FA from the shell of an agent. Use when you release, when a release fails, when you add an npm package, when you check the trusted publisher of a package, or when you change `scripts/publish-npm.ts` or `.github/workflows/release-npm.yml`.
 ---
 # npm releases
 
-The six npm packages are `@acid-cat/spec-ts`, `mcp-handshake`, `catalog`, `cli`, `core-effect` and `core-ts`. They have one version, and they are released together (the `linked-versions` plugin in `release-please-config.json`). The workflow `release-npm.yml` publishes them, with trusted publishing and provenance. It has no npm token, and it needs none.
+The six npm packages are `@acid-cat/spec-ts`, `mcp-handshake`, `catalog`, `cli`, `core-effect` and `core-ts`. They have one version, and they are released together through the fixed `npm` group in `kazix.pkl`. The workflow `release-npm.yml` publishes them, with trusted publishing and provenance. It has no npm token, and it needs none.
 
-The private package `@acid-cat/shared-ts` is in the same `linked-versions` group, so that a change to it alone releases the packages that bundle it. It is not an npm package: it is not in `npmPackages`, it has no trusted publisher, and no workflow publishes it.
+The private packages `@acid-cat/shared-ts` and `@acid-cat/capnp-ts` are in the same `npm` group, so that a change to either one alone releases the packages that bundle them. They are not published npm packages: they are not in `npmPackages`, they have no trusted publisher, and no workflow publishes them.
 
 ## Rules
 
 - Only `release-npm.yml` publishes a version. Never publish a version from a computer. Such a version has no provenance, and npm never accepts its version number again, also after an unpublish. The only publish from a computer is the empty placeholder that reserves the name of a new package (see [Add an npm package](#add-an-npm-package)).
 - Never put an npm token in CI. Trusted publishing replaces the token.
-- Never change a version or a `CHANGELOG.md` by hand. release-please writes them.
+- Never change a version or a `CHANGELOG.md` by hand. Kazix writes them.
 - A trusted publisher is part of the release. A release is done when each package has the new version on npm with provenance.
 
 ## Release
 
-1. release-please keeps the pull request `chore(release): release main` open. It lists each package and its new version.
-2. On each push to `main`, `release.yml` writes the pull request again on top of `main` (`always-update`). Wait for that run and for the checks of the pull request. Do not update its branch by hand: the next run of `release.yml` writes it again, and a merge commit fails the `semantic` check.
+1. Kazix keeps the pull request `chore(release): release main` (`kazix-release/main`) open. It lists each package and its new version.
+2. On each push to `main`, `release.yml` updates the release pull request on top of `main` (`kazix ci release-pr`). Wait for that run and for the checks of the pull request. Do not update its branch by hand: the next run of `release.yml` rewrites it, and a merge commit fails the `semantic` check.
 3. When the checks pass, merge it with `gh pr merge <number> --squash`, and pull `main`.
-4. The workflow `release.yml` tags each package. When the release of `@acid-cat/cli` exists and the tag `npm/v<version>` does not, it makes that tag. It does this on each run, so a run that stopped after the release of `@acid-cat/cli` makes the tag when the job runs again. The tag `npm/v<version>` starts `release-npm.yml`. It runs `moon run verify`, then `node scripts/publish-npm.ts --version <version>`.
+4. The workflow `release.yml` runs `kazix github release`, which creates the fixed group tag `npm/v<version>` (and its GitHub release) using an OIDC-brokered installation token from `kazix-app`. The tag `npm/v<version>` starts `release-npm.yml`. It runs `moon run verify`, then `node scripts/publish-npm.ts --version <version>`.
 5. Check the result:
 
    ```sh
@@ -46,8 +46,7 @@ npm accepts a trusted publisher only for a package that exists. `npm trust githu
 
 1. Add the package to:
    - `npmPackages` in `scripts/npm-packages.ts`, in dependency order;
-   - `packages` and the `npm` group of `linked-versions` in `release-please-config.json`;
-   - `.release-please-manifest.json`, with the current version of the npm packages;
+   - `packages` and `groups["npm"].packages` in `kazix.pkl`;
    - `pnpm-workspace.yaml`, `.moon/workspace.yml`, and the `test` and `typecheck` tasks in `deps` of `verify` in `moon.yml`;
    - the paths of the package in `inputs` of `npm-install` in `moon.yml`.
 

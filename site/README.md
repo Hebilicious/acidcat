@@ -219,7 +219,7 @@ The site does not copy the code or the commands of the examples. At build time, 
 
 ## The packages
 
-`/packages/` lists every package of `release-please-config.json`, so a package appears when its release is set up. The version on each card is the version in `.release-please-manifest.json`, and the description comes from the manifest of the package (`package.json`, `Cargo.toml`, `pyproject.toml`) or from `packages/README.md`. In the browser, the page asks each registry (npm, crates.io, PyPI, the Go module proxy, and the tags of the Pkl package on GitHub) for its latest version, and shows it.
+`/packages/` lists every published package configured in `kazix.pkl`, so a package appears when its release is set up. The version on each card comes from the package's manifest (`package.json`, `Cargo.toml`, `pyproject.toml`, `version.txt`) or from the latest version heading in `CHANGELOG.md` for Go modules, and the description comes from the manifest or `packages/README.md`. In the browser, the page asks each registry (npm, crates.io, PyPI, the Go module proxy, and the tags of the Pkl package on GitHub) for its latest version, and shows it.
 
 ## The sections
 
