@@ -186,6 +186,33 @@ pub(crate) fn without_properties(input: &Value, names: &[String]) -> Value {
     Value::Object(schema)
 }
 
+fn project_target_flag_sets(declared: &Value, capabilities: &Map<String, Value>) -> Value {
+    let mut projected = declared.clone();
+    let Some(cli_opts) = projected
+        .as_object_mut()
+        .and_then(|obj| obj.get_mut("options"))
+        .and_then(Value::as_object_mut)
+        .and_then(|opts| opts.get_mut("cli"))
+        .and_then(Value::as_object_mut)
+    else {
+        return projected;
+    };
+    let Some(flag_sets) = cli_opts.get("flagSets").and_then(Value::as_object) else {
+        return projected;
+    };
+    let kept: Map<String, Value> = flag_sets
+        .iter()
+        .filter(|(id, _)| capabilities.contains_key(*id))
+        .map(|(id, val)| (id.clone(), val.clone()))
+        .collect();
+    if kept.is_empty() {
+        cli_opts.shift_remove("flagSets");
+    } else {
+        cli_opts.insert("flagSets".into(), Value::Object(kept));
+    }
+    projected
+}
+
 pub(crate) fn target_catalog(catalog: &Value, target: &str) -> Value {
     let empty = Map::new();
     let types = catalog
@@ -260,7 +287,10 @@ pub(crate) fn target_catalog(catalog: &Value, target: &str) -> Value {
             "targets" => {
                 let mut targets = Map::new();
                 if let Some(declared) = value.get(target) {
-                    targets.insert(target.to_owned(), declared.clone());
+                    targets.insert(
+                        target.to_owned(),
+                        project_target_flag_sets(declared, &capabilities),
+                    );
                 }
                 filtered.insert("targets".into(), Value::Object(targets));
             }
