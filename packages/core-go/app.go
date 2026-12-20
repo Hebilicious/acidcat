@@ -942,13 +942,25 @@ func (a *App[C]) Build() (*Application[C], error) {
 		if opts == nil {
 			opts = map[string]any{}
 		}
-		if _, exists := opts["cli"]; exists {
-			problems = append(problems, fmt.Sprintf("target %s: give the aliases with App.CLIAliases or in options.cli, not in both", entry.target))
+		var existingCLI map[string]any
+		if existing, exists := opts["cli"]; exists {
+			m, isMap := existing.(map[string]any)
+			_, hasAliases := m["aliases"]
+			_, hasDefault := m["default"]
+			if !isMap || hasAliases || hasDefault {
+				problems = append(problems, fmt.Sprintf("target %s: give the aliases with App.CLIAliases or in options.cli, not in both", entry.target))
+			} else {
+				existingCLI = m
+			}
 		}
 		cliOpts, aliasProblems := entry.aliases.IntoCLIOptions()
 		if len(aliasProblems) > 0 {
 			for _, p := range aliasProblems {
 				problems = append(problems, fmt.Sprintf("target %s: %s", entry.target, p))
+			}
+		} else if existingCLI != nil {
+			for k, v := range cliOpts {
+				existingCLI[k] = v
 			}
 		} else {
 			opts["cli"] = cliOpts

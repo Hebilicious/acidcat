@@ -643,3 +643,125 @@ func TestOutputViews(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIFlagSetsModelCases(t *testing.T) {
+	fixture := loadTestJSON(t, "spec-ts", "test", "fixtures", "cli-flagsets-cases.json")
+
+	t.Run("validation", func(t *testing.T) {
+		for i, raw := range fixture["validationCases"].([]any) {
+			row := raw.(map[string]any)
+			in := row["input"].(map[string]any)
+			childProps := map[string]any{"address": map[string]any{"type": "string"}}
+			if in["primaryIsBool"].(bool) {
+				childProps["address"] = map[string]any{"type": "boolean"}
+			}
+			if in["hasForbiddenChild"].(bool) {
+				childProps["upload"] = map[string]any{"type": "string", "format": "acidcat-attachment"}
+			}
+			propSchema := map[string]any{"type": "string"}
+			if in["isObjectWithProps"].(bool) {
+				propSchema = map[string]any{"type": "object", "properties": childProps}
+				if in["primaryRequired"].(bool) {
+					propSchema["required"] = []any{"address"}
+				}
+			}
+			topProps := map[string]any{"capnp": propSchema}
+			if in["hasCollision"].(bool) {
+				topProps["capnpAddress"] = map[string]any{"type": "string"}
+			}
+			flagSetDef := map[string]any{}
+			if in["hasPrimary"].(bool) {
+				flagSetDef["primary"] = "missing"
+				if in["primaryInProps"].(bool) {
+					flagSetDef["primary"] = "address"
+				}
+			}
+			cliOpts := map[string]any{"flagCase": "kebab", "flagSets": map[string]any{"impl.run": map[string]any{"capnp": flagSetDef}}}
+			if in["inAliasArguments"].(bool) {
+				cliOpts["aliases"] = map[string]any{"run": map[string]any{"capability": "impl.run", "arguments": []any{"capnp"}}}
+			}
+			audience := []any{"other"}
+			if in["inTarget"].(bool) {
+				audience = []any{"cli", "other"}
+			}
+			capEntry := map[string]any{
+				"description": "Run.",
+				"audience":    audience,
+				"input":       map[string]any{"type": "object", "properties": topProps},
+			}
+			if !in["propVisible"].(bool) {
+				capEntry["inputPropertyAudience"] = map[string]any{"capnp": []any{"other"}}
+			}
+			catalog := map[string]any{
+				"acidcat": "0.1",
+				"targets": map[string]any{
+					"cli":   map[string]any{"surfaces": []any{"cli"}, "options": map[string]any{"cli": cliOpts}},
+					"other": map[string]any{"surfaces": []any{"http"}},
+				},
+				"capabilities": map[string]any{"impl.run": capEntry},
+			}
+			allErrs := append(checkCLIFlags(catalog, "cli"), checkAliases(acidcat.TargetCatalog(catalog, "cli"), "cli").errors...)
+			if (len(allErrs) == 0) != row["valid"].(bool) {
+				t.Fatalf("case %d (%s): valid=%v want %v, errors=%v", i, row["reason"], len(allErrs) == 0, row["valid"], allErrs)
+			}
+		}
+	})
+
+	t.Run("runtime", func(t *testing.T) {
+		for i, raw := range fixture["runtimeCases"].([]any) {
+			row := raw.(map[string]any)
+			in, want := row["input"].(map[string]any), row["result"].(map[string]any)
+			webhook := map[string]any{
+				"type": "object", "title": "Webhook",
+				"properties": map[string]any{"cert": map[string]any{"type": "string"}, "timeoutMs": map[string]any{"type": "integer"}},
+			}
+			if in["hasRequiredChild"].(bool) {
+				webhook["required"] = []any{"cert"}
+			}
+			inputSchema := map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"note":    map[string]any{"type": "string", "contentMediaType": "text/plain"},
+					"webhook": webhook,
+				},
+			}
+			if in["topRequired"].(bool) {
+				inputSchema["required"] = []any{"webhook"}
+			}
+			var args []string
+			if in["stdinRequested"].(bool) {
+				args = append(args, "--note", "-")
+			}
+			if in["hasRequiredChild"].(bool) && in["requiredChildGiven"].(bool) {
+				args = append(args, "--webhook-cert", "cert.pem")
+			}
+			if in["optionalChildGiven"].(bool) {
+				args = append(args, "--webhook-timeout-ms", "0")
+			}
+			stdinReads := 0
+			ioCfg := &CLIIO{
+				Stdout: func(string) {}, Stderr: func(string) {}, Write: func(string) {},
+				Stdin: func() ([]byte, error) { stdinReads++; return []byte("from-stdin"), nil },
+			}
+			parsed, uErr := parseFlags(args, acidcat.CLIInputSchema(inputSchema, map[string]map[string]any{}), cliFlagConfig{flagCase: flagCaseKebab, flagSets: cliFlagSets{"webhook": {}}}, ioCfg, "impl.run", nil)
+			if (stdinReads > 0) != want["readsStdin"].(bool) {
+				t.Fatalf("case %d: stdinReads=%d want %v", i, stdinReads, want["readsStdin"])
+			}
+			if want["outcome"].(string) == "missing-required" {
+				if uErr == nil || uErr.code != int(want["exitCode"].(float64)) || !strings.Contains(uErr.message, "--webhook-cert") {
+					t.Fatalf("case %d: uErr=%v want --webhook-cert exit %v", i, uErr, want["exitCode"])
+				}
+				continue
+			}
+			if uErr != nil {
+				t.Fatalf("case %d: unexpected uErr=%v", i, uErr)
+			}
+			if _, has := parsed["webhook"]; has != want["includeProperty"].(bool) {
+				t.Fatalf("case %d: include=%v want=%v", i, has, want["includeProperty"])
+			}
+			if want["outcome"].(string) == "empty-object" && !acidcat.JSONEqual(parsed["webhook"], map[string]any{}) {
+				t.Fatalf("case %d: got %v, want {}", i, parsed["webhook"])
+			}
+		}
+	})
+}

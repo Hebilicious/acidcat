@@ -212,16 +212,7 @@ func checkAliases(catalog map[string]any, target string) aliasesResult {
 		result.errors = append(result.errors, template.Fill(facts.AliasMessageSettingsNotObject, map[string]string{"where": place}))
 		return result
 	}
-	hasCLI := false
-	if surfaces, ok := declared["surfaces"].([]any); ok {
-		for _, s := range surfaces {
-			if str, ok := s.(string); ok && str == "cli" {
-				hasCLI = true
-				break
-			}
-		}
-	}
-	if !hasCLI {
+	if !targetHasCLISurface(declared) {
 		result.errors = append(result.errors, template.Fill(facts.AliasMessageNoCLISurface, map[string]string{"where": place}))
 	}
 	rawMembers, hasMembers := settings["aliases"]
@@ -381,7 +372,11 @@ func checkAliases(catalog map[string]any, target string) aliasesResult {
 		}
 
 		rawArgs, hasArgs := value["arguments"]
-		arguments, argErrTmpl, argErrName := parseAliasArguments(name, rawArgs, hasArgs, paths, properties, required, fixed, types)
+		var idFlagSets cliFlagSets
+		if kind == aliasCapability {
+			idFlagSets = flagSetsOf(catalog, target, id)
+		}
+		arguments, argErrTmpl, argErrName := parseAliasArguments(name, rawArgs, hasArgs, paths, properties, required, fixed, types, idFlagSets)
 		if argErrTmpl != "" {
 			problem(argErrTmpl, map[string]string{"argument": argErrName, "id": id})
 			continue
@@ -423,7 +418,7 @@ func checkAliases(catalog map[string]any, target string) aliasesResult {
 			"name":  fallback.name,
 		}))
 	}
-	flags := aliasFlagNames(catalog, fallback, flagCaseOf(catalog, target))
+	flags := aliasFlagNames(catalog, target, fallback, flagCaseOf(catalog, target))
 	for _, reserved := range facts.ProgramFlags {
 		trimmed := strings.TrimPrefix(reserved, "--")
 		if slices.Contains(flags, trimmed) {
@@ -456,22 +451,16 @@ func parseAliasArguments(
 	required []string,
 	fixed map[string]any,
 	types map[string]map[string]any,
+	flagSets cliFlagSets,
 ) ([]string, string, string) {
 	if !hasMember {
 		return nil, "", ""
 	}
-	arr, ok := raw.([]any)
+	arguments, ok := stringSlice(raw)
 	if !ok {
 		return nil, facts.AliasMessageArgumentsNotList, ""
 	}
-	arguments := make([]string, 0, len(arr))
-	for _, item := range arr {
-		s, ok := item.(string)
-		if !ok {
-			return nil, facts.AliasMessageArgumentsNotList, ""
-		}
-		arguments = append(arguments, s)
-	}
+	arguments = slices.Clone(arguments)
 	if len(arguments) == 0 {
 		return arguments, "", ""
 	}
@@ -496,6 +485,9 @@ func parseAliasArguments(
 			if _, isFixed := fixed[arg]; isFixed {
 				return nil, facts.AliasMessageArgumentFixed, arg
 			}
+		}
+		if _, isFlagSet := flagSets[arg]; isFlagSet {
+			return nil, "{where}: the alias {name} has the argument {argument}, which is a flag set property", arg
 		}
 		if slices.Contains(arguments[:i], arg) {
 			return nil, facts.AliasMessageArgumentTwice, arg

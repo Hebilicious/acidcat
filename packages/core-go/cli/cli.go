@@ -189,6 +189,7 @@ func RunCLI[C any](
 		ioCfg.Ctx = context.Background()
 	}
 
+	fullCatalog := app.Catalog()
 	catalog := app.TargetCatalog(target)
 	var sessionOpts []acidcat.SessionOption
 	if options.Attachments != nil {
@@ -235,7 +236,7 @@ func RunCLI[C any](
 		}
 	}
 
-	if flagErrors := checkCLIFlags(catalog, target, capabilityIDs, eventIDs, types); len(flagErrors) > 0 {
+	if flagErrors := checkCLIFlags(fullCatalog, target); len(flagErrors) > 0 {
 		return 0, strings.Join(flagErrors, "\n")
 	}
 	fc := flagCaseOf(catalog, target)
@@ -262,10 +263,18 @@ func RunCLI[C any](
 		return 0, strings.Join(formatErrors, "\n")
 	}
 	if options.Output != nil {
-		if outputErrors := options.Output.Problems(takenFlags(catalog, aliasRes.aliases, fc)); len(outputErrors) > 0 {
+		if outputErrors := options.Output.Problems(takenFlags(catalog, target, aliasRes.aliases, fc)); len(outputErrors) > 0 {
 			return 0, strings.Join(outputErrors, "\n")
 		}
 	}
+
+	cmdFlags := func(id string) cliFlagConfig {
+		return cliFlagConfig{flagCase: fc, flagSets: flagSetsOf(catalog, target, id)}
+	}
+	aliasFlags := func(a *aliasEntry) cliFlagConfig {
+		return cliFlagConfig{flagCase: fc, flagSets: aliasFlagSets(catalog, target, a)}
+	}
+	eventFlags := cliFlagConfig{flagCase: fc}
 
 	schemaOf := func(entry map[string]any) map[string]any {
 		rawIn, ok := entry["input"].(map[string]any)
@@ -305,7 +314,7 @@ func RunCLI[C any](
 				return nil
 			}
 			ev, _ := events[prefix[1]].(map[string]any)
-			return valueFlagsOf(aliasEvent, schemaOf(ev), fc)
+			return valueFlagsOf(aliasEvent, schemaOf(ev), eventFlags)
 		}
 		var best *commandEntry
 		for i := range commands {
@@ -319,7 +328,7 @@ func RunCLI[C any](
 		if best != nil {
 			entry := capabilityEntry(best.id)
 			_, hasViews := entry["views"]
-			return withoutViewFlags(valueFlagsOf(aliasCapability, schemaOf(entry), fc), hasViews)
+			return withoutViewFlags(valueFlagsOf(aliasCapability, schemaOf(entry), cmdFlags(best.id)), hasViews)
 		}
 		matchedAlias, _, _ := aliasOfArgs(prefix, aliasRes.aliases, paths)
 		if matchedAlias == nil && aliasRes.defaultAlias != nil && strings.HasPrefix(first, "--") && !slices.Contains(facts.ProgramFlags, first) {
@@ -339,7 +348,7 @@ func RunCLI[C any](
 			if matchedAlias.kind == aliasCapability {
 				_, hasViews = capabilityEntry(matchedAlias.id)["views"]
 			}
-			return withoutViewFlags(valueFlagsOf(matchedAlias.kind, aliasInputSchema(catalog, matchedAlias), fc), hasViews)
+			return withoutViewFlags(valueFlagsOf(matchedAlias.kind, aliasInputSchema(catalog, matchedAlias), aliasFlags(matchedAlias)), hasViews)
 		}
 		return nil
 	}
@@ -381,13 +390,13 @@ func RunCLI[C any](
 		pretty:      usePretty,
 	}
 	usageOf := func(id string) string {
-		return capabilityUsage(options.Name, id, schemaOf(capabilityEntry(id)), fc)
+		return capabilityUsage(options.Name, id, schemaOf(capabilityEntry(id)), cmdFlags(id))
 	}
 	aliasUsageOf := func(a *aliasEntry) string {
-		return aliasUsage(options.Name, a, aliasInputSchema(catalog, a), fc)
+		return aliasUsage(options.Name, a, aliasInputSchema(catalog, a), aliasFlags(a))
 	}
 	aliasSynopsisOf := func(a *aliasEntry) string {
-		return aliasSynopsis(options.Name, a, aliasInputSchema(catalog, a), fc)
+		return aliasSynopsis(options.Name, a, aliasInputSchema(catalog, a), aliasFlags(a))
 	}
 	aliasUsages := func(kind aliasKind, id string) []string {
 		var out []string
@@ -567,12 +576,12 @@ func RunCLI[C any](
 				var cf *acidcat.CallFailure
 				entry := capabilityEntry(aliasMatch.id)
 				_, hasViews := entry["views"]
-				rest, cf = p.viewArgs(entry, rest, withoutViewFlags(valueFlagsOf(aliasCapability, aliasInputSchema(catalog, aliasMatch), fc), hasViews))
+				rest, cf = p.viewArgs(entry, rest, withoutViewFlags(valueFlagsOf(aliasCapability, aliasInputSchema(catalog, aliasMatch), aliasFlags(aliasMatch)), hasViews))
 				if cf != nil {
 					return p.callFailure(ioCfg, cf), nil
 				}
 			}
-			return runAlias(provider, p, catalog, aliasMatch, options.Name, rest, ioCfg, uploadAttachment, fc)
+			return runAlias(provider, p, catalog, target, aliasMatch, options.Name, rest, ioCfg, uploadAttachment, fc)
 		}
 
 		var matched *commandEntry
@@ -616,21 +625,22 @@ func RunCLI[C any](
 		if schema == nil {
 			schema = map[string]any{"type": "object"}
 		}
+		capFlags := cmdFlags(matched.id)
 		flags := effectiveArgs[len(matched.path):]
 		if isHelp(flags) {
-			ioCfg.Stdout(helpText(capabilitySynopsis(options.Name, matched.id, capSchema, fc), descriptionOf(entry), capSchema, false, nil, fc))
+			ioCfg.Stdout(helpText(capabilitySynopsis(options.Name, matched.id, capSchema, capFlags), descriptionOf(entry), capSchema, false, nil, capFlags))
 			return ExitValue, nil
 		}
 		_, hasViews := entry["views"]
-		flags, cf := p.viewArgs(entry, flags, withoutViewFlags(valueFlagsOf(aliasCapability, schema, fc), hasViews))
+		flags, cf := p.viewArgs(entry, flags, withoutViewFlags(valueFlagsOf(aliasCapability, schema, capFlags), hasViews))
 		if cf != nil {
 			return p.callFailure(ioCfg, cf), nil
 		}
-		flags, normErr := normalizeFlagArgs(flags, schema, fc, false)
+		flags, normErr := normalizeFlagArgs(flags, schema, false, capFlags)
 		if normErr != nil {
 			return 0, normErr
 		}
-		inputObj, uErr := parseFlags(flags, schema, ioCfg, matched.id, uploadAttachment, fc)
+		inputObj, uErr := parseFlags(flags, schema, capFlags, ioCfg, matched.id, uploadAttachment)
 		if uErr != nil {
 			return 0, uErr
 		}
@@ -723,6 +733,7 @@ func runAlias(
 	provider acidcat.Provider,
 	p *printer,
 	catalog map[string]any,
+	target string,
 	alias *aliasEntry,
 	program string,
 	args []string,
@@ -733,20 +744,21 @@ func runAlias(
 	entries := objectAt(catalog, alias.kind.catalogMember())
 	entry, _ := entries[alias.id].(map[string]any)
 	schema := aliasInputSchema(catalog, alias)
+	cfg := cliFlagConfig{flagCase: fc, flagSets: aliasFlagSets(catalog, target, alias)}
 	if isHelp(args) {
-		s := aliasSynopsis(program, alias, schema, fc)
-		ioCfg.Stdout(helpText(s, descriptionOf(entry), schema, alias.kind == aliasEvent, alias.arguments, fc))
+		s := aliasSynopsis(program, alias, schema, cfg)
+		ioCfg.Stdout(helpText(s, descriptionOf(entry), schema, alias.kind == aliasEvent, alias.arguments, cfg))
 		return ExitValue, nil
 	}
 	if schema == nil {
 		schema = noFlagsSchema()
 	}
 	isEvent := alias.kind == aliasEvent
-	spellingArgs, normErr := normalizeFlagArgs(args, schema, fc, isEvent)
+	spellingArgs, normErr := normalizeFlagArgs(args, schema, isEvent, cfg)
 	if normErr != nil {
 		return 0, normErr
 	}
-	normalizedArgs, uErr := flagsAndValues(alias.kind, alias.arguments, schema, spellingArgs, fc)
+	normalizedArgs, uErr := flagsAndValues(alias.kind, alias.arguments, schema, cfg, spellingArgs)
 	if uErr != nil {
 		return 0, uErr
 	}
@@ -771,7 +783,7 @@ func runAlias(
 		if !isEvent {
 			capID = alias.id
 		}
-		parsed, pErr := parseFlags(res.flags, schema, ioCfg, capID, upload, fc)
+		parsed, pErr := parseFlags(res.flags, schema, cfg, ioCfg, capID, upload)
 		if pErr != nil {
 			return 0, pErr
 		}
@@ -840,20 +852,21 @@ func runWatch(
 	} else {
 		schema = acidcat.CLIInputSchema(map[string]any{"type": "object"}, types)
 	}
+	cfg := cliFlagConfig{flagCase: fc}
 	if isHelp(rest) {
 		var usageSchema map[string]any
 		if hasIn {
 			usageSchema = schema
 		}
 		s := eventSynopsis(program, id, usageSchema, fc)
-		ioCfg.Stdout(helpText(s, descriptionOf(event), usageSchema, true, nil, fc))
+		ioCfg.Stdout(helpText(s, descriptionOf(event), usageSchema, true, nil, cfg))
 		return ExitValue, nil
 	}
-	spellingArgs, normErr := normalizeFlagArgs(rest, schema, fc, true)
+	spellingArgs, normErr := normalizeFlagArgs(rest, schema, true, cfg)
 	if normErr != nil {
 		return 0, normErr
 	}
-	normalized, uErr := flagsAndValues(aliasEvent, nil, schema, spellingArgs, fc)
+	normalized, uErr := flagsAndValues(aliasEvent, nil, schema, cfg, spellingArgs)
 	if uErr != nil {
 		return 0, uErr
 	}
@@ -863,7 +876,7 @@ func runWatch(
 	}
 	var input any
 	if _, hasProps := schema["properties"]; hasProps {
-		parsed, pErr := parseFlags(res.flags, schema, ioCfg, "", upload, fc)
+		parsed, pErr := parseFlags(res.flags, schema, cfg, ioCfg, "", upload)
 		if pErr != nil {
 			return 0, pErr
 		}
@@ -1098,7 +1111,7 @@ func humanList(capabilities, events [][2]string) string {
 	return strings.Join(lines, "\n")
 }
 
-func takenFlags(catalog map[string]any, aliases []aliasEntry, fc flagCase) []FlagOwner {
+func takenFlags(catalog map[string]any, target string, aliases []aliasEntry, fc flagCase) []FlagOwner {
 	var taken []FlagOwner
 	take := func(name, what string) {
 		for _, existing := range taken {
@@ -1126,14 +1139,12 @@ func takenFlags(catalog map[string]any, aliases []aliasEntry, fc flagCase) []Fla
 				continue
 			}
 			schema := acidcat.CLIInputSchema(rawIn, types)
-			props, ok := schema["properties"].(map[string]any)
-			if !ok {
-				continue
+			var sets cliFlagSets
+			if pair[0] == "capabilities" {
+				sets = flagSetsOf(catalog, target, id)
 			}
-			for _, prop := range sortedKeys(props) {
-				for _, spelling := range cliFlagSpellings(prop, fc) {
-					take("--"+spelling, fmt.Sprintf("a flag of the %s %s", pair[1], id))
-				}
+			for _, flag := range inputFlagNames(schema, cliFlagConfig{flagCase: fc, flagSets: sets}) {
+				take("--"+flag, fmt.Sprintf("a flag of the %s %s", pair[1], id))
 			}
 		}
 	}
@@ -1380,8 +1391,8 @@ func cliFlagSpellings(property string, fc flagCase) []string {
 	return spellings
 }
 
-func normalizeFlagArgs(args []string, schema map[string]any, fc flagCase, isEvent bool) ([]string, *usageError) {
-	if fc != flagCaseAny || schema == nil {
+func normalizeFlagArgs(args []string, schema map[string]any, isEvent bool, cfg cliFlagConfig) ([]string, *usageError) {
+	if cfg.flagCase != flagCaseAny || schema == nil {
 		return args, nil
 	}
 	props, ok := schema["properties"].(map[string]any)
@@ -1389,7 +1400,12 @@ func normalizeFlagArgs(args []string, schema map[string]any, fc flagCase, isEven
 		return args, nil
 	}
 	defs := defsMap(schema)
+	resolvedSets := resolveCLIFlagSets(schema, cfg)
+	flagSetProps := flagSetPropSet(resolvedSets)
 	_, hasFilterFields := InputFilterFields(schema)
+	if flagSetProps[whereFlag] {
+		hasFilterFields = false
+	}
 	type spellingInfo struct {
 		canonical  string
 		takesValue bool
@@ -1402,18 +1418,30 @@ func normalizeFlagArgs(args []string, schema map[string]any, fc flagCase, isEven
 			valueFlags[rf] = true
 		}
 	}
+	register := func(canonical string, spellings []string, takesValue, repeated bool) {
+		for _, spelling := range spellings {
+			bySpelling[spelling] = spellingInfo{canonical: canonical, takesValue: takesValue, repeated: repeated}
+			if takesValue {
+				valueFlags["--"+spelling] = true
+			}
+		}
+	}
 	for prop := range props {
+		if flagSetProps[prop] {
+			continue
+		}
 		declared, _ := props[prop].(map[string]any)
 		resolved := acidcat.Resolve(declared, defs)
 		takesValue := resolved["type"] != "boolean"
 		_, isRepeatedItems := repeatedItemsOf(resolved, defs)
 		repeated := isRepeatedItems || (prop == whereFlag && hasFilterFields)
-		canonical := cliFlagName(prop, fc)
-		for _, spelling := range cliFlagSpellings(prop, fc) {
-			bySpelling[spelling] = spellingInfo{canonical: canonical, takesValue: takesValue, repeated: repeated}
-			if takesValue {
-				valueFlags["--"+spelling] = true
-			}
+		register(cliFlagName(prop, cfg.flagCase), cliFlagSpellings(prop, cfg.flagCase), takesValue, repeated)
+	}
+	for _, fs := range resolvedSets {
+		for _, child := range fs.children {
+			takesValue := child.resolved["type"] != "boolean"
+			_, repeated := repeatedItemsOf(child.resolved, defs)
+			register(child.flagName, cliFlagSpellings(child.flagName, cfg.flagCase), takesValue, repeated)
 		}
 	}
 	seen := map[string]string{}
@@ -1460,31 +1488,86 @@ func normalizeFlagArgs(args []string, schema map[string]any, fc flagCase, isEven
 	return out, nil
 }
 
-func checkCLIFlags(catalog map[string]any, target string, capabilityIDs, eventIDs []string, types map[string]map[string]any) []string {
-	declared := objectAt(objectAt(catalog, "targets"), target)
+func checkCLIFlags(catalog map[string]any, target string) []string {
+	declared, ok := objectAt(catalog, "targets")[target].(map[string]any)
+	if !ok || !targetHasCLISurface(declared) {
+		return nil
+	}
 	cliOpts := objectAt(objectAt(declared, "options"), "cli")
 	fc, validFC := parseFlagCase(cliOpts["flagCase"])
 	if !validFC {
 		return []string{template.Fill(facts.BadFlagCaseMessage, map[string]string{"where": "target " + target})}
 	}
+	projected := acidcat.TargetCatalog(catalog, target)
+	types, capabilities, events := defsMap(projected), objectAt(projected, "capabilities"), objectAt(projected, "events")
+	resumeWords, where := resumeFlagWords(), "target "+target
 	var errors []string
-	resumeWords := resumeFlagWords()
-	capabilities := objectAt(catalog, "capabilities")
-	events := objectAt(catalog, "events")
-	checkEntry := func(id string, entry map[string]any, isEvent bool) {
+	validFlagSetsByID := validateTargetFlagSets(catalog, target, capabilities, types, fc, &errors)
+
+	checkEntry := func(id string, entry map[string]any, isEvent, hasViews bool) {
 		rawIn, ok := entry["input"].(map[string]any)
 		if !ok {
 			return
 		}
 		schema := acidcat.CLIInputSchema(rawIn, types)
-		props, ok := schema["properties"].(map[string]any)
-		if !ok {
-			return
+		props, defs := objectAt(schema, "properties"), defsMap(schema)
+		var entryFlagSets cliFlagSets
+		if !isEvent {
+			entryFlagSets = validFlagSetsByID[id]
 		}
 		seen := map[string]string{}
 		seenSpelling := map[string]string{}
+		recordFlag := func(flag string, spellings []string, qualified string) {
+			prev, exists := seen[flag]
+			if exists {
+				errors = append(errors, template.Fill(facts.DuplicateFlagNameMessage, map[string]string{
+					"id":     id,
+					"first":  prev,
+					"second": qualified,
+					"flag":   flag,
+				}))
+			} else {
+				seen[flag] = qualified
+			}
+			if fc == flagCaseAny {
+				for _, spelling := range spellings {
+					if other, used := seenSpelling[spelling]; used && other != prev {
+						errors = append(errors, template.Fill(facts.DuplicateFlagNameMessage, map[string]string{
+							"id":     id,
+							"first":  other,
+							"second": qualified,
+							"flag":   spelling,
+						}))
+					} else if !used {
+						seenSpelling[spelling] = qualified
+					}
+				}
+			}
+		}
 		for _, prop := range sortedKeys(props) {
+			if def, isFS := entryFlagSets[prop]; isFS {
+				prefix := cliFlagName(prop, fc)
+				childProps := objectAt(acidcat.Resolve(objectAt(props, prop), defs), "properties")
+				for _, child := range sortedKeys(childProps) {
+					qualified := prop + "." + child
+					flag, valid := flagSetChildFlag(prefix, def.primary, child, fc)
+					if !valid {
+						errors = append(errors, template.Fill(facts.BadFlagNameMessage, map[string]string{"id": id, "property": qualified, "flag": flag}))
+						continue
+					}
+					spellings := cliFlagSpellings(flag, fc)
+					recordFlag(flag, spellings, qualified)
+					if slices.ContainsFunc(spellings, func(s string) bool { return slices.Contains(facts.ProgramFlags, "--"+s) }) {
+						errors = append(errors, fmt.Sprintf("%s: flag set %s.%s gives the CLI flag --%s, which is a reserved flag", where, id, qualified, flag))
+					}
+					if hasViews && slices.ContainsFunc(spellings, func(s string) bool { return s == "view" || s == "json" }) {
+						errors = append(errors, fmt.Sprintf("%s: flag set %s.%s gives the CLI flag --%s, which collides with output view flags", where, id, qualified, flag))
+					}
+				}
+				continue
+			}
 			if fc == flagCaseExact {
+				recordFlag(prop, []string{prop}, prop)
 				if isEvent && slices.Contains(resumeWords, prop) {
 					errors = append(errors, template.Fill(facts.ResumePropertyMessage, map[string]string{
 						"id":   id,
@@ -1502,62 +1585,26 @@ func checkCLIFlags(catalog map[string]any, target string, capabilityIDs, eventID
 				}))
 				continue
 			}
-			prev, exists := seen[flag]
-			if exists {
-				errors = append(errors, template.Fill(facts.DuplicateFlagNameMessage, map[string]string{
-					"id":     id,
-					"first":  prev,
-					"second": prop,
-					"flag":   flag,
-				}))
-			} else {
-				seen[flag] = prop
-			}
 			spellings := cliFlagSpellings(prop, fc)
-			if fc == flagCaseAny {
-				for _, spelling := range spellings {
-					if other, used := seenSpelling[spelling]; used && other != prev {
-						errors = append(errors, template.Fill(facts.DuplicateFlagNameMessage, map[string]string{
-							"id":     id,
-							"first":  other,
-							"second": prop,
-							"flag":   spelling,
-						}))
-					} else if !used {
-						seenSpelling[spelling] = prop
-					}
-				}
+			recordFlag(flag, spellings, prop)
+			if slices.ContainsFunc(spellings, func(s string) bool { return slices.Contains(facts.ProgramFlags, "--"+s) }) {
+				errors = append(errors, fmt.Sprintf("target %s: the input property %s of %s gives the CLI flag --%s, which is a reserved flag", target, prop, id, flag))
 			}
-			for _, spelling := range spellings {
-				if slices.Contains(facts.ProgramFlags, "--"+spelling) {
-					errors = append(errors, fmt.Sprintf("target %s: the input property %s of %s gives the CLI flag --%s, which is a reserved flag", target, prop, id, flag))
-					break
-				}
-			}
-			if isEvent {
-				for _, spelling := range spellings {
-					if slices.Contains(resumeWords, spelling) {
-						errors = append(errors, template.Fill(facts.ResumePropertyMessage, map[string]string{
-							"id":   id,
-							"flag": prop,
-						}))
-						break
-					}
-				}
+			if isEvent && slices.ContainsFunc(spellings, func(s string) bool { return slices.Contains(resumeWords, s) }) {
+				errors = append(errors, template.Fill(facts.ResumePropertyMessage, map[string]string{
+					"id":   id,
+					"flag": prop,
+				}))
 			}
 		}
 	}
-	sortedCaps := append([]string(nil), capabilityIDs...)
-	slices.Sort(sortedCaps)
-	for _, id := range sortedCaps {
-		entry, _ := capabilities[id].(map[string]any)
-		checkEntry(id, entry, false)
+	for _, id := range sortedKeys(capabilities) {
+		entry := objectAt(capabilities, id)
+		_, hasViews := entry["views"]
+		checkEntry(id, entry, false, hasViews)
 	}
-	sortedEvents := append([]string(nil), eventIDs...)
-	slices.Sort(sortedEvents)
-	for _, id := range sortedEvents {
-		entry, _ := events[id].(map[string]any)
-		checkEntry(id, entry, true)
+	for _, id := range sortedKeys(events) {
+		checkEntry(id, objectAt(events, id), true, false)
 	}
 	return errors
 }
@@ -1580,78 +1627,89 @@ func cliFlagDescription(declared, resolved map[string]any) string {
 	return ""
 }
 
-func cliFlagEntries(input map[string]any, isEvent bool, fc flagCase) []cliFlagEntry {
-	var entries []cliFlagEntry
+func buildCLIFlagEntry(name, flagName string, declared map[string]any, defs map[string]map[string]any, isReq bool, allowFilter bool) cliFlagEntry {
+	prop := acidcat.Resolve(declared, defs)
+	var flag string
+	isFilter := false
+	if allowFilter && name == whereFlag {
+		_, isFilter = FilterFieldsOf(declared, defs)
+	}
+	if isFilter {
+		flag = fmt.Sprintf("--%s <filter>...", flagName)
+	} else if items, ok := repeatedItemsOf(prop, defs); ok {
+		itemPlaceholder := flagValuePlaceholder(items)
+		if isCLIAttachmentSchema(items, defs) {
+			itemPlaceholder = "file"
+		}
+		flag = fmt.Sprintf("--%s <%s>...", flagName, itemPlaceholder)
+	} else if prop["type"] == "boolean" {
+		flag = "--" + flagName
+	} else if StandardInputOf(declared, defs) == StandardInputDocument {
+		flag = fmt.Sprintf("--%s <document>", flagName)
+	} else if isCLIAttachmentSchema(declared, defs) {
+		flag = fmt.Sprintf("--%s <file>", flagName)
+	} else {
+		flag = fmt.Sprintf("--%s <%s>", flagName, flagValuePlaceholder(prop))
+	}
+	token := flag
+	if !isReq {
+		token = "[" + flag + "]"
+	}
+	defaultVal, hasDefault := declared["default"]
+	if !hasDefault {
+		defaultVal, hasDefault = prop["default"]
+	}
+	return cliFlagEntry{
+		token:        token,
+		required:     isReq,
+		description:  cliFlagDescription(declared, prop),
+		hasDefault:   hasDefault,
+		defaultValue: defaultVal,
+	}
+}
+
+func cliFlagEntries(input map[string]any, isEvent bool, cfg cliFlagConfig) []cliFlagEntry {
+	type sortableEntry struct {
+		flagName string
+		sortKey  string
+		entry    cliFlagEntry
+	}
+	var sortable []sortableEntry
 	if input != nil {
 		if props, ok := input["properties"].(map[string]any); ok {
 			defs := defsMap(input)
-			var required []string
-			if reqArr, ok := input["required"].([]any); ok {
-				for _, r := range reqArr {
-					if s, ok := r.(string); ok {
-						required = append(required, s)
-					}
-				}
-			}
-			type namedProp struct {
-				prop string
-				flag string
-			}
-			named := make([]namedProp, 0, len(props))
+			required := requiredSetOf(input)
+			resolvedSets := resolveCLIFlagSets(input, cfg)
+			flagSetProps := flagSetPropSet(resolvedSets)
 			for prop := range props {
-				named = append(named, namedProp{prop: prop, flag: cliFlagName(prop, fc)})
-			}
-			slices.SortFunc(named, func(a, b namedProp) int {
-				if c := strings.Compare(a.flag, b.flag); c != 0 {
-					return c
+				if flagSetProps[prop] {
+					continue
 				}
-				return strings.Compare(a.prop, b.prop)
-			})
-			var first, second []namedProp
-			for _, item := range named {
-				if slices.Contains(required, item.prop) {
-					first = append(first, item)
-				} else {
-					second = append(second, item)
-				}
-			}
-			ordered := append(first, second...)
-			_, hasFilterFields := InputFilterFields(input)
-			for _, item := range ordered {
-				name := item.prop
-				flagName := item.flag
-				declared, _ := props[name].(map[string]any)
-				prop := acidcat.Resolve(declared, defs)
-				var flag string
-				if name == whereFlag && hasFilterFields {
-					flag = fmt.Sprintf("--%s <filter>...", flagName)
-				} else if items, ok := repeatedItemsOf(prop, defs); ok {
-					flag = fmt.Sprintf("--%s <%s>...", flagName, flagValuePlaceholder(items))
-				} else if prop["type"] == "boolean" {
-					flag = "--" + flagName
-				} else if StandardInputOf(declared, defs) == StandardInputDocument {
-					flag = fmt.Sprintf("--%s <document>", flagName)
-				} else {
-					flag = fmt.Sprintf("--%s <%s>", flagName, flagValuePlaceholder(prop))
-				}
-				isReq := slices.Contains(required, name)
-				token := flag
-				if !isReq {
-					token = "[" + flag + "]"
-				}
-				defaultVal, hasDefault := declared["default"]
-				if !hasDefault {
-					defaultVal, hasDefault = prop["default"]
-				}
-				entries = append(entries, cliFlagEntry{
-					token:        token,
-					required:     isReq,
-					description:  cliFlagDescription(declared, prop),
-					hasDefault:   hasDefault,
-					defaultValue: defaultVal,
+				flagName := cliFlagName(prop, cfg.flagCase)
+				declared := objectAt(props, prop)
+				sortable = append(sortable, sortableEntry{
+					flagName: flagName,
+					sortKey:  prop,
+					entry:    buildCLIFlagEntry(prop, flagName, declared, defs, required[prop], true),
 				})
 			}
+			for _, fs := range resolvedSets {
+				for _, child := range fs.children {
+					sortable = append(sortable, sortableEntry{
+						flagName: child.flagName,
+						sortKey:  fs.property + "." + child.property,
+						entry:    buildCLIFlagEntry(child.property, child.flagName, child.declared, defs, fs.required && child.required, false),
+					})
+				}
+			}
 		}
+	}
+	slices.SortFunc(sortable, func(a, b sortableEntry) int {
+		return compareFlagOrder(a.entry.required, b.entry.required, a.flagName, b.flagName, a.sortKey, b.sortKey)
+	})
+	entries := make([]cliFlagEntry, 0, len(sortable)+2)
+	for _, item := range sortable {
+		entries = append(entries, item.entry)
 	}
 	if isEvent {
 		for _, item := range facts.CLIResumeFlagDescriptions {
@@ -1669,8 +1727,8 @@ func cliFlagEntries(input map[string]any, isEvent bool, fc flagCase) []cliFlagEn
 	return entries
 }
 
-func cliFlags(input map[string]any, fc flagCase) []string {
-	entries := cliFlagEntries(input, false, fc)
+func cliFlags(input map[string]any, cfg cliFlagConfig) []string {
+	entries := cliFlagEntries(input, false, cfg)
 	flags := make([]string, len(entries))
 	for i, entry := range entries {
 		flags[i] = entry.token
@@ -1701,7 +1759,8 @@ func canonicalDefault(v any) string {
 }
 
 func formatHelpSection(header string, entries []cliFlagEntry) string {
-	lines := []string{header}
+	lines := make([]string, 0, 1+len(entries)*2)
+	lines = append(lines, header)
 	for _, entry := range entries {
 		lines = append(lines, "  "+entry.token)
 		if entry.description != "" && entry.hasDefault {
@@ -1715,15 +1774,24 @@ func formatHelpSection(header string, entries []cliFlagEntry) string {
 	return strings.Join(lines, "\n")
 }
 
-func helpText(synopsis, desc string, input map[string]any, isEvent bool, positional []string, fc flagCase) string {
+func helpText(synopsis, desc string, input map[string]any, isEvent bool, positional []string, cfg cliFlagConfig) string {
 	var flagSchema map[string]any
 	if input != nil {
 		if _, hasProps := input["properties"]; hasProps {
 			flagSchema = acidcat.WithoutProperties(input, positional)
 		}
 	}
-	argEntries := positionalEntries(input, positional, fc)
-	entries := cliFlagEntries(flagSchema, isEvent, fc)
+	argEntries := positionalEntries(input, positional, cfg.flagCase)
+	resolvedSets := resolveCLIFlagSets(flagSchema, cfg)
+	flagSetProps := make([]string, len(resolvedSets))
+	for i, fs := range resolvedSets {
+		flagSetProps[i] = fs.property
+	}
+	var topOnlySchema map[string]any
+	if flagSchema != nil {
+		topOnlySchema = acidcat.WithoutProperties(flagSchema, flagSetProps)
+	}
+	entries := cliFlagEntries(topOnlySchema, isEvent, cfg.withoutFlagSets())
 	sections := []string{"Usage: " + synopsis, desc}
 	if len(argEntries) > 0 {
 		sections = append(sections, formatHelpSection("Arguments:", argEntries))
@@ -1731,15 +1799,31 @@ func helpText(synopsis, desc string, input map[string]any, isEvent bool, positio
 	if len(entries) > 0 {
 		sections = append(sections, formatHelpSection("Flags:", entries))
 	}
-	if flagSchema != nil {
-		if fl, ok := FilterList(flagSchema); ok {
+	defs := defsMap(flagSchema)
+	for _, fs := range resolvedSets {
+		var reqFlags []string
+		childEntries := make([]cliFlagEntry, len(fs.children))
+		for i, child := range fs.children {
+			if child.required {
+				reqFlags = append(reqFlags, "--"+child.flagName)
+			}
+			childEntries[i] = buildCLIFlagEntry(child.property, child.flagName, child.declared, defs, fs.required && child.required, false)
+		}
+		heading := fs.label + ":"
+		if !fs.required && len(reqFlags) > 0 {
+			heading = fmt.Sprintf("%s (requires %s when set):", fs.label, strings.Join(reqFlags, ", "))
+		}
+		sections = append(sections, formatHelpSection(heading, childEntries))
+	}
+	if topOnlySchema != nil {
+		if fl, ok := FilterList(topOnlySchema); ok {
 			sections = append(sections, fl)
 		}
 	}
 	return strings.Join(sections, "\n\n")
 }
 
-func capabilitySynopsis(program, id string, input map[string]any, fc flagCase) string {
+func capabilitySynopsis(program, id string, input map[string]any, cfg cliFlagConfig) string {
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
 			return fmt.Sprintf("%s call %s '<json>'", program, id)
@@ -1747,7 +1831,7 @@ func capabilitySynopsis(program, id string, input map[string]any, fc flagCase) s
 	}
 	words := []string{program}
 	words = append(words, strings.Split(id, ".")...)
-	entries := cliFlagEntries(input, false, fc)
+	entries := cliFlagEntries(input, false, cfg)
 	hasOptional := false
 	for _, entry := range entries {
 		if entry.required {
@@ -1770,7 +1854,7 @@ func eventSynopsis(program, id string, input map[string]any, fc flagCase) string
 		}
 	}
 	words := []string{program, "watch", id}
-	for _, entry := range cliFlagEntries(input, true, fc) {
+	for _, entry := range cliFlagEntries(input, true, cliFlagConfig{flagCase: fc}) {
 		if entry.required {
 			words = append(words, entry.token)
 		}
@@ -1795,7 +1879,7 @@ func commandList(prefix []string, iterate func(yield func([]string, string))) st
 	return strings.Join(append([]string{"Commands:"}, lines...), "\n")
 }
 
-func capabilityUsage(program, id string, input map[string]any, fc flagCase) string {
+func capabilityUsage(program, id string, input map[string]any, cfg cliFlagConfig) string {
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
 			return fmt.Sprintf("%s call %s '<json>'", program, id)
@@ -1804,7 +1888,7 @@ func capabilityUsage(program, id string, input map[string]any, fc flagCase) stri
 	words := []string{program}
 	words = append(words, strings.Split(id, ".")...)
 	if input != nil {
-		words = append(words, cliFlags(input, fc)...)
+		words = append(words, cliFlags(input, cfg)...)
 	}
 	return strings.Join(words, " ")
 }
@@ -1818,7 +1902,7 @@ func eventUsage(program, id string, input map[string]any, fc flagCase) string {
 	}
 	words := []string{program, "watch", id}
 	if input != nil {
-		words = append(words, cliFlags(input, fc)...)
+		words = append(words, cliFlags(input, cliFlagConfig{flagCase: fc})...)
 	}
 	words = append(words, resume)
 	return strings.Join(words, " ")
@@ -1838,12 +1922,10 @@ func aliasInputSchema(catalog map[string]any, alias *aliasEntry) map[string]any 
 	return acidcat.WithoutProperties(schema, sortedKeys(alias.fixedInput))
 }
 
-func aliasFlagNames(catalog map[string]any, alias *aliasEntry, fc flagCase) []string {
+func aliasFlagNames(catalog map[string]any, target string, alias *aliasEntry, fc flagCase) []string {
 	var out []string
 	if in := aliasInputSchema(catalog, alias); in != nil {
-		for _, prop := range sortedKeys(objectAt(in, "properties")) {
-			out = append(out, cliFlagSpellings(prop, fc)...)
-		}
+		out = append(out, inputFlagNames(in, cliFlagConfig{flagCase: fc, flagSets: aliasFlagSets(catalog, target, alias)})...)
 	}
 	if alias.kind == aliasEvent {
 		out = append(out, resumeFlagWords()...)
@@ -1947,14 +2029,14 @@ func noFlagsSchema() map[string]any {
 	}
 }
 
-func aliasUsage(program string, alias *aliasEntry, input map[string]any, fc flagCase) string {
+func aliasUsage(program string, alias *aliasEntry, input map[string]any, cfg cliFlagConfig) string {
 	words := []string{program, alias.name}
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
 			words = append(words, "'<json>'")
 		} else {
-			words = append(words, positionalUsage(input, alias.arguments, fc)...)
-			words = append(words, cliFlags(acidcat.WithoutProperties(input, alias.arguments), fc)...)
+			words = append(words, positionalUsage(input, alias.arguments, cfg.flagCase)...)
+			words = append(words, cliFlags(acidcat.WithoutProperties(input, alias.arguments), cfg)...)
 		}
 	}
 	if alias.kind == aliasEvent {
@@ -1963,7 +2045,7 @@ func aliasUsage(program string, alias *aliasEntry, input map[string]any, fc flag
 	return strings.Join(words, " ")
 }
 
-func aliasSynopsis(program string, alias *aliasEntry, input map[string]any, fc flagCase) string {
+func aliasSynopsis(program string, alias *aliasEntry, input map[string]any, cfg cliFlagConfig) string {
 	words := []string{program, alias.name}
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
@@ -1973,13 +2055,13 @@ func aliasSynopsis(program string, alias *aliasEntry, input map[string]any, fc f
 			}
 			return strings.Join(words, " ")
 		}
-		words = append(words, positionalUsage(input, alias.arguments, fc)...)
+		words = append(words, positionalUsage(input, alias.arguments, cfg.flagCase)...)
 	}
 	var flagSchema map[string]any
 	if input != nil {
 		flagSchema = acidcat.WithoutProperties(input, alias.arguments)
 	}
-	entries := cliFlagEntries(flagSchema, alias.kind == aliasEvent, fc)
+	entries := cliFlagEntries(flagSchema, alias.kind == aliasEvent, cfg)
 	hasOptional := false
 	for _, entry := range entries {
 		if entry.required {
@@ -2062,15 +2144,29 @@ func positionsOf(arguments []string, input map[string]any, fc flagCase) []positi
 	return out
 }
 
-func valueFlagsOf(kind aliasKind, input map[string]any, fc flagCase) []string {
+func valueFlagsOf(kind aliasKind, input map[string]any, cfg cliFlagConfig) []string {
 	props := objectAt(input, "properties")
 	defs := defsMap(input)
+	resolvedSets := resolveCLIFlagSets(input, cfg)
+	flagSetProps := flagSetPropSet(resolvedSets)
 	var out []string
 	for _, name := range sortedKeys(props) {
+		if flagSetProps[name] {
+			continue
+		}
 		declared, _ := props[name].(map[string]any)
 		if acidcat.Resolve(declared, defs)["type"] != "boolean" {
-			for _, spelling := range cliFlagSpellings(name, fc) {
+			for _, spelling := range cliFlagSpellings(name, cfg.flagCase) {
 				out = append(out, "--"+spelling)
+			}
+		}
+	}
+	for _, fs := range resolvedSets {
+		for _, child := range fs.children {
+			if child.resolved["type"] != "boolean" {
+				for _, spelling := range cliFlagSpellings(child.flagName, cfg.flagCase) {
+					out = append(out, "--"+spelling)
+				}
 			}
 		}
 	}
@@ -2080,7 +2176,7 @@ func valueFlagsOf(kind aliasKind, input map[string]any, fc flagCase) []string {
 	return out
 }
 
-func flagsAndValues(kind aliasKind, arguments []string, schema map[string]any, args []string, fc flagCase) ([]string, *usageError) {
+func flagsAndValues(kind aliasKind, arguments []string, schema map[string]any, cfg cliFlagConfig, args []string) ([]string, *usageError) {
 	readsFlags := false
 	if kind == aliasEvent {
 		_, readsFlags = schema["properties"]
@@ -2090,7 +2186,7 @@ func flagsAndValues(kind aliasKind, arguments []string, schema map[string]any, a
 	if !readsFlags {
 		return append([]string(nil), args...), nil
 	}
-	res := readArguments(args, positionsOf(arguments, schema, fc), valueFlagsOf(kind, schema, fc))
+	res := readArguments(args, positionsOf(arguments, schema, cfg.flagCase), valueFlagsOf(kind, schema, cfg))
 	if res.missingValue != "" {
 		return nil, newUsageError(fmt.Sprintf("The flag %s needs a value.", res.missingValue), ExitInvalidInput)
 	}
@@ -2173,15 +2269,54 @@ func uploadCLIAttachment[C any](ioCfg *CLIIO, session *acidcat.Session[C], capab
 	return meta.Handle, nil
 }
 
-func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID string, upload attachmentUploader, fc flagCase) (map[string]any, *usageError) {
+func parseFlags(args []string, schema map[string]any, cfg cliFlagConfig, ioCfg *CLIIO, capabilityID string, upload attachmentUploader) (map[string]any, *usageError) {
 	props := objectAt(schema, "properties")
 	defs := defsMap(schema)
-	propertyByFlag := make(map[string]string, len(props))
-	for prop := range props {
-		propertyByFlag[cliFlagName(prop, fc)] = prop
+	resolvedSets := resolveCLIFlagSets(schema, cfg)
+	flagSetProps := flagSetPropSet(resolvedSets)
+	type flagTarget struct {
+		flagSet  string
+		name     string
+		declared map[string]any
+		resolved map[string]any
 	}
+	targetByFlag := make(map[string]flagTarget, len(props))
+	for prop := range props {
+		if flagSetProps[prop] {
+			continue
+		}
+		declared := objectAt(props, prop)
+		targetByFlag[cliFlagName(prop, cfg.flagCase)] = flagTarget{
+			name:     prop,
+			declared: declared,
+			resolved: acidcat.Resolve(declared, defs),
+		}
+	}
+	for _, fs := range resolvedSets {
+		for _, child := range fs.children {
+			targetByFlag[child.flagName] = flagTarget{
+				flagSet:  fs.property,
+				name:     child.property,
+				declared: child.declared,
+				resolved: child.resolved,
+			}
+		}
+	}
+
 	input := map[string]any{}
+	flagSetValues := map[string]map[string]any{}
+	flagSetProvided := map[string]map[string]bool{}
+	valueMap := func(fs string) map[string]any {
+		if fs == "" {
+			return input
+		}
+		if flagSetValues[fs] == nil {
+			flagSetValues[fs] = map[string]any{}
+		}
+		return flagSetValues[fs]
+	}
 	type stdinProp struct {
+		flagSet  string
 		name     string
 		flagName string
 		prop     map[string]any
@@ -2196,6 +2331,7 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 	}
 	var pendingAttachments []pendingAttachment
 	type repeatedGroup struct {
+		flagSet  string
 		name     string
 		flagName string
 		items    map[string]any
@@ -2203,6 +2339,10 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 	}
 	var repeated []repeatedGroup
 	filterFields, hasFilterFields := InputFilterFields(schema)
+	if flagSetProps[whereFlag] {
+		hasFilterFields = false
+		filterFields = nil
+	}
 	var filterTexts []string
 
 	for i := 0; i < len(args); i++ {
@@ -2211,19 +2351,25 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 		if !ok {
 			return nil, newUsageError(fmt.Sprintf("Unexpected argument %s.", arg), ExitInvalidInput)
 		}
-		name, exists := propertyByFlag[flagName]
+		target, exists := targetByFlag[flagName]
 		if !exists {
 			return nil, newUsageError(fmt.Sprintf("Unknown flag --%s.", flagName), ExitInvalidInput)
 		}
-		rawDeclared := props[name]
-		declared, _ := rawDeclared.(map[string]any)
-		prop := acidcat.Resolve(declared, defs)
+		declared := target.declared
+		prop := target.resolved
+		name := target.name
+		if target.flagSet != "" {
+			if flagSetProvided[target.flagSet] == nil {
+				flagSetProvided[target.flagSet] = map[string]bool{}
+			}
+			flagSetProvided[target.flagSet][name] = true
+		}
 		if prop["type"] == "boolean" {
 			val := true
 			if hasInline {
 				val = inline == "true"
 			}
-			input[name] = val
+			valueMap(target.flagSet)[name] = val
 			continue
 		}
 		var text string
@@ -2235,11 +2381,11 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 		} else {
 			return nil, newUsageError(fmt.Sprintf("The flag --%s needs a value.", flagName), ExitInvalidInput)
 		}
-		if name == whereFlag && hasFilterFields {
+		if target.flagSet == "" && name == whereFlag && hasFilterFields {
 			filterTexts = append(filterTexts, text)
 			continue
 		}
-		if acidcat.IsAttachmentSchema(prop) {
+		if target.flagSet == "" && acidcat.IsAttachmentSchema(prop) {
 			if text == fromStandardInput {
 				if fromStdin != nil || stdinAttachmentUsed {
 					return nil, newUsageError(facts.TwoStandardInputsMessage, ExitInvalidInput)
@@ -2264,8 +2410,8 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 			if fromStdin != nil || stdinAttachmentUsed {
 				return nil, newUsageError(facts.TwoStandardInputsMessage, ExitInvalidInput)
 			}
-			fromStdin = &stdinProp{name: name, flagName: flagName, prop: prop}
-			delete(input, name)
+			fromStdin = &stdinProp{flagSet: target.flagSet, name: name, flagName: flagName, prop: prop}
+			delete(valueMap(target.flagSet), name)
 			continue
 		}
 		items, isRepeated := repeatedItemsOf(prop, defs)
@@ -2274,8 +2420,8 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 			if vErr != nil {
 				return nil, vErr
 			}
-			input[name] = val
-		} else if acidcat.IsAttachmentSchema(items) {
+			valueMap(target.flagSet)[name] = val
+		} else if target.flagSet == "" && acidcat.IsAttachmentSchema(items) {
 			if text == fromStandardInput {
 				if fromStdin != nil || stdinAttachmentUsed {
 					return nil, newUsageError(facts.TwoStandardInputsMessage, ExitInvalidInput)
@@ -2300,7 +2446,7 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 		} else {
 			found := false
 			for j := range repeated {
-				if repeated[j].name == name {
+				if repeated[j].flagSet == target.flagSet && repeated[j].name == name {
 					repeated[j].values = append(repeated[j].values, text)
 					found = true
 					break
@@ -2308,6 +2454,7 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 			}
 			if !found {
 				repeated = append(repeated, repeatedGroup{
+					flagSet:  target.flagSet,
 					name:     name,
 					flagName: flagName,
 					items:    items,
@@ -2340,7 +2487,7 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 			}
 			val = arr
 		}
-		input[group.name] = val
+		valueMap(group.flagSet)[group.name] = val
 	}
 
 	if hasFilterFields && len(filterTexts) > 0 {
@@ -2352,7 +2499,7 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 	}
 
 	if fromStdin != nil {
-		if _, overwritten := input[fromStdin.name]; overwritten {
+		if _, overwritten := valueMap(fromStdin.flagSet)[fromStdin.name]; overwritten {
 			fromStdin = nil
 		}
 	}
@@ -2369,14 +2516,19 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 	if reqArr, ok := schema["required"].([]any); ok {
 		for _, r := range reqArr {
 			name, ok := r.(string)
-			if !ok {
+			if !ok || flagSetProps[name] {
 				continue
 			}
 			_, present := input[name]
-			if !present && (fromStdin == nil || fromStdin.name != name) && !hasPendingAttachment(name) {
-				return nil, newUsageError(fmt.Sprintf("The flag --%s is required.", cliFlagName(name, fc)), ExitInvalidInput)
+			isStdin := fromStdin != nil && fromStdin.flagSet == "" && fromStdin.name == name
+			if !present && !isStdin && !hasPendingAttachment(name) {
+				return nil, newUsageError(fmt.Sprintf("The flag --%s is required.", cliFlagName(name, cfg.flagCase)), ExitInvalidInput)
 			}
 		}
+	}
+
+	if fsErr := checkFlagSets(resolvedSets, flagSetProvided); fsErr != "" {
+		return nil, newUsageError(fsErr, ExitInvalidInput)
 	}
 
 	if fromStdin != nil {
@@ -2388,7 +2540,7 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 		if vErr != nil {
 			return nil, vErr
 		}
-		input[fromStdin.name] = val
+		valueMap(fromStdin.flagSet)[fromStdin.name] = val
 	}
 
 	for _, pending := range pendingAttachments {
@@ -2409,6 +2561,10 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID
 			}
 			input[pending.name] = handles
 		}
+	}
+
+	for prop, obj := range reconstructFlagSets(resolvedSets, flagSetValues) {
+		input[prop] = obj
 	}
 
 	return input, nil

@@ -554,6 +554,29 @@ func projectInput(entry map[string]any, target string, types map[string]map[stri
 	}
 }
 
+func projectTargetFlagSets(declared any, capabilities map[string]any) any {
+	copied := DeepCopy(declared)
+	targetMap, _ := copied.(map[string]any)
+	options, _ := targetMap["options"].(map[string]any)
+	cliOpts, _ := options["cli"].(map[string]any)
+	rawFlagSets, ok := cliOpts["flagSets"].(map[string]any)
+	if !ok {
+		return copied
+	}
+	kept := map[string]any{}
+	for id, val := range rawFlagSets {
+		if _, inCap := capabilities[id]; inCap {
+			kept[id] = val
+		}
+	}
+	if len(kept) > 0 {
+		cliOpts["flagSets"] = kept
+	} else {
+		delete(cliOpts, "flagSets")
+	}
+	return targetMap
+}
+
 func TargetCatalog(doc map[string]any, target string) map[string]any {
 	types := map[string]map[string]any{}
 	if rawDefs, ok := doc["$defs"].(map[string]any); ok {
@@ -626,7 +649,7 @@ func TargetCatalog(doc map[string]any, target string) map[string]any {
 			targets := map[string]any{}
 			if allTargets, ok := val.(map[string]any); ok {
 				if declared, exists := allTargets[target]; exists {
-					targets[target] = DeepCopy(declared)
+					targets[target] = projectTargetFlagSets(declared, capabilities)
 				}
 			}
 			filtered["targets"] = targets
