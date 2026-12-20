@@ -8,8 +8,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeStdio from "@effect/platform-node/NodeStdio";
 import { Console, Context, Effect, Layer, Option, SubscriptionRef } from "effect";
 
-import airconBindingsJson from "../catalog/aircon.bindings.json" with { type: "json" };
-import * as catalog from "./catalog.generated.ts";
+import airconBindingsJson from "../acidcatgen/aircon.bindings.json" with { type: "json" };
+import * as catalog from "./acidcatgen/catalog.ts";
 import { onlineStatus, RequestAuth, Unit, unitApp } from "./unit.ts";
 
 export * from "./unit.ts";

@@ -9,31 +9,142 @@ toolchains:
   default: ["javascript", "node", "pnpm"]
 
 tasks:
-  generate:
-    description: "Write the declarations and types of each core and Cap'n Proto from the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go && acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp --bindings catalog/aircon.bindings.json"
+  generate-effect:
+    description: "Write the Effect core declarations from the catalog."
+    command: "acid-cat"
+    args: ["generate", "effect", "acidcatgen/aircon.acidcat.json", "--out", "core-effect/acidcatgen/catalog.ts"]
     deps: ["acid-cat:render-catalogs"]
+    inputs: []
     options:
       runInCI: false
       cache: false
 
-  check-generated:
-    description: "Check that the declarations of each core and Cap'n Proto match the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs --check && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go --check && acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp --bindings catalog/aircon.bindings.json --check"
+  generate-ts:
+    description: "Write the TypeScript core declarations from the catalog."
+    command: "acid-cat"
+    args: ["generate", "ts", "acidcatgen/aircon.acidcat.json", "--out", "core-ts/acidcatgen/catalog.ts"]
+    deps: ["acid-cat:render-catalogs"]
+    inputs: []
+    options:
+      runInCI: false
+      cache: false
+
+  generate-rust:
+    description: "Write the Rust core declarations from the catalog."
+    command: "acid-cat"
+    args: ["generate", "rust", "acidcatgen/aircon.acidcat.json", "--out", "core-rust/src/acidcatgen/mod.rs"]
+    deps: ["acid-cat:render-catalogs"]
+    inputs: []
+    options:
+      runInCI: false
+      cache: false
+
+  generate-go:
+    description: "Write the Go core declarations from the catalog."
+    command: "acid-cat"
+    args: ["generate", "go", "acidcatgen/aircon.acidcat.json", "--out", "core-go/acidcatgen/catalog.go"]
+    deps: ["acid-cat:render-catalogs"]
+    inputs: []
+    options:
+      runInCI: false
+      cache: false
+
+  generate-capnp:
+    description: "Write the Cap'n Proto schema, lockfile and bindings from the catalog."
+    command: "acid-cat"
+    args: ["generate", "capnp", "acidcatgen/aircon.acidcat.json", "--out", "acidcatgen/aircon.capnp", "--bindings", "acidcatgen/aircon.bindings.json"]
+    deps: ["acid-cat:render-catalogs"]
+    inputs: []
+    options:
+      runInCI: false
+      cache: false
+
+  generate:
+    description: "Write the declarations and types of each core and Cap'n Proto from the catalog."
+    command: "noop"
+    deps: ["generate-effect", "generate-ts", "generate-rust", "generate-go", "generate-capnp"]
+    inputs: []
+    options:
+      runInCI: false
+      cache: false
+
+  check-generated-effect:
+    description: "Check that the Effect core declarations match the catalog."
+    command: "acid-cat"
+    args: ["generate", "effect", "acidcatgen/aircon.acidcat.json", "--out", "core-effect/acidcatgen/catalog.ts", "--check"]
     inputs:
-      - "catalog/aircon.acidcat.json"
-      - "catalog/aircon.capnp"
-      - "catalog/aircon.capnp.lock.json"
-      - "catalog/aircon.bindings.json"
-      - "core-effect/catalog.generated.ts"
-      - "core-ts/catalog.generated.ts"
-      - "core-rust/src/catalog.generated.rs"
-      - "core-go/catalog/catalog_generated.go"
+      - "acidcatgen/aircon.acidcat.json"
+      - "core-effect/acidcatgen/catalog.ts"
+      - "/packages/cli/acidcatgen/**/*.ts"
       - "/packages/cli/src/**/*.ts"
       - "/packages/toolkit/src/**/*.ts"
-      - "/model/lifecycle/*.tla"
+      - "/packages/core-effect/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/pnpm-lock.yaml"
+
+  check-generated-ts:
+    description: "Check that the TypeScript core declarations match the catalog."
+    command: "acid-cat"
+    args: ["generate", "ts", "acidcatgen/aircon.acidcat.json", "--out", "core-ts/acidcatgen/catalog.ts", "--check"]
+    inputs:
+      - "acidcatgen/aircon.acidcat.json"
+      - "core-ts/acidcatgen/catalog.ts"
+      - "/packages/cli/acidcatgen/**/*.ts"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/pnpm-lock.yaml"
+
+  check-generated-rust:
+    description: "Check that the Rust core declarations match the catalog."
+    command: "acid-cat"
+    args: ["generate", "rust", "acidcatgen/aircon.acidcat.json", "--out", "core-rust/src/acidcatgen/mod.rs", "--check"]
+    inputs:
+      - "acidcatgen/aircon.acidcat.json"
+      - "core-rust/src/acidcatgen/mod.rs"
+      - "/packages/cli/acidcatgen/**/*.ts"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/pnpm-lock.yaml"
+
+  check-generated-go:
+    description: "Check that the Go core declarations match the catalog."
+    command: "acid-cat"
+    args: ["generate", "go", "acidcatgen/aircon.acidcat.json", "--out", "core-go/acidcatgen/catalog.go", "--check"]
+    inputs:
+      - "acidcatgen/aircon.acidcat.json"
+      - "core-go/acidcatgen/catalog.go"
+      - "/packages/cli/acidcatgen/**/*.ts"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/pnpm-lock.yaml"
+
+  check-generated-capnp:
+    description: "Check that the Cap'n Proto schema, lockfile and bindings match the catalog."
+    command: "acid-cat"
+    args: ["generate", "capnp", "acidcatgen/aircon.acidcat.json", "--out", "acidcatgen/aircon.capnp", "--bindings", "acidcatgen/aircon.bindings.json", "--check"]
+    inputs:
+      - "acidcatgen/aircon.acidcat.json"
+      - "acidcatgen/aircon.capnp"
+      - "acidcatgen/aircon.capnp.lock.json"
+      - "acidcatgen/aircon.bindings.json"
+      - "/packages/cli/acidcatgen/**/*.ts"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/pnpm-lock.yaml"
+
+  check-generated:
+    description: "Check that the declarations of each core and Cap'n Proto match the catalog."
+    command: "noop"
+    deps: ["check-generated-effect", "check-generated-ts", "check-generated-rust", "check-generated-go", "check-generated-capnp"]
+    inputs: []
 
   schema:
     description: "Write the schema of the GraphQL API to apis/schema.graphql."
@@ -55,8 +166,8 @@ tasks:
       - "/packages/catalog/rust/Cargo.toml"
       - "/packages/core-rust/src/**/*.rs"
       - "/packages/core-rust/Cargo.toml"
-      - "catalog/aircon.acidcat.json"
-      - "catalog/aircon.bindings.json"
+      - "acidcatgen/aircon.acidcat.json"
+      - "acidcatgen/aircon.bindings.json"
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
       - "test/mcp-access.ts"
@@ -78,8 +189,8 @@ tasks:
       - "/packages/core-go/**/*.go"
       - "/packages/core-go/go.mod"
       - "/packages/core-go/go.sum"
-      - "catalog/aircon.acidcat.json"
-      - "catalog/aircon.bindings.json"
+      - "acidcatgen/aircon.acidcat.json"
+      - "acidcatgen/aircon.bindings.json"
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
       - "test/mcp-access.ts"
@@ -93,7 +204,7 @@ tasks:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
     command: "node"
     args: ["../../scripts/bundle-programs.ts", "core-ts/cli.ts", "core-effect/cli.ts"]
-    inputs: ["catalog/aircon.bindings.json", "core-ts/**/*.ts", "core-effect/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-effect/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/capnp-ts/src/**/*.ts", "/scripts/bundle-programs.ts", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
+    inputs: ["acidcatgen/aircon.bindings.json", "core-ts/**/*.ts", "core-effect/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-effect/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/capnp-ts/src/**/*.ts", "/scripts/bundle-programs.ts", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
     outputs: [".out/programs/**/*"]
 
   test:
@@ -103,6 +214,7 @@ tasks:
     env:
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
     inputs:
+      - "acidcatgen/**/*"
       - "catalog/**/*"
       - "mcp-skills/**/*"
       - "core-ts/**/*.ts"
@@ -142,11 +254,11 @@ tasks:
     env:
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
     inputs:
-      - "catalog/aircon.acidcat.json"
-      - "core-ts/catalog.generated.ts"
+      - "acidcatgen/aircon.acidcat.json"
+      - "core-ts/acidcatgen/catalog.ts"
       - "core-ts/unit.ts"
       - "core-ts/page.ts"
-      - "core-effect/catalog.generated.ts"
+      - "core-effect/acidcatgen/catalog.ts"
       - "core-effect/unit.ts"
       - "core-effect/page.ts"
       - "web/**/*.ts"

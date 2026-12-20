@@ -223,14 +223,14 @@ await writeFile("acidcat.catalog.json", App.render(aircon)); // canonical form
 For a shared catalog, run the generator at build time:
 
 ```sh
-acid-cat generate aircon.acidcat.json --core effect --out catalog.generated.ts
+acid-cat generate effect acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts
 ```
 
 Import the generated declarations and add the operations of the program. For example:
 
 ```ts
 import { Capability } from "@acid-cat/core-effect";
-import { airconFanSet } from "./catalog.generated.ts";
+import { airconFanSet } from "./acidcatgen/catalog.ts";
 
 const fanSet = Capability.make({ ...airconFanSet, run: ({ speed }) => unit.setFan(speed) });
 ```
@@ -875,7 +875,7 @@ The package runs everywhere, browsers included; only `/node`, `/NodeServer` and 
 
 ## Cap'n Proto
 
-Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Check the bearer in the per-request layer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Set `batchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Check the bearer in the per-request layer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Set `batchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
 
 With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
 

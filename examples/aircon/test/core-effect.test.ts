@@ -8,7 +8,7 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
-import airconBindings from "../catalog/aircon.bindings.json" with { type: "json" };
+import airconBindings from "../acidcatgen/aircon.bindings.json" with { type: "json" };
 
 import { checkMcpSkills } from "@acid-cat/toolkit";
 import { App, Cli, Handles, Http, Mcp, Session } from "@acid-cat/core-effect";
@@ -19,7 +19,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Console, Effect, Fiber, Layer, Stdio, Stream, SubscriptionRef } from "effect";
 
 import { resolveScopes, aircon, requestAuthLayer, makeUnitLayer, Files, forwardedTo, statusChanged, Unit, unitLayer } from "../core-effect/aircon.ts";
-import * as catalog from "../core-effect/catalog.generated.ts";
+import * as catalog from "../core-effect/acidcatgen/catalog.ts";
 import { output } from "../core-effect/output.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";

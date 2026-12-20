@@ -1,8 +1,8 @@
 import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
 import type { App, Availability, Observable } from "@acid-cat/core-ts";
 
-import * as catalog from "./catalog.generated.ts";
-import type { FanSpeed, Mode, Reading, Schedule, Status } from "./catalog.generated.ts";
+import * as catalog from "./acidcatgen/catalog.ts";
+import type { FanSpeed, Mode, Reading, Schedule, Status } from "./acidcatgen/catalog.ts";
 
 export type State = Status & { online: boolean; firmware: string };
 

@@ -6,7 +6,7 @@ import { Message as RpcMessage } from "capnp-es/capnp/rpc";
 import { RpcConnection } from "@acid-cat/capnp-ts/rpc";
 import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
 
-import bindings from "../../../examples/aircon/catalog/aircon.bindings.json" with { type: "json" };
+import bindings from "../../../examples/aircon/acidcatgen/aircon.bindings.json" with { type: "json" };
 import cases from "../../../test-support/capnp-timestamps.json" with { type: "json" };
 import {
   EVENT_SINK_METHOD,

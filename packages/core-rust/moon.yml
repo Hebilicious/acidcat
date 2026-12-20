@@ -21,6 +21,7 @@ tasks:
       - "/packages/catalog/rust/Cargo.toml"
       - "/packages/cli/src/**/*.ts"
       - "/packages/toolkit/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
       - "/packages/core-suite/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/spec-ts/test/fixtures/cli-flagsets-cases.json"

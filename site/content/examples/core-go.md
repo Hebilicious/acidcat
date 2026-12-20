@@ -7,7 +7,7 @@ sidebar:
 tableOfContents: false
 ---
 
-<FileLink file="core-go/main.go" /> adds the handlers to the declarations of <FileLink file="core-go/catalog/catalog_generated.go" />, which `acid-cat generate --core go` writes from the catalog, and serves the application as one program. Its tests open the `app` target through the Go surface.
+<FileLink file="core-go/main.go" /> adds the handlers to the declarations of <FileLink file="core-go/acidcatgen/catalog.go" />, which `acid-cat generate go` writes from the catalog, and serves the application as one program. Its tests open the `app` target through the Go surface.
 
 Run it from `examples/aircon`. `go run` builds the program first:
 
@@ -31,7 +31,7 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 
 See [Serve with the Go core](/docs/guides/serve-with-core-go/).
 
-The Cap'n Proto tests also use the generated `ApiService` through Gate. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. The test calls `InvokeInto` to read the full status into `catalog.Status`. It uses `capnpapi.SubscribeAs[catalog.Status]` to read the same type from events.
+The Cap'n Proto tests also use the generated `ApiService` through Gate. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. The test calls `InvokeInto` to read the full status into `acidcatgen.Status`. It uses `capnpapi.SubscribeAs[acidcatgen.Status]` to read the same type from events.
 
 The TCP tests select the same mode on the listener and client. They use `Zstd: true` for stateless Zstandard and `ZstdStream: true` for streaming Zstandard. The command uses unpacked framing by default.
 

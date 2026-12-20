@@ -8,8 +8,8 @@ import type { WebSocketServer } from "ws";
 
 import { diagnosticsAttach, diagnosticsCapture, fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context as AirconContext } from "../core-ts/aircon.ts";
-import { $defs } from "../core-ts/catalog.generated.ts";
-import type { AirconDiagnosticsAttachOutput, AirconDiagnosticsCaptureOutput, AirconReadingsListInput, AirconReadingsListOutput, FailureAttachmentUnavailable, FailureOffline, FailurePoweredOff, Reading, Status } from "../core-ts/catalog.generated.ts";
+import { $defs } from "../core-ts/acidcatgen/catalog.ts";
+import type { AirconDiagnosticsAttachOutput, AirconDiagnosticsCaptureOutput, AirconReadingsListInput, AirconReadingsListOutput, FailureAttachmentUnavailable, FailureOffline, FailurePoweredOff, Reading, Status } from "../core-ts/acidcatgen/catalog.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 

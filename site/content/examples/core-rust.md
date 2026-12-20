@@ -7,7 +7,7 @@ sidebar:
 tableOfContents: false
 ---
 
-<FileLink file="core-rust/src/main.rs" /> adds the handlers to the declarations of <FileLink file="core-rust/src/catalog.generated.rs" />, which `acid-cat generate --core rust` writes from the catalog, and serves the application as one program. Its tests open the `app` target through the Rust surface.
+<FileLink file="core-rust/src/main.rs" /> adds the handlers to the declarations of <FileLink file="core-rust/src/acidcatgen/mod.rs" />, which `acid-cat generate rust` writes from the catalog, and serves the application as one program. Its tests open the `app` target through the Rust surface.
 
 Run it from `examples/aircon`. `cargo run` builds the program first:
 

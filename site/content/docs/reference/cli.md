@@ -9,14 +9,17 @@ sidebar:
 The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks catalogs and tests implementations. Run it at build time, in CI or by hand. Do not use it in an application at run time.
 
 ```sh
-acid-cat check [--strict] [--output json] <catalog.json ...>
-acid-cat format [--write] <catalog.json ...>
-acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp|proto | --capnp | --proto) [--out <file>] [--lock <file>] [--messages-only] [--bindings <file>] [--proto-package <name>] [--nanopb] [--target <name> ...] [--check]
+acid-cat check [--strict] [--output human|json | --json] <catalog.json ...>
+acid-cat format <catalog.json ...>
+acid-cat format write <catalog.json ...>
+acid-cat generate <effect|ts|rust|go> <catalog.json> --out <file> [--target <name> ...] [--check]
+acid-cat generate capnp <catalog.json> [--out <file>] [--lock <file>] [--messages-only] [--bindings <file> | --acidcat-import <path>] [--target <name> ...] [--check]
+acid-cat generate proto <catalog.json> [--out <file>] [--lock <file>] [--proto-package <name>] [--nanopb] [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
   --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> \
-  --capnp <endpoint> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] [--capnp-zstd | --capnp-zstd-stream] [--capnp-bindings <file>] --cli "<command>" --webmcp <url> \
-  [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json] \
+  --capnp <endpoint> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] [--capnp-compression zstd|zstd-stream] [--capnp-bindings <file>] --cli "<command>" --webmcp <url> \
+  [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output human|json | --json] \
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
@@ -60,44 +63,40 @@ The exit code is 1 with errors, and 0 otherwise.
 
 ## format
 
-Writes catalogs in [canonical form](/spec/catalog/#canonical-form). Use it for catalogs that no catalog library wrote: Pkl output, generated files, or files that you edit by hand.
+Writes catalogs in [canonical form](/spec/catalog/#canonical-form). Use it for catalogs that no catalog library wrote: Pkl output, generated files, or unavoidable hand-written JSON. Use `format` to print to standard output, or `format write` to rewrite files in place.
 
 ```sh
-acid-cat format --write greenhouse.acidcat.json
+acid-cat format write greenhouse.acidcat.json
 ```
-
-| Flag | What it does |
-| --- | --- |
-| `--write` | Change the files in place |
 
 ## generate
 
-Writes the declarations and the types of a catalog for a core, as one TypeScript, Rust or Go module. Use it when the catalog file is the input of the build of a program: with a Pkl source, or when programs in more than one language share the catalog. The author of the program writes only the handlers. The program does not read the catalog file when it runs.
+Writes the declarations and the types of an emitted catalog IR (`acidcatgen/*.acidcat.json`) for a core, as one TypeScript, Rust or Go module. Always author the catalog in an expressive source (Pkl, a catalog library, or a core's code) and emit `acidcatgen/*.acidcat.json`; avoid authoring or editing JSON directly unless unavoidable. Use `generate` when the catalog file is the input of the build of a program: with a Pkl source, or when programs in more than one language share the catalog. The author of the program writes only the handlers. The program does not read the catalog file when it runs.
 
 ```sh
-acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
+acid-cat generate ts acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts
 ```
 
-| Flag | What it does |
+| Subcommand or flag | What it does |
 | --- | --- |
-| `--core effect` | Write the module for `@acid-cat/core-effect`. Each schema is an Effect schema. A schema that Effect cannot express, or that has an object with `additionalProperties: false`, also gets its check as code, as with `--core ts` |
-| `--core ts` | Write the module for `@acid-cat/core-ts`. The module holds the check of each schema as code |
-| `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
-| `--core go` | Write the package `catalog` for `core-go`. Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
-| `--core capnp` / `--capnp` | Write a typed Layer 2 schema for single calls, call handles and batches of [compact occurrences](/spec/surfaces/capnp/#typed-occurrences). Generate a Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
-| `--messages-only` | Emit only pure data structs, unions and enums with no RPC `interface` blocks. Use with `--capnp` (and optional `--target`, `--lock` and `--bindings`, without `--acidcat-import`) for `#![no_std]` or non-RPC consumers |
-| `--bindings <file>` | Run `capnp compile` to write the codec bindings. Use with `--capnp` and embedded protocol types (including `--messages-only` for capability message bindings). Use `--check` to check the bindings too. |
-| `--core proto` / `--proto` | Write a self-contained `proto3` pure-message schema (`.proto`, with no `service` or `rpc` blocks) and a deterministic field-number lockfile (`*.proto.lock.json`) that preserves field numbers, emits `reserved` entries on removals, and rejects incompatible field type changes |
-| `--proto-package <name>` | Override the `package` identifier for `--proto` (defaults to a lower_snake_case name derived from the catalog title or preserved from the lockfile) |
-| `--nanopb` | Validate static bounds for `nanopb` C/C++ microcontrollers (requiring `maxLength` on strings, `maxItems` on arrays, `maxProperties` and `propertyNames.maxLength` on maps, and no dynamic JSON fallback or recursive cycles) and write `<out-stem>.options` (`max_size` = `4 * maxLength + 1` for UTF-8 strings, exact byte length + 1 for `const` strings, and `max_count` from `maxItems`/`maxProperties`) |
-| `--lock <file>` | Override the lockfile path for `--capnp` or `--proto` (defaults to `<out>.lock.json`) |
+| `generate effect` | Write the module for `@acid-cat/core-effect`. Each schema is an Effect schema. A schema that Effect cannot express, or that has an object with `additionalProperties: false`, also gets its check as code, as with `generate ts` |
+| `generate ts` | Write the module for `@acid-cat/core-ts`. The module holds the check of each schema as code |
+| `generate rust` | Write the module for `acid-cat-core` (conventionally `src/acidcatgen/mod.rs`). Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
+| `generate go` | Write the Go package for `core-go` (conventionally `acidcatgen/catalog.go` as `package acidcatgen`, defaulting to `package catalog`). Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
+| `generate capnp` | Write a typed Layer 2 schema for single calls, call handles and batches of [compact occurrences](/spec/surfaces/capnp/#typed-occurrences). Generates a Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
+| `--messages-only` | Emit only pure data structs, unions and enums with no RPC `interface` blocks. Use with `generate capnp` (and optional `--target`, `--lock` and `--bindings`, without `--acidcat-import`) for `#![no_std]` or non-RPC consumers |
+| `--bindings <file>` | Run `capnp compile` to write the codec bindings. Use with `generate capnp` and embedded protocol types (including `--messages-only` for capability message bindings). Use `--check` to check the bindings too. |
+| `generate proto` | Write a self-contained `proto3` pure-message schema (`.proto`, with no `service` or `rpc` blocks) and a deterministic field-number lockfile (`*.proto.lock.json`) that preserves field numbers, emits `reserved` entries on removals, and rejects incompatible field type changes |
+| `--proto-package <name>` | Override the `package` identifier for `generate proto` (defaults to a lower_snake_case name derived from the catalog title or preserved from the lockfile) |
+| `--nanopb` | Validate static bounds for `nanopb` C/C++ microcontrollers (requiring `maxLength` on strings, `maxItems` on arrays, `maxProperties` and `propertyNames.maxLength` on maps, and no dynamic JSON fallback or recursive cycles) and write `<out-stem>.options` (`max_size` = `4 * maxLength + 1` for UTF-8 strings, exact byte length + 1 for `const` strings, and `max_count` from `maxItems`/`maxProperties`). Use with `generate proto` |
+| `--lock <file>` | Override the lockfile path for `generate capnp` or `generate proto` (defaults to `<out>.lock.json`) |
 | `--out <file>` | The file to write |
 | `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |
 
 The four generators share repeated schemas. Each declaration keeps its name. Go decodes each embedded schema on first use.
 
-Each schema in the module carries the JSON Schema of the catalog (with only the `$defs` that it transitively references in TypeScript and Effect), so the catalog that the program writes equals the catalog file. Commit the module beside the program, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
+Each schema in the module carries the JSON Schema of the catalog (with only the `$defs` that it transitively references in TypeScript and Effect), so the catalog that the program writes equals the catalog file. Put generated files in `acidcatgen/` (`*.acidcat.json` emitted from a source, generated core bindings, Cap'n Proto or Protobuf schemas and lockfiles), add `**/acidcatgen/** linguist-generated=true` to `.gitattributes`, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
 
 In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `generateCapnp(catalog, options?)`, `parseCapnpLockfile(text, source?)`, `generateProto(catalog, options?)`, `parseProtoLockfile(text, source?)`, `GenerateError`, `GenerateCore`, `GenerateOptions`, `CapnpLockfile`, `GenerateCapnpResult`, `ProtoLockfile`, `GenerateProtoOptions`, and `GenerateProtoResult` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source (or `{ schema, lockfile, lockfileText, ... }` for `generateCapnp` and `generateProto`, with `optionsText` when `nanopb: true`).
 
@@ -127,9 +126,8 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--capnp-mode <mode>` | `capnp.mode` | Bootstrap mode for `--capnp`: `direct` (default) or `gate` |
 | `--capnp-token <token>` | `capnp.token` | Authentication credential sent to `Gate.authenticate` when `--capnp-mode gate` |
 | `--capnp-buffer-limit <n>` | `capnp.bufferLimit` | Set this to the server buffer limit to check that a slow client gets the latest occurrence with a truncation indication |
-| `--capnp-zstd` | `capnp.compression: "zstd"` | Use stateless Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
-| `--capnp-zstd-stream` | `capnp.compression: "zstd-stream"` | Use connection-scoped streaming Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
-| `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate --capnp --bindings` (JSON text in code) to check Layer 2 typed RPC calls, compact occurrences, and 128-event batching on `--capnp`, and binary `application/capnp` payloads on `--http` |
+| `--capnp-compression <mode>` | `capnp.compression` | Use Zstandard framing (`zstd` stateless or `zstd-stream` connection-scoped streaming) on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
+| `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate capnp --bindings` (JSON text in code) to check Layer 2 typed RPC calls, compact occurrences, and 128-event batching on `--capnp`, and binary `application/capnp` payloads on `--http` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
@@ -153,7 +151,7 @@ Through `--mcp` and `--mcp-stdio`, `conform` also tests the [skills](/spec/surfa
 
 ## Output
 
-`check` and `conform` take `--output human` (the default) or `--output json`. Human output is text for a person. JSON output is one JSON document on standard output, for a script or an agent, and nothing on standard error. The exit code is the same in both modes.
+`acid-cat` follows the [CLI surface specification](/spec/surfaces/cli/#outcomes): on a terminal it defaults to `--output human`, and when standard output is not a terminal it defaults to `--output json`. Pass `--output human`, `--output json`, or `--json` to choose explicitly. Human output is text for a person. JSON output is one JSON document on standard output, for a script or an agent, and nothing on standard error. The exit code is the same in both modes.
 
 `check` writes the first form below. In code, `check(document, text)` from `@acid-cat/cli` checks one catalog, and returns its errors and warnings. With `text`, it also checks the canonical form.
 
@@ -209,7 +207,7 @@ for (const check of checks) console.log(check.surface, check.name, check.passed,
 
 Each check can also have `warning` and `detail`. A check with a warning has `"passed": true` and `"warning": true`, and counts in both `passed` and `warnings`.
 
-You get the JSON document only when the options are correct. With incorrect options, the exit code is 1, and standard output can hold the help text.
+You get the JSON document only when the options are valid. With invalid flags, missing required flag-set siblings, or invalid input combinations, the exit code is 3 (`invalid-input`), standard output is empty, and standard error reports the error.
 
 ## Read more
 

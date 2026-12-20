@@ -140,12 +140,12 @@ On cancellation, the core drops the future of the work and cancels `call.cancel_
 fn the_program_writes_the_catalog_of_the_pkl_module_byte_for_byte() {
     assert_eq!(
         aircon().0.render_catalog(),
-        include_str!("../../catalog/aircon.acidcat.json")
+        include_str!("../../acidcatgen/aircon.acidcat.json")
     );
 }
 ```
 
-When the catalog file has another owner, such as a Pkl module, generate the declarations from the file with `acid-cat generate catalog.acidcat.json --core rust --out src/catalog.generated.rs`. The generated module has a type for each schema, a function for each capability and each event, and `declarations()`, and `application()`, which returns the `App` with its targets and types. The program adds the handlers, the state sources and the availability, then adds each capability and event to the `App`. The air conditioner does this: its catalog equals the Pkl catalog byte for byte. See the [README of acid-cat-core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md#declarations-from-a-catalog-file).
+When the catalog file has another owner, such as a Pkl module, generate the declarations from the file with `acid-cat generate rust acidcatgen/aircon.acidcat.json --out src/acidcatgen/mod.rs`. The generated module has a type for each schema, a function for each capability and each event, and `declarations()`, and `application()`, which returns the `App` with its targets and types. The program adds the handlers, the state sources and the availability, then adds each capability and event to the `App`. The air conditioner does this: its catalog equals the Pkl catalog byte for byte. See the [README of acid-cat-core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md#declarations-from-a-catalog-file).
 
 ## Serve each surface
 
@@ -271,6 +271,6 @@ With `default-features = false`, the crate exposes `App`, `Application`, `Sessio
 
 On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `zstd: true` for stateless compression with word prediction on large messages. Use `zstd_stream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](/spec/surfaces/capnp/#zstandard-framing).
 
-Set `bearer_token` on the client for Gate authentication. For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Gate` in the server and dial options. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `start_call` to request a handle. Set `batch_limit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. Both peers use the same bindings for [compact typed occurrences](/spec/surfaces/capnp/#typed-occurrences).
+Set `bearer_token` on the client for Gate authentication. For a typed service, run [`acid-cat generate capnp`](/docs/reference/cli/) with `--bindings api.bindings.json`. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Gate` in the server and dial options. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `start_call` to request a handle. Set `batch_limit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. Both peers use the same bindings for [compact typed occurrences](/spec/surfaces/capnp/#typed-occurrences).
 
 To negotiate [stateless binary Cap'n Proto payloads](/spec/surfaces/http/#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, set `HttpOptions.capnp_bindings` (and optional `capnp_limits`) on `HttpSurface` and chain `.capnp_bindings(bindings)` (and optional `.capnp_limits(limits)`) on `HttpClient` (under the `capnp` Cargo feature). Both full RPC bindings and `--messages-only` bindings parsed with `Bindings::parse` work.

@@ -92,7 +92,7 @@ function refuseUnknownKeywords(catalog: CatalogDocument, core: string): void {
   ];
   for (const [where, schema] of schemas) {
     const keyword = unknownKeyword(schema);
-    if (keyword !== undefined) throw new GenerateError(`${where}: acid-cat generate --core ${core} cannot check the keyword ${keyword}`);
+    if (keyword !== undefined) throw new GenerateError(`${where}: acid-cat generate ${core} cannot check the keyword ${keyword}`);
   }
 }
 

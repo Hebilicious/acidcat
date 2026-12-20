@@ -7,7 +7,7 @@ sidebar:
 
 An AcidCat application has three parts:
 
-1. A **catalog**: the contract. It lists what the application can do. Write it in any supported language.
+1. A **catalog**: AcidCat's emitted intermediate representation (IR) and build-time contract, stored as canonical `*.acidcat.json`. Always author it in an expressive source (Pkl, a catalog library, or a core's code) so types stay DRY, reusable and statically checked, then emit `acidcatgen/*.acidcat.json`. Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable.
 2. A **core**: it runs the capabilities. Use an official core, or write your own core.
 3. The **surfaces**: the command line, the MCP server, the HTTP API, the WebMCP tools and the typed calls. The core serves them from one declaration.
 
@@ -55,7 +55,7 @@ Run the source to write the JSON. These commands run in [`examples/aircon/catalo
 
 <CatalogWrite />
 
-Each command writes the same `aircon.acidcat.json`. Pkl writes JSON in its own key order, so `acid-cat format --write` puts the file in canonical form. Then check the catalog:
+Each command writes the same `aircon.acidcat.json`. Pkl writes JSON in its own key order, so `acid-cat format write` puts the file in canonical form. Then check the catalog:
 
 <PackageRun command="acid-cat check aircon.acidcat.json" />
 
@@ -827,16 +827,16 @@ The TypeScript surface is for TypeScript code, so the Go core does not serve it.
 
 ## Share the catalog file
 
-The catalog file is the input of the build of each program. One owner writes it: the code of one core, as in step 3, or the source of step 2. With one program in one language, the types of each handler come from the declarations of the core, so you write nothing two times.
+The canonical `*.acidcat.json` file is AcidCat's emitted intermediate representation (IR) and build-time contract. Always author the catalog in one expressive source — the code of one core, as in step 3, or a source in step 2 — and emit `acidcatgen/*.acidcat.json`. Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable. With one program in one language, the types of each handler come from the declarations of the core, so you write nothing two times.
 
-Each other program takes its declarations and its types from the catalog file at build time, with `acid-cat generate`. Its author writes only the handlers. Programs in more than one language share one catalog in this way:
+Each other program takes its declarations and its types from the catalog file at build time, with `acid-cat generate <core>`. Its author writes only the handlers. Put AcidCat-generated files in `acidcatgen/` and add `**/acidcatgen/** linguist-generated=true` to `.gitattributes` so generated files stay visually separate from hand-written source:
 
-<PackageRun command="acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts" />
+<PackageRun command="acid-cat generate ts acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts" />
 
-Use `--core effect` for core-effect, `--core rust --out src/catalog.generated.rs` for core-rust, and `--core go --out catalog/catalog_generated.go` for core-go. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/unit.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/unit.ts) shows one capability:
+Use `generate effect … --out acidcatgen/catalog.ts` for core-effect, `generate rust … --out src/acidcatgen/mod.rs` for core-rust, and `generate go … --out acidcatgen/catalog.go` for core-go. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/unit.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/unit.ts) shows one capability:
 
 ```ts
-import * as catalog from "./catalog.generated.ts";
+import * as catalog from "./acidcatgen/catalog.ts";
 // …
 
 const capability = capabilitiesFor<Context>();

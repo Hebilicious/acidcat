@@ -196,7 +196,7 @@ export function forwardEvent<Context, const Declaration extends ForwardedEvent>(
   });
 }
 
-/** The capabilities and events of a catalog, with no work. `acid-cat generate --core ts` writes them in `declarations`. */
+/** The capabilities and events of a catalog, with no work. `acid-cat generate ts` writes them in `declarations`. */
 export interface Declarations {
   readonly capabilities: readonly ForwardedCapability<never>[];
   readonly events?: readonly ForwardedEvent[] | undefined;

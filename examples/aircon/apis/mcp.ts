@@ -32,7 +32,7 @@ import {
   FanSpeed,
   Mode,
   Status,
-} from "../core-effect/catalog.generated.ts";
+} from "../core-effect/acidcatgen/catalog.ts";
 
 const GetStatus = Tool.make("get_status", {
   description: "Read the power, mode, fan speed, target temperature and room temperature of the air conditioner.",

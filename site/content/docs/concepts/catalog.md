@@ -35,7 +35,7 @@ The members after the top list the targets, the shared types, the capabilities a
 
 <CatalogExample target="mcp" capability="aircon.temperature.set" />
 
-The full catalog of the air conditioner is [`examples/aircon/catalog/aircon.acidcat.json`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/catalog/aircon.acidcat.json).
+The full catalog of the air conditioner is [`examples/aircon/acidcatgen/aircon.acidcat.json`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/acidcatgen/aircon.acidcat.json).
 
 ## The members of a catalog
 
@@ -69,13 +69,13 @@ The catalog is a build-time file. Keep it with the source code, and check it in 
 
 ## Write a source, not JSON
 
-The JSON document is long, and a text editor does not check its rules. Write a source, and let a tool write the JSON:
+Canonical `*.acidcat.json` is AcidCat's emitted intermediate representation (IR) and build-time contract. Always author a catalog in an expressive source so types stay DRY, reusable and statically checked, then emit `acidcatgen/*.acidcat.json`:
 
 - a [Pkl](https://pkl-lang.org) module;
 - a program that uses the catalog library of your language;
 - the code of the application, when a core writes the catalog from it.
 
-Every tool writes the same bytes for the same catalog: the **canonical form**. [Write a catalog](/docs/guides/write-a-catalog/) shows each source.
+Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable (for example, negative JSON test inputs for `acid-cat check`, or an environment with none of the catalog source tools). Every tool writes the same bytes for the same catalog: the **canonical form**. Add `**/acidcatgen/** linguist-generated=true` to `.gitattributes` to keep emitted files separate from hand-written source. [Write a catalog](/docs/guides/write-a-catalog/) shows each source.
 
 ## Read more
 

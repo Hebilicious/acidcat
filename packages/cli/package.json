@@ -53,8 +53,9 @@
   },
   "dependencies": {
     "@acid-cat/catalog": "workspace:*",
+    "@acid-cat/core-effect": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
-    "@effect/platform-node-shared": "catalog:",
+    "@effect/platform-node": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
     "capnp-es": "catalog:",
     "effect": "catalog:",

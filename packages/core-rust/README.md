@@ -183,15 +183,15 @@ To make the catalog equal a catalog file, give each declaration the schemas of t
 When the catalog file has another owner, such as a Pkl module, generate the declarations from the file at build time. The program does not read the file when it runs.
 
 ```sh
-acid-cat generate aircon.acidcat.json --core rust --out src/catalog.generated.rs
+acid-cat generate rust acidcatgen/aircon.acidcat.json --out src/acidcatgen/mod.rs
 ```
 
 The generated module has a Rust type with `serde` for each schema, a function for each capability and each event, `declarations` with all of them for [`App::forward_rest`](#forward-to-a-provider), and `application`. Each function gives the id, the description, the audience, the hints and the schemas of the file through the `*_schema` methods. `application` gives the title, the description, the targets with their options, and each type of `$defs` through `r#type`. The program adds only the handlers, the state sources and the availability:
 
 ```rust,ignore
 #[rustfmt::skip]
-#[path = "catalog.generated.rs"]
-mod catalog;
+mod acidcatgen;
+use acidcatgen as catalog;
 
 let status_get = catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe())
     .run(|(), call| async move { Ok(call.context().status.borrow().clone()) });
@@ -579,7 +579,7 @@ let app = match std::env::var("AIRCON_URL") {
 The default protocol serves any target through the [fixed schema](../../schemas/acidcat.capnp). For a typed service, generate the codec with the schema at build time.
 
 ```sh
-acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings aircon.bindings.json
+acid-cat generate capnp aircon.acidcat.json --out aircon.capnp --bindings aircon.bindings.json
 ```
 
 Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. For Gate, set `ServerOptions.authenticate` and `DialOptions.bearer_token`. Cancel the token at the deadline and await the outcome. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments. Both protocols preserve a negative verdict in the result of `wait`. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `start_call` to request a handle. Set `batch_limit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
@@ -648,7 +648,7 @@ Capabilities exchange large binary data out of band with opaque string handles w
 acid-cat-core = { version = "0.18", default-features = false }
 ```
 
-With `default-features = false`, the crate exposes `App`, `Application`, `Session` (`invoke`, `subscribe`, `open_subscription`, `availability`, `state`, `state_value`, `observe`, `close`), `Provider`, `lazy_provider`, `lazy_provider_with`, `FilterOp`, `Skill`, generated declarations from `acid-cat generate --core rust`, transport-agnostic `http::HttpSurface` (JSON capabilities, capability state snapshots, SSE capability stream and SSE events) with `remote::Handler`, `remote::Refusal`, `remote::request_body` and `remote::sse_message`, and transport-agnostic WebSocket event framing in `http::ws` (`SUBPROTOCOL`, `ACK`, `PING`, `PONG`, `close_codes`, `REFUSAL_CODE_OFFSET`, `CLOSE_REASON_MAX_BYTES`, `is_ws_upgrade`, `selected_subprotocol`, `is_protected_header`, `merge_init_headers`, `parse_client_message`, `parse_server_message`, `SubscribeRequest::subscribe_options`, `subscribed_frame`, `next_frame`, `complete_frame`, `error_frame`, `close_reason`). On `wasm32-unknown-unknown`, `uuid` and `js-sys` generate random event ids and UTC timestamps automatically.
+With `default-features = false`, the crate exposes `App`, `Application`, `Session` (`invoke`, `subscribe`, `open_subscription`, `availability`, `state`, `state_value`, `observe`, `close`), `Provider`, `lazy_provider`, `lazy_provider_with`, `FilterOp`, `Skill`, generated declarations from `acid-cat generate rust`, transport-agnostic `http::HttpSurface` (JSON capabilities, capability state snapshots, SSE capability stream and SSE events) with `remote::Handler`, `remote::Refusal`, `remote::request_body` and `remote::sse_message`, and transport-agnostic WebSocket event framing in `http::ws` (`SUBPROTOCOL`, `ACK`, `PING`, `PONG`, `close_codes`, `REFUSAL_CODE_OFFSET`, `CLOSE_REASON_MAX_BYTES`, `is_ws_upgrade`, `selected_subprotocol`, `is_protected_header`, `merge_init_headers`, `parse_client_message`, `parse_server_message`, `SubscribeRequest::subscribe_options`, `subscribed_frame`, `next_frame`, `complete_frame`, `error_frame`, `close_reason`). On `wasm32-unknown-unknown`, `uuid` and `js-sys` generate random event ids and UTC timestamps automatically.
 
 ## Tests
 

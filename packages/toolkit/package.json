@@ -11,6 +11,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./catalog": "./src/catalog.ts",
     "./generate": "./src/generate/index.ts",
     "./conform": "./src/conform/index.ts",
     "./conform-primitives": "./src/conform-primitives.ts",

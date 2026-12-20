@@ -11,7 +11,7 @@ import type { Catalog } from "../src/index.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const AIRCON_CATALOG = join(REPO_ROOT, "examples/aircon/catalog/aircon.acidcat.json");
+const AIRCON_CATALOG = join(REPO_ROOT, "examples/aircon/acidcatgen/aircon.acidcat.json");
 
 function folderOf(t: TestContext): string {
   const temporary = join(REPO_ROOT, ".tmp");
@@ -220,12 +220,12 @@ function makeMcuCatalog(): Catalog {
   return raw;
 }
 
-test("acid-cat generate --proto emits valid proto3 messages and lockfile for aircon and passes --check", (t) => {
+test("acid-cat generate proto emits valid proto3 messages and lockfile for aircon and passes --check", (t) => {
   const folder = folderOf(t);
   const out = join(folder, "aircon.proto");
   const lock = `${out}.lock.json`;
 
-  const first = runCli("generate", "--proto", AIRCON_CATALOG, "--out", out);
+  const first = runCli("generate", "proto", AIRCON_CATALOG, "--out", out);
   assert.equal(first.status, 0, first.stderr);
   assert.ok(existsSync(out));
   assert.ok(existsSync(lock));
@@ -244,11 +244,8 @@ test("acid-cat generate --proto emits valid proto3 messages and lockfile for air
   assert.match(schema, /message AirconStatusChangedOccurrence \{/u);
   assertProtocCompiles(out);
 
-  const checkRun = runCli("generate", "--proto", AIRCON_CATALOG, "--out", out, "--check");
+  const checkRun = runCli("generate", "proto", AIRCON_CATALOG, "--out", out, "--check");
   assert.equal(checkRun.status, 0, checkRun.stderr);
-
-  const coreRun = runCli("generate", "--core", "proto", AIRCON_CATALOG, "--out", out, "--check");
-  assert.equal(coreRun.status, 0, coreRun.stderr);
 
   const parsedLock = parseProtoLockfile(readFileSync(lock, "utf-8"), lock);
   assert.equal(parsedLock.version, 1);
@@ -257,7 +254,7 @@ test("acid-cat generate --proto emits valid proto3 messages and lockfile for air
   assert.ok(parsedLock.types.Mode?.kind === "enum");
 
   writeFileSync(out, `${schema}\n// drifted\n`);
-  assert.equal(runCli("generate", "--proto", AIRCON_CATALOG, "--out", out, "--check").status, 1);
+  assert.equal(runCli("generate", "proto", AIRCON_CATALOG, "--out", out, "--check").status, 1);
   assert.match(readFileSync(out, "utf-8"), /\/\/ drifted/u);
 });
 
@@ -381,7 +378,7 @@ test("reordering properties preserves field numbers, removals emit reserved, and
   );
 });
 
-test("acid-cat generate --proto --nanopb scopes with --target, derives .options, passes --check, and generates static C structs", (t) => {
+test("acid-cat generate proto --nanopb scopes with --target, derives .options, passes --check, and generates static C structs", (t) => {
   const folder = folderOf(t);
   const catalogPath = join(folder, "focuser.acidcat.json");
   writeFileSync(catalogPath, `${JSON.stringify(makeMcuCatalog(), null, 2)}\n`);
@@ -390,16 +387,17 @@ test("acid-cat generate --proto --nanopb scopes with --target, derives .options,
   const lock = `${out}.lock.json`;
   const options = join(folder, "focuser.options");
 
-  const untargeted = runCli("generate", "--proto", "--nanopb", catalogPath, "--out", out);
+  const untargeted = runCli("generate", "proto", "--nanopb", catalogPath, "--out", out);
   assert.equal(untargeted.status, 1);
-  assert.match(untargeted.stderr, /HostDebugDump\.raw.*maxLength/u);
-  assert.match(untargeted.stderr, /HostDebugDump\.extra.*dynamic JSON/u);
+  assert.equal(untargeted.stderr, "");
+  assert.match(untargeted.stdout, /HostDebugDump\.raw.*maxLength/u);
+  assert.match(untargeted.stdout, /HostDebugDump\.extra.*dynamic JSON/u);
   assert.ok(!existsSync(out));
   assert.ok(!existsSync(options));
 
   const targeted = runCli(
     "generate",
-    "--proto",
+    "proto",
     "--nanopb",
     "--target",
     "mcu",
@@ -448,7 +446,7 @@ test("acid-cat generate --proto --nanopb scopes with --target, derives .options,
 
   const checkOk = runCli(
     "generate",
-    "--proto",
+    "proto",
     "--nanopb",
     "--target",
     "mcu",
@@ -464,7 +462,7 @@ test("acid-cat generate --proto --nanopb scopes with --target, derives .options,
   writeFileSync(options, "# stale\n");
   const checkStale = runCli(
     "generate",
-    "--proto",
+    "proto",
     "--nanopb",
     "--target",
     "mcu",
@@ -523,22 +521,23 @@ test("generateProto --nanopb rejects unbounded strings, unbounded arrays, unboun
   );
 });
 
-test("acid-cat generate rejects invalid --proto and --nanopb flag combinations", (t) => {
+test("acid-cat generate proto rejects invalid flag combinations and bad inputs", (t) => {
   const folder = folderOf(t);
 
-  assert.equal(runCli("generate", AIRCON_CATALOG, "--capnp", "--proto", "--out", join(folder, "a.proto")).status, 1);
-  assert.equal(runCli("generate", AIRCON_CATALOG, "--core", "ts", "--nanopb", "--out", join(folder, "a.ts")).status, 1);
-  assert.equal(runCli("generate", AIRCON_CATALOG, "--core", "ts", "--proto-package", "foo", "--out", join(folder, "a.ts")).status, 1);
-  assert.equal(runCli("generate", AIRCON_CATALOG, "--proto", "--messages-only", "--out", join(folder, "a.proto")).status, 1);
-  assert.equal(runCli("generate", AIRCON_CATALOG, "--proto", "--bindings", join(folder, "b.json"), "--out", join(folder, "a.proto")).status, 1);
-  assert.equal(runCli("generate", AIRCON_CATALOG, "--proto", "--acidcat-import", "/acidcat.capnp", "--out", join(folder, "a.proto")).status, 1);
+  assert.equal(runCli("generate", "ts", AIRCON_CATALOG, "--nanopb", "--out", join(folder, "a.ts")).status, 3);
+  assert.equal(runCli("generate", "ts", AIRCON_CATALOG, "--proto-package", "foo", "--out", join(folder, "a.ts")).status, 3);
+  assert.equal(runCli("generate", "proto", AIRCON_CATALOG, "--messages-only", "--out", join(folder, "a.proto")).status, 3);
+  assert.equal(runCli("generate", "proto", AIRCON_CATALOG, "--bindings", join(folder, "b.json"), "--out", join(folder, "a.proto")).status, 3);
+  assert.equal(runCli("generate", "proto", AIRCON_CATALOG, "--acidcat-import", "/acidcat.capnp", "--out", join(folder, "a.proto")).status, 3);
 
-  const badPkg = runCli("generate", AIRCON_CATALOG, "--proto", "--proto-package", "Bad-Pkg", "--out", join(folder, "a.proto"));
+  const badPkg = runCli("generate", "proto", AIRCON_CATALOG, "--proto-package", "Bad-Pkg", "--out", join(folder, "a.proto"));
   assert.equal(badPkg.status, 1);
-  assert.match(badPkg.stderr, /invalid proto package name/u);
+  assert.equal(badPkg.stderr, "");
+  assert.match(badPkg.stdout, /invalid proto package name/u);
 
-  const collide = runCli("generate", AIRCON_CATALOG, "--proto", "--out", join(folder, "same.proto"), "--lock", join(folder, "same.proto"));
-  assert.equal(collide.status, 1);
+  const collide = runCli("generate", "proto", AIRCON_CATALOG, "--out", join(folder, "same.proto"), "--lock", join(folder, "same.proto"));
+  assert.equal(collide.status, 3);
+  assert.equal(collide.stdout, "");
   assert.match(collide.stderr, /distinct file paths/u);
 });
 

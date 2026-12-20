@@ -25,7 +25,7 @@ export interface Snippet {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const canonical = async (): Promise<string> => {
-  const text = await readFile(join(repository, "examples/aircon/catalog/aircon.acidcat.json"), "utf8");
+  const text = await readFile(join(repository, "examples/aircon/acidcatgen/aircon.acidcat.json"), "utf8");
   const parsed: unknown = JSON.parse(text);
   const capabilities = isRecord(parsed) ? parsed["capabilities"] : undefined;
   const entry = isRecord(capabilities) ? capabilities["aircon.power.set"] : undefined;
@@ -46,7 +46,7 @@ export const canonicalSnippet = async (): Promise<Snippet> => ({
   id: "json",
   label: "JSON",
   language: "json",
-  source: "examples/aircon/catalog/aircon.acidcat.json",
+  source: "examples/aircon/acidcatgen/aircon.acidcat.json",
   code: await canonical(),
 });
 

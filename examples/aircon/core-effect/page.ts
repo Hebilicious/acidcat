@@ -5,7 +5,7 @@ import { Session, WebMcp } from "@acid-cat/core-effect";
 
 import { bindPage } from "../web/controls.ts";
 import { fanSet, firmwareUpdate, modeSet, powerSet, statusGet, temperatureSet, Unit, unitApp, unitLayer } from "./unit.ts";
-import { Status } from "./catalog.generated.ts";
+import { Status } from "./acidcatgen/catalog.ts";
 
 const program = Effect.gen(function* () {
   const unit = yield* Unit;

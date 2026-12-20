@@ -150,6 +150,7 @@ tasks:
       - "src/lib/home-slots.ts"
       - "src/lib/home-page.ts"
       - "src/lib/ecosystem.ts"
+      - "/examples/aircon/acidcatgen/**/*"
       - "/examples/aircon/catalog/**/*"
       - "/packages/core-*/README.md"
       - "src/lib/content-types.ts"

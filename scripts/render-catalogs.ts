@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { canonicalText } from "@acid-cat/catalog";
@@ -8,7 +8,9 @@ import { catalogFiles, pklSources, renderedPath, root } from "./catalogs.ts";
 
 for (const source of pklSources()) {
   const rendered = execFileSync("pkl", ["eval", path.join(root, source)], { encoding: "utf-8" });
-  writeFileSync(path.join(root, renderedPath(source)), canonicalText(JSON.parse(rendered)));
+  const destination = path.join(root, renderedPath(source));
+  mkdirSync(path.dirname(destination), { recursive: true });
+  writeFileSync(destination, canonicalText(JSON.parse(rendered)));
 }
 
 const files = catalogFiles();

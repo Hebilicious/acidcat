@@ -342,7 +342,7 @@ export interface MetadataRenderers {
 export function collectMetadataCalls(id: string, core: string, metadata: JsonObject, render: MetadataRenderers): string[] {
   const calls: string[] = [];
   for (const [key, value] of Object.entries(metadata)) {
-    if (!CAPABILITY_METADATA_MEMBERS.has(key)) throw new GenerateError(`${id}: acid-cat generate --core ${core} cannot write the member ${key}`);
+    if (!CAPABILITY_METADATA_MEMBERS.has(key)) throw new GenerateError(`${id}: acid-cat generate ${core} cannot write the member ${key}`);
     if (key === "views") calls.push(render.views(value));
     if (key === "access") calls.push(render.access(value));
     if (key === "audience" && Array.isArray(value) && value.length > 0) calls.push(render.audience(value.map(String)));

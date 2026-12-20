@@ -38,7 +38,9 @@
     "./Remote": "./src/Remote.ts",
     "./Provider": "./src/Provider.ts",
     "./Cli": "./src/Cli.ts",
+    "./Verdict": "./src/Verdict.ts",
     "./WebMcp": "./src/WebMcp.ts",
+    "./NodeCli": "./src/NodeCli.ts",
     "./NodeServer": "./src/NodeServer.ts",
     "./NodeCapnp": "./src/NodeCapnp.ts",
     "./NodeWebhook": "./src/NodeWebhook.ts",
@@ -99,9 +101,17 @@
         "types": "./dist/Cli.d.ts",
         "default": "./dist/Cli.js"
       },
+      "./Verdict": {
+        "types": "./dist/Verdict.d.ts",
+        "default": "./dist/Verdict.js"
+      },
       "./WebMcp": {
         "types": "./dist/WebMcp.d.ts",
         "default": "./dist/WebMcp.js"
+      },
+      "./NodeCli": {
+        "types": "./dist/NodeCli.d.ts",
+        "default": "./dist/NodeCli.js"
       },
       "./NodeServer": {
         "types": "./dist/NodeServer.d.ts",

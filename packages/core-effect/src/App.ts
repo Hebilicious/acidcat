@@ -153,7 +153,7 @@ export const make = <const Capabilities extends readonly Capability.Any[], const
   readonly skills?: Skills;
 }): App<Services<Capabilities, Events>> => app;
 
-/** The capabilities and events of a catalog, with no work. `acid-cat generate --core effect` writes them in `declarations`. */
+/** The capabilities and events of a catalog, with no work. `acid-cat generate effect` writes them in `declarations`. */
 export interface Declarations {
   readonly capabilities: readonly Capability.Forwarded[];
   readonly events?: readonly Event.Forwarded[] | undefined;

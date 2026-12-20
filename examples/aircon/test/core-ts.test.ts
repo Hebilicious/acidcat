@@ -8,14 +8,14 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
-import airconBindings from "../catalog/aircon.bindings.json" with { type: "json" };
+import airconBindings from "../acidcatgen/aircon.bindings.json" with { type: "json" };
 
 import { check, checkMcpSkills } from "@acid-cat/toolkit";
 import type { Catalog } from "@acid-cat/toolkit";
 
 import { resolveScopes, aircon, bearerToken, fanSet, forwardedTo, output, powerSet, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
-import * as catalog from "../core-ts/catalog.generated.ts";
-import type { Status } from "../core-ts/catalog.generated.ts";
+import * as catalog from "../core-ts/acidcatgen/catalog.ts";
+import type { Status } from "../core-ts/acidcatgen/catalog.ts";
 import { CallFailureError, createSession, httpClient, httpHandler, mcpHandler, renderCatalog, runCli } from "@acid-cat/core-ts";
 import type { HandleOf, Result } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";

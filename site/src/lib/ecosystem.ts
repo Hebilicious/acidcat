@@ -107,7 +107,7 @@ export const catalogLanguages: readonly CatalogLanguage[] = [
     lang: "pkl",
     example: `${catalogDirectory}/aircon.pkl`,
     install: [{ kind: "code", lang: "pkl", code: 'amends "package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@{version}#/Catalog.pkl"' }],
-    write: ["pkl eval aircon.pkl --output-path aircon.acidcat.json", "acid-cat format --write aircon.acidcat.json"],
+    write: ["pkl eval aircon.pkl --output-path aircon.acidcat.json", "acid-cat format write aircon.acidcat.json"],
   },
 ];
 

@@ -38,7 +38,7 @@ The deployment chooses a base URL. All paths are relative to it.
 
 ## Binary Cap'n Proto payloads
 
-A deployment MAY configure generated Cap'n Proto codec bindings (`acid-cat generate --capnp --bindings`, with or without `--messages-only`) on the HTTP surface to negotiate stateless binary Cap'n Proto payloads on `POST {base}/capabilities/{id}` over HTTP/1.1 or HTTP/2 without Cap'n Proto RPC or Gate sessions.
+A deployment MAY configure generated Cap'n Proto codec bindings (`acid-cat generate capnp --bindings`, with or without `--messages-only`) on the HTTP surface to negotiate stateless binary Cap'n Proto payloads on `POST {base}/capabilities/{id}` over HTTP/1.1 or HTTP/2 without Cap'n Proto RPC or Gate sessions.
 
 - **Media type.** The media type is `application/capnp`. Parameters after `;` are ignored when matching `Content-Type` and `Accept`. All other HTTP routes (including `POST {base}/events/{id}`, `GET {base}/capabilities`, `GET {base}/capabilities/{id}/state`, `GET {base}/capabilities/stream`, `GET {base}/events`, and `GET {base}/catalog`) keep their JSON or SSE media types.
 - **Negotiation (`Content-Type` and `Accept`).** Request and response formats negotiate independently on `POST {base}/capabilities/{id}` (both `application/capnp` and mixed JSON/Cap'n Proto requests and responses are allowed):

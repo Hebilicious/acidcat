@@ -111,3 +111,4 @@ writeFileSync(path.join(project, "exports.ts"), exportsFile);
 run(path.join(root, "node_modules", ".bin", "tsc"), ["-p", "."]);
 run("node", ["main.ts"]);
 run(path.join(project, "node_modules", ".bin", "acid-cat"), ["--version"]);
+run(path.join(project, "node_modules", ".bin", "acid-cat"), ["check", "--help"]);

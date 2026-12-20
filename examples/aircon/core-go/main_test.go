@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hebilicious/acidcat/examples/aircon/core-go/catalog"
+	"github.com/Hebilicious/acidcat/examples/aircon/core-go/acidcatgen"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
@@ -42,12 +42,12 @@ func airconDir(t *testing.T) string {
 
 func TestCatalogMatchesPklByteForByte(t *testing.T) {
 	app, _ := buildAircon()
-	want, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.acidcat.json"))
+	want, err := os.ReadFile(filepath.Join(airconDir(t), "acidcatgen", "aircon.acidcat.json"))
 	if err != nil {
 		t.Fatalf("read catalog: %v", err)
 	}
 	if app.RenderCatalog() != string(want) {
-		t.Fatalf("rendered catalog does not match catalog/aircon.acidcat.json")
+		t.Fatalf("rendered catalog does not match acidcatgen/aircon.acidcat.json")
 	}
 }
 
@@ -63,7 +63,7 @@ func TestMCPSkillChecks(t *testing.T) {
 	}
 	defer served.Close()
 
-	catalogBytes, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.acidcat.json"))
+	catalogBytes, err := os.ReadFile(filepath.Join(airconDir(t), "acidcatgen", "aircon.acidcat.json"))
 	if err != nil {
 		t.Fatalf("read catalog: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestCLIAliasesAndHumanOutput(t *testing.T) {
 }
 
 func TestAirconCapnpSurface(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.bindings.json"))
+	data, err := os.ReadFile(filepath.Join(airconDir(t), "acidcatgen", "aircon.bindings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 	var sub *capnpapi.Subscription
 	var cf *acidcat.CallFailure
 	if bindings != nil {
-		sub, cf = capnpapi.SubscribeAs[catalog.Status](t.Context(), client, "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+		sub, cf = capnpapi.SubscribeAs[acidcatgen.Status](t.Context(), client, "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
 	} else {
 		sub, cf = client.Subscribe(context.Background(), "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
 	}
@@ -376,7 +376,7 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 		t.Fatal("missing status event")
 	}
 	if bindings != nil {
-		status := occ.Data.(*catalog.Status)
+		status := occ.Data.(*acidcatgen.Status)
 		if !status.Power || *status != unit.status.Get() {
 			t.Fatalf("wrong typed status event: %+v", status)
 		}
@@ -384,7 +384,7 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 		t.Fatalf("expected power=true occurrence, got ok=%v occ=%+v", ok, occ)
 	}
 
-	var status catalog.Status
+	var status acidcatgen.Status
 	read := client.InvokeInto(t.Context(), "aircon.status.get", nil, &status)
 	if read.Kind != acidcat.OutcomeValue || status != unit.status.Get() {
 		t.Fatalf("typed status: %+v (%+v)", status, read)
@@ -396,7 +396,7 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 }
 
 func TestAirconSinglePortTLSALPN(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.bindings.json"))
+	data, err := os.ReadFile(filepath.Join(airconDir(t), "acidcatgen", "aircon.bindings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestAirconSinglePortTLSALPN(t *testing.T) {
 		t.Fatalf("expected HTTP/2 200, got %d %s", resp.StatusCode, resp.Proto)
 	}
 	var body struct {
-		Value catalog.Status `json:"value"`
+		Value acidcatgen.Status `json:"value"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode HTTP/2 body: %v", err)

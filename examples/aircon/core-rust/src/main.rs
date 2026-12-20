@@ -12,8 +12,8 @@ use serde_json::json;
 use tokio::sync::{broadcast, watch};
 
 #[rustfmt::skip]
-#[path = "catalog.generated.rs"]
-mod catalog;
+mod acidcatgen;
+use acidcatgen as catalog;
 
 use catalog::{
     AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, AirconDiagnosticsCaptureOutput,
@@ -178,7 +178,7 @@ fn serving(app: App<Unit>) -> App<Unit> {
                             attachments: Some(HttpAttachments::new(store.clone())),
                             capnp_bindings: Some(
                                 capnp::Bindings::parse(
-                                    include_str!("../../catalog/aircon.bindings.json"),
+                                    include_str!("../../acidcatgen/aircon.bindings.json"),
                                     "api",
                                 )
                                 .expect("valid aircon bindings"),
@@ -675,7 +675,7 @@ mod tests {
     fn the_program_writes_the_catalog_of_the_pkl_module_byte_for_byte() {
         assert_eq!(
             aircon().0.render_catalog(),
-            include_str!("../../catalog/aircon.acidcat.json")
+            include_str!("../../acidcatgen/aircon.acidcat.json")
         );
     }
 
@@ -710,7 +710,7 @@ mod tests {
         let output = tokio::task::spawn_blocking(move || {
             std::process::Command::new("node")
                 .args(["test-support/check-mcp-skills.ts", &url])
-                .arg(include_str!("../../catalog/aircon.acidcat.json"))
+                .arg(include_str!("../../acidcatgen/aircon.acidcat.json"))
                 .args(["mcp", "aircon"])
                 .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
                 .output()
@@ -975,7 +975,7 @@ mod tests {
     async fn aircon_serves_api_over_capnp_with_state_and_status_changed_events() {
         use acid_cat_core::capnp::{DialOptions, ServeOptions, Server, ServerOptions, dial, serve};
         let bindings = acid_cat_core::capnp::Bindings::parse(
-            include_str!("../../catalog/aircon.bindings.json"),
+            include_str!("../../acidcatgen/aircon.bindings.json"),
             "api",
         )
         .expect("generated bindings");
@@ -1204,8 +1204,9 @@ mod tests {
 
         let (app, _) = aircon();
         let unit = Arc::new(Unit::default());
-        let bindings = Bindings::parse(include_str!("../../catalog/aircon.bindings.json"), "api")
-            .expect("bindings");
+        let bindings =
+            Bindings::parse(include_str!("../../acidcatgen/aircon.bindings.json"), "api")
+                .expect("bindings");
         let http_surface = Arc::new(HttpSurface::new(
             app.clone(),
             unit.clone(),

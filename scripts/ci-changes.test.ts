@@ -55,6 +55,17 @@ test("single-language core changes run only affected jobs", () => {
     core_go: true,
     examples: true,
   });
+  assert.deepEqual(decide(["packages/core-effect/src/Cli.ts"]), {
+    ...allFalse,
+    npm: true,
+    cli_generate: true,
+    core_suite_self: true,
+    core_ts: true,
+    core_effect: true,
+    core_rust: true,
+    core_go: true,
+    examples: true,
+  });
 });
 
 test("package manifests, core READMEs and test-support match all moon inputs", () => {

@@ -61,7 +61,7 @@ const RULES = [
   [/^packages\/catalog\/go\//u, ["cli_generate", "core_go", "examples", "site", "site_browsers"]],
   [/^packages\/core-rust\//u, ["cli_generate", "core_rust", "rust_packaging", "examples"]],
   [/^packages\/core-go\//u, ["cli_generate", "core_go", "examples"]],
-  [/^packages\/core-effect\//u, ["npm", "cli_generate", "core_effect", "examples"]],
+  [/^packages\/core-effect\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
   [/^packages\/core-ts\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "examples", "site", "site_browsers"]],
   [/^packages\/core-suite\//u, ["cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go"]],
   [/^packages\/toolkit\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],

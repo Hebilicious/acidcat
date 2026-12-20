@@ -12,7 +12,7 @@ import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { Unit } from "../core-ts/aircon.ts";
 import { assertApiMountAndOrigin, assertCredentialHeaders, cors, FOREIGN_ORIGIN } from "./origin.ts";
 import { READINGS } from "./server.ts";
-import type { Status } from "../core-ts/catalog.generated.ts";
+import type { Status } from "../core-ts/acidcatgen/catalog.ts";
 import { capnwebApi, capnwebWebSocket } from "../apis/capnweb.ts";
 import type { AirconApi } from "../apis/capnweb.ts";
 import { until } from "../../../test-support/until.ts";

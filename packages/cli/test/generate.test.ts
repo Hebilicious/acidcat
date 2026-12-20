@@ -20,7 +20,7 @@ function folderOf(t: TestContext) {
 }
 
 const generate = (file: string, core: string, out: string, ...flags: string[]) =>
-  spawnSync(process.execPath, [bundledProgram("src/main.ts"), "generate", file, "--core", core, "--out", out, ...flags], { encoding: "utf-8" });
+  spawnSync(process.execPath, [bundledProgram("src/main.ts"), "generate", core, file, "--out", out, ...flags], { encoding: "utf-8" });
 
 const filter = (field: string, values: object) => ({
   properties: { field: { const: field }, op: { enum: ["=", "!="] }, values: { items: values, minItems: 1, type: "array" } },
@@ -81,7 +81,8 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   writeFileSync(out, "stale");
   const stale = generate(file, "effect", out, "--check");
   assert.equal(stale.status, 1);
-  assert.match(stale.stderr, /stale/u);
+  assert.equal(stale.stderr, "");
+  assert.match(stale.stdout, /stale/u);
   assert.equal(readFileSync(out, "utf-8"), "stale");
 });
 
@@ -125,7 +126,7 @@ const KEYWORD_CASES = {
   else: { property: CONDITIONAL, value: true },
 };
 
-test("generate --core ts and --core effect write a check for each keyword that they support, and a session of each core rejects a value that breaks it", (t) => {
+test("generate ts and generate effect write a check for each keyword that they support, and a session of each core rejects a value that breaks it", (t) => {
   const { folder, file, out } = folderOf(t);
   const properties = Object.fromEntries(Object.entries(KEYWORD_CASES).map(([keyword, { property }]) => [keyword, property]));
   writeFileSync(file, JSON.stringify({
@@ -153,6 +154,13 @@ test("generate --core ts and --core effect write a check for each keyword that t
   assert.equal(rust.status, 0, rust.stderr);
   const go = generate(file, "go", join(folder, "catalog.go"));
   assert.equal(go.status, 0, go.stderr);
+  assert.match(readFileSync(join(folder, "catalog.go"), "utf-8"), /^package catalog$/mu);
+  const goNamed = generate(file, "go", join(folder, "acidcatgen", "catalog.go"));
+  assert.equal(goNamed.status, 0, goNamed.stderr);
+  assert.match(readFileSync(join(folder, "acidcatgen", "catalog.go"), "utf-8"), /^package acidcatgen$/mu);
+  const goKeywordDir = generate(file, "go", join(folder, "func", "catalog.go"));
+  assert.equal(goKeywordDir.status, 0, goKeywordDir.stderr);
+  assert.match(readFileSync(join(folder, "func", "catalog.go"), "utf-8"), /^package catalog$/mu);
   const cases = JSON.stringify(Object.entries(KEYWORD_CASES).map(([keyword, { value, ...rest }]) => ({ keyword, value, at: "at" in rest ? rest.at : keyword })));
 
   const effect = join(folder, "effect.ts");
@@ -198,7 +206,7 @@ for (const { keyword, value, at } of cases) {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core ts and --core effect write a file that passes the strict type check for each form of schema and declaration", (t) => {
+test("generate ts and generate effect write a file that passes the strict type check for each form of schema and declaration", (t) => {
   const { folder, file } = folderOf(t);
   const closed = (properties: object, required: readonly string[]) => ({ type: "object", properties, required, additionalProperties: false });
   writeFileSync(file, JSON.stringify({
@@ -273,7 +281,8 @@ test("generate refuses the same keywords for each core, names the keyword and th
   for (const core of ["ts", "effect", "rust", "go"]) {
     const result = generate(file, core, out);
     assert.equal(result.status, 1, core);
-    assert.match(result.stderr, new RegExp(`store\\.save input: acid-cat generate --core ${core} cannot check the keyword unevaluatedItems`, "u"));
+    assert.equal(result.stderr, "", core);
+    assert.match(result.stdout, new RegExp(`store\\.save input: acid-cat generate ${core} cannot check the keyword unevaluatedItems`, "u"));
     assert.equal(existsSync(out), false, core);
   }
 });
@@ -307,7 +316,7 @@ tokio-util = "0.7"
   });
 }
 
-test("generate --core rust gives a schema with no Rust form the type serde_json::Value, and core-rust still rejects a value that breaks it", (t) => {
+test("generate rust gives a schema with no Rust form the type serde_json::Value, and core-rust still rejects a value that breaks it", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "src", "catalog.rs");
   mkdirSync(join(folder, "src"));
@@ -359,7 +368,7 @@ async fn main() {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core rust types the filters of where as an enum tagged by field, with the typed op and values of each field, and a valid name for each field", (t) => {
+test("generate rust types the filters of where as an enum tagged by field, with the typed op and values of each field, and a valid name for each field", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "src", "catalog.rs");
   mkdirSync(join(folder, "src"));
@@ -431,7 +440,7 @@ async fn main() {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core ts and --core effect type the filters of where as a union by field, with the type of the values of each field", (t) => {
+test("generate ts and generate effect type the filters of where as a union by field, with the type of the values of each field", (t) => {
   const { folder, file } = folderOf(t);
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
@@ -478,7 +487,7 @@ assert.ok("issues" in RoomsCountInput["~standard"].validate({ where: [{ field: "
   assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
 });
 
-test("generate --core rust leaves out the _tag property of a failure schema, inline and through $defs, gives each empty failure type its own struct, and the failures keep their _tag", (t) => {
+test("generate rust leaves out the _tag property of a failure schema, inline and through $defs, gives each empty failure type its own struct, and the failures keep their _tag", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "src", "catalog.rs");
   mkdirSync(join(folder, "src"));
@@ -558,7 +567,7 @@ replace (
   return spawnSync("go", ["run", "-mod=mod", "."], { cwd: folder, encoding: "utf-8" });
 }
 
-test("generate --core go gives a schema with no Go form the type any, passes gofmt, and core-go still rejects a value that breaks it", (t) => {
+test("generate go gives a schema with no Go form the type any, passes gofmt, and core-go still rejects a value that breaks it", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "catalog", "catalog_generated.go");
   mkdirSync(join(folder, "catalog"));
@@ -625,7 +634,7 @@ func main() {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core go types the filters of where and leaves out _tag on failures while keeping _tag on the wire", (t) => {
+test("generate go types the filters of where and leaves out _tag on failures while keeping _tag on the wire", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "catalog", "catalog_generated.go");
   mkdirSync(join(folder, "catalog"));
@@ -808,7 +817,7 @@ test("generate handles closed failure schemas both declaring and omitting _tag c
       },
     },
   }));
-  assert.equal(spawnSync(process.execPath, [bundledProgram("src/main.ts"), "format", "--write", file], { encoding: "utf-8" }).status, 0);
+  assert.equal(spawnSync(process.execPath, [bundledProgram("src/main.ts"), "format", "write", file], { encoding: "utf-8" }).status, 0);
   const canonical = readFileSync(file, "utf-8");
 
   const tsOut = join(folder, "ts.ts");
@@ -1305,7 +1314,8 @@ test("generate --target filters capabilities, events, targets and $defs across a
 
   const missingTarget = generate(file, "ts", join(folder, "ghost.ts"), "--target", "ghost");
   assert.equal(missingTarget.status, 1);
-  assert.match(missingTarget.stderr, /there is no target ghost/u);
+  assert.equal(missingTarget.stderr, "");
+  assert.match(missingTarget.stdout, /there is no target ghost/u);
   assert.equal(existsSync(join(folder, "ghost.ts")), false);
 
   for (const core of ["ts", "effect", "rust", "go"] as const) {
@@ -1381,7 +1391,8 @@ test("generate --out creates missing parent directories and reports write errors
   const checked = generate(file, "ts", missingCheckOut, "--check");
   assert.equal(checked.status, 1);
   assert.equal(existsSync(missingCheckDir), false);
-  assert.doesNotMatch(checked.stderr, /PlatformError|at file:\/\//u);
+  assert.equal(checked.stderr, "");
+  assert.doesNotMatch(checked.stdout, /PlatformError|at file:\/\//u);
 
   const nestedOut = join(folder, "deep", "nested", "dir", "catalog.generated.ts");
   const written = generate(file, "ts", nestedOut);
@@ -1393,8 +1404,9 @@ test("generate --out creates missing parent directories and reports write errors
   mkdirSync(existingDir);
   const failed = generate(file, "ts", existingDir);
   assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /the file cannot be written/u);
-  assert.doesNotMatch(failed.stderr, /PlatformError|at file:\/\//u);
+  assert.equal(failed.stderr, "");
+  assert.match(failed.stdout, /the file cannot be written/u);
+  assert.doesNotMatch(failed.stdout, /PlatformError|at file:\/\//u);
 });
 
 test("generate preserves typed structs for constraint-only objects and falls back safely when constraints introduce undeclared properties", (t) => {
@@ -1563,7 +1575,7 @@ func main() {
   }
 });
 
-test("generate --core effect auto-fills _tag on failure .make() for plain, empty, checked, and checkedFailure schemas while requiring _tag on decode", (t) => {
+test("generate effect auto-fills _tag on failure .make() for plain, empty, checked, and checkedFailure schemas while requiring _tag on decode", (t) => {
   const { folder, file } = folderOf(t);
   const closed = (properties: object, required: readonly string[]) => ({ type: "object", properties, required, additionalProperties: false });
   writeFileSync(file, JSON.stringify({
@@ -1590,7 +1602,7 @@ test("generate --core effect auto-fills _tag on failure .make() for plain, empty
       },
     },
   }));
-  assert.equal(spawnSync(process.execPath, [bundledProgram("src/main.ts"), "format", "--write", file], { encoding: "utf-8" }).status, 0);
+  assert.equal(spawnSync(process.execPath, [bundledProgram("src/main.ts"), "format", "write", file], { encoding: "utf-8" }).status, 0);
   const canonical = readFileSync(file, "utf-8");
 
   const effectOut = join(folder, "effect.ts");

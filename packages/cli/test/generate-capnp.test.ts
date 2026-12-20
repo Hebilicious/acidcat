@@ -11,7 +11,7 @@ import type { Catalog } from "../src/index.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const AIRCON_CATALOG = join(REPO_ROOT, "examples/aircon/catalog/aircon.acidcat.json");
+const AIRCON_CATALOG = join(REPO_ROOT, "examples/aircon/acidcatgen/aircon.acidcat.json");
 const SCHEMAS_DIR = join(REPO_ROOT, "schemas");
 
 function folderOf(t: TestContext): string {
@@ -37,18 +37,18 @@ function assertCapnpCompiles(file: string, includeDir?: string): void {
 const runCli = (...args: string[]) =>
   spawnSync(process.execPath, [bundledProgram("src/main.ts"), ...args], { encoding: "utf-8" });
 
-test("acid-cat generate --capnp emits a valid aircon schema and lockfile that passes capnp compile and --check", (t) => {
+test("acid-cat generate capnp emits a valid aircon schema and lockfile that passes capnp compile and --check", (t) => {
   const folder = folderOf(t);
   const out = join(folder, "aircon.capnp");
   const lock = `${out}.lock.json`;
 
-  const first = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", out);
+  const first = runCli("generate", "capnp", AIRCON_CATALOG, "--out", out);
   assert.equal(first.status, 0, first.stderr);
   assert.ok(existsSync(out));
   assert.ok(existsSync(lock));
   assertCapnpCompiles(out);
 
-  const checkRun = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", out, "--check");
+  const checkRun = runCli("generate", "capnp", AIRCON_CATALOG, "--out", out, "--check");
   assert.equal(checkRun.status, 0, checkRun.stderr);
 
   const parsedLock = parseCapnpLockfile(readFileSync(lock, "utf-8"), lock);
@@ -58,7 +58,7 @@ test("acid-cat generate --capnp emits a valid aircon schema and lockfile that pa
   assert.ok(parsedLock.types.ApiService !== undefined);
 
   const importedOut = join(folder, "aircon-imported.capnp");
-  const importedRun = runCli("generate", "--core", "capnp", AIRCON_CATALOG, "--out", importedOut, "--acidcat-import", "/acidcat.capnp");
+  const importedRun = runCli("generate", "capnp", AIRCON_CATALOG, "--out", importedOut, "--acidcat-import", "/acidcat.capnp");
   assert.equal(importedRun.status, 0, importedRun.stderr);
   assertCapnpCompiles(importedOut, SCHEMAS_DIR);
 });
@@ -67,7 +67,7 @@ test("typed bindings retain catalog keys, locked ordinals and compiler offsets, 
   if (!hasCapnpCompiler()) return t.skip("capnp compiler required");
   const folder = folderOf(t);
   const bindings = join(folder, "api.json");
-  const args = ["generate", AIRCON_CATALOG, "--target", "api", "--capnp", "--out", join(folder, "api.capnp"), "--bindings", bindings];
+  const args = ["generate", "capnp", AIRCON_CATALOG, "--target", "api", "--out", join(folder, "api.capnp"), "--bindings", bindings];
   const result = runCli(...args);
   assert.equal(result.status, 0, result.stderr);
   const source = readFileSync(bindings, "utf8");
@@ -341,17 +341,17 @@ test("maps recursive JSONValue, NonFiniteNumber, additionalProperties maps, null
   assertCapnpCompiles(schemaPath);
 });
 
-test("acid-cat generate --capnp --messages-only emits structs and enums without RPC interfaces, scopes with --target, and shares lockfiles cleanly", (t) => {
+test("acid-cat generate capnp --messages-only emits structs and enums without RPC interfaces, scopes with --target, and shares lockfiles cleanly", (t) => {
   const folder = folderOf(t);
   const fullOut = join(folder, "aircon-full.capnp");
   const sharedLock = join(folder, "aircon.capnp.lock.json");
   const messagesOut = join(folder, "aircon-messages.capnp");
 
-  const fullRun = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", fullOut, "--lock", sharedLock);
+  const fullRun = runCli("generate", "capnp", AIRCON_CATALOG, "--out", fullOut, "--lock", sharedLock);
   assert.equal(fullRun.status, 0, fullRun.stderr);
   const fullLockBefore = readFileSync(sharedLock, "utf-8");
 
-  const msgRun = runCli("generate", "--capnp", "--messages-only", AIRCON_CATALOG, "--out", messagesOut, "--lock", sharedLock);
+  const msgRun = runCli("generate", "capnp", "--messages-only", AIRCON_CATALOG, "--out", messagesOut, "--lock", sharedLock);
   assert.equal(msgRun.status, 0, msgRun.stderr);
   const msgSchema = readFileSync(messagesOut, "utf-8");
   assert.doesNotMatch(msgSchema, /^\s*interface\s+/mu);
@@ -365,13 +365,13 @@ test("acid-cat generate --capnp --messages-only emits structs and enums without 
   assertCapnpCompiles(messagesOut);
 
   assert.equal(readFileSync(sharedLock, "utf-8"), fullLockBefore, "shared lockfile must remain byte-for-byte identical");
-  const checkMsg = runCli("generate", "--capnp", "--messages-only", AIRCON_CATALOG, "--out", messagesOut, "--lock", sharedLock, "--check");
+  const checkMsg = runCli("generate", "capnp", "--messages-only", AIRCON_CATALOG, "--out", messagesOut, "--lock", sharedLock, "--check");
   assert.equal(checkMsg.status, 0, checkMsg.stderr);
-  const checkFull = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", fullOut, "--lock", sharedLock, "--check");
+  const checkFull = runCli("generate", "capnp", AIRCON_CATALOG, "--out", fullOut, "--lock", sharedLock, "--check");
   assert.equal(checkFull.status, 0, checkFull.stderr);
 
   const scopedOut = join(folder, "taskbar-messages.capnp");
-  const scopedRun = runCli("generate", "--capnp", "--messages-only", "--target", "taskbar", AIRCON_CATALOG, "--out", scopedOut, "--lock", sharedLock);
+  const scopedRun = runCli("generate", "capnp", "--messages-only", "--target", "taskbar", AIRCON_CATALOG, "--out", scopedOut, "--lock", sharedLock);
   assert.equal(scopedRun.status, 0, scopedRun.stderr);
   const scopedSchema = readFileSync(scopedOut, "utf-8");
   assert.doesNotMatch(scopedSchema, /^\s*interface\s+/mu);
@@ -388,21 +388,28 @@ test("acid-cat generate --capnp --messages-only emits structs and enums without 
   assert.ok(powerInputId && scopedSchema.includes(`struct AirconPowerSetInput @${powerInputId}`));
 });
 
-test("acid-cat generate --capnp --messages-only supports --bindings and rejects invalid flag combinations", (t) => {
+test("acid-cat generate capnp --messages-only supports --bindings and rejects invalid flag combinations with exit code 3", (t) => {
   const folder = folderOf(t);
 
-  const wrongCore = runCli("generate", AIRCON_CATALOG, "--core", "ts", "--messages-only", "--out", join(folder, "out.ts"));
-  assert.equal(wrongCore.status, 1);
-  assert.match(wrongCore.stderr, /--messages-only requires --capnp/u);
+  const wrongCore = runCli("generate", "ts", AIRCON_CATALOG, "--messages-only", "--out", join(folder, "out.ts"));
+  assert.equal(wrongCore.status, 3);
+  assert.equal(wrongCore.stdout, "");
+  assert.match(wrongCore.stderr, /--messages-only/u);
 
-  const withImport = runCli("generate", AIRCON_CATALOG, "--capnp", "--messages-only", "--acidcat-import", "/acidcat.capnp", "--out", join(folder, "bad.capnp"));
-  assert.equal(withImport.status, 1);
-  assert.match(withImport.stderr, /--acidcat-import/u);
+  const withImport = runCli("generate", "capnp", AIRCON_CATALOG, "--messages-only", "--acidcat-import", "/acidcat.capnp", "--out", join(folder, "bad.capnp"));
+  assert.equal(withImport.status, 3);
+  assert.equal(withImport.stdout, "");
+  assert.match(withImport.stderr, /invalid-input/u);
+
+  const bindingsWithImport = runCli("generate", "capnp", AIRCON_CATALOG, "--bindings", join(folder, "bad.json"), "--acidcat-import", "/acidcat.capnp", "--out", join(folder, "bad.capnp"));
+  assert.equal(bindingsWithImport.status, 3);
+  assert.equal(bindingsWithImport.stdout, "");
+  assert.match(bindingsWithImport.stderr, /invalid-input/u);
 
   if (!hasCapnpCompiler()) return;
   const out = join(folder, "api-messages.capnp");
   const bindings = join(folder, "api-messages.bindings.json");
-  const args = ["generate", AIRCON_CATALOG, "--capnp", "--messages-only", "--target", "api", "--out", out, "--bindings", bindings];
+  const args = ["generate", "capnp", AIRCON_CATALOG, "--messages-only", "--target", "api", "--out", out, "--bindings", bindings];
   const res = runCli(...args);
   assert.equal(res.status, 0, res.stderr);
   const parsed: unknown = JSON.parse(readFileSync(bindings, "utf-8"));

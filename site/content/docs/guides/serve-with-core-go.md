@@ -131,7 +131,7 @@ On cancellation, the core cancels `ctx`. Wait on `ctx.Done()` to stop work and r
 ```go title="main_test.go"
 func TestCatalogMatchesPklByteForByte(t *testing.T) {
 	app, _ := buildAircon()
-	want, err := os.ReadFile(filepath.Join("..", "catalog", "aircon.acidcat.json"))
+	want, err := os.ReadFile(filepath.Join("..", "acidcatgen", "aircon.acidcat.json"))
 	if err != nil {
 		t.Fatalf("read pkl catalog: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestCatalogMatchesPklByteForByte(t *testing.T) {
 }
 ```
 
-When the catalog file has another owner, such as a Pkl module, generate the declarations from the file with `acid-cat generate catalog.acidcat.json --core go --out catalog/catalog_generated.go`. The generated package `catalog` has a Go type for each schema, a constructor for each capability and each event, `Declarations[C]()`, and `Application[C]()`, which returns the `*acidcat.AppBuilder[C]` with its targets and types. The program adds the handlers, the state sources and the availability, then adds each capability and event to the builder. The air conditioner does this: its catalog equals the Pkl catalog byte for byte. See the [README of core-go](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/README.md#generate-from-a-catalog-file).
+When the catalog file has another owner, such as a Pkl module, generate the declarations from the file with `acid-cat generate go acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.go`. The generated package (`acidcatgen`, matching the output directory, or `catalog` by default) has a Go type for each schema, a constructor for each capability and each event, `Declarations[C]()`, and `Application[C]()`, which returns the `*acidcat.AppBuilder[C]` with its targets and types. The program adds the handlers, the state sources and the availability, then adds each capability and event to the builder. The air conditioner does this: its catalog equals the Pkl catalog byte for byte. See the [README of core-go](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/README.md#generate-from-a-catalog-file).
 
 ## Serve each surface
 
@@ -215,22 +215,22 @@ A program can also run some capabilities and events itself, and [forward](/spec/
 
 ```go
 func buildForwarded(provider acidcat.Provider) *acidcat.Application[*Unit] {
-	b := withAirconSkill(catalog.Application[*Unit]()).
-		Capability(catalog.AirconStatusExport[*Unit]().Run(
-			func(ctx context.Context, in catalog.AirconStatusExportInput, call *acidcat.Call[*Unit, catalog.AirconStatusExportFailure]) (acidcat.NoOutput, error) {
+	b := withAirconSkill(acidcatgen.Application[*Unit]()).
+		Capability(acidcatgen.AirconStatusExport[*Unit]().Run(
+			func(ctx context.Context, in acidcatgen.AirconStatusExportInput, call *acidcat.Call[*Unit, acidcatgen.AirconStatusExportFailure]) (acidcat.NoOutput, error) {
 				outcome := provider.Invoke(ctx, "aircon.status.get", map[string]any{})
 				switch outcome.Kind {
 				case acidcat.OutcomeValue:
 					return writeExport(in.Path, outcome.Value)
 				case acidcat.OutcomeFailure:
-					return acidcat.NoOutput{}, call.Fail(catalog.AirconStatusExportFailureOffline{})
+					return acidcat.NoOutput{}, call.Fail(acidcatgen.AirconStatusExportFailureOffline{})
 				default:
 					return acidcat.NoOutput{}, call.FailCall(outcome.CallFailure.Kind, outcome.CallFailure.Message)
 				}
 			},
 		))
 	addServing(b)
-	b.ForwardRest(catalog.Declarations[*Unit](), func(_ *Unit) acidcat.Provider { return provider })
+	b.ForwardRest(acidcatgen.Declarations[*Unit](), func(_ *Unit) acidcat.Provider { return provider })
 	app, err := b.Build()
 	if err != nil {
 		panic(fmt.Sprintf("the air conditioner does not conform: %v", err))
@@ -252,7 +252,7 @@ go -C core-go run . -- --off
 
 On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `Zstd: true` for stateless compression with word prediction on large messages. Use `ZstdStream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](/spec/surfaces/capnp/#zstandard-framing).
 
-Set `BearerToken` on the client for Gate authentication. For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `StartCall` to request a handle. Use `client.InvokeInto(ctx, id, input, &result)` for a Go result. Use `capnpapi.SubscribeAs[Payload](ctx, client, id, input, options)` for a matching event struct. Each occurrence carries a `*Payload` in `Data`. The bindings decode matching structs and slices of records directly. Set `BatchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. Both peers use the same bindings for [compact typed occurrences](/spec/surfaces/capnp/#typed-occurrences).
+Set `BearerToken` on the client for Gate authentication. For a typed service, run [`acid-cat generate capnp`](/docs/reference/cli/) with `--bindings api.bindings.json`. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `StartCall` to request a handle. Use `client.InvokeInto(ctx, id, input, &result)` for a Go result. Use `capnpapi.SubscribeAs[Payload](ctx, client, id, input, options)` for a matching event struct. Each occurrence carries a `*Payload` in `Data`. The bindings decode matching structs and slices of records directly. Set `BatchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. Both peers use the same bindings for [compact typed occurrences](/spec/surfaces/capnp/#typed-occurrences).
 
 Package `github.com/Hebilicious/acidcat/packages/core-go/capnpapi` serves and dials the binary [Cap'n Proto surface](/spec/surfaces/capnp/) in pure Go (`capnpapi.Serve`, `capnpapi.ServeListener`, `(*capnpapi.Server).ServeConn`, `capnpapi.ServeTLSALPN`, `capnpapi.Dial`) over TCP, TLS 1.3 (ALPN `acidcat-capnp`, including single-port HTTP/2 + HTTP/1.1 + Cap'n Proto multiplexing), Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
 

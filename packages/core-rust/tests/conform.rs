@@ -268,12 +268,12 @@ fn through_capnp() {
         (&["serve-capnp", "--buffer-limit", "4"], &[], 19),
         (
             &["serve-capnp", "--buffer-limit", "4", "--zstd"],
-            &["--capnp-zstd"],
+            &["--capnp-compression", "zstd"],
             21,
         ),
         (
             &["serve-capnp", "--buffer-limit", "4", "--zstd-stream"],
-            &["--capnp-zstd-stream"],
+            &["--capnp-compression", "zstd-stream"],
             21,
         ),
     ];
