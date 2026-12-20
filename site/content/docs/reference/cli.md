@@ -11,7 +11,7 @@ The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks cat
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>
 acid-cat format [--write] <catalog.json ...>
-acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp | --capnp) --out <file> [--lock <file>] [--messages-only] [--bindings <file>] [--target <name> ...] [--check]
+acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp|proto | --capnp | --proto) [--out <file>] [--lock <file>] [--messages-only] [--bindings <file>] [--proto-package <name>] [--nanopb] [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
   --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> \
@@ -87,7 +87,10 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--core capnp` / `--capnp` | Write a typed Layer 2 schema for single calls, call handles and batches of [compact occurrences](/spec/surfaces/capnp/#typed-occurrences). Generate a Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
 | `--messages-only` | Emit only pure data structs, unions and enums with no RPC `interface` blocks. Use with `--capnp` (and optional `--target`, `--lock` and `--bindings`, without `--acidcat-import`) for `#![no_std]` or non-RPC consumers |
 | `--bindings <file>` | Run `capnp compile` to write the codec bindings. Use with `--capnp` and embedded protocol types (including `--messages-only` for capability message bindings). Use `--check` to check the bindings too. |
-| `--lock <file>` | Override the lockfile path for `--capnp` (defaults to `<out>.lock.json`) |
+| `--core proto` / `--proto` | Write a self-contained `proto3` pure-message schema (`.proto`, with no `service` or `rpc` blocks) and a deterministic field-number lockfile (`*.proto.lock.json`) that preserves field numbers, emits `reserved` entries on removals, and rejects incompatible field type changes |
+| `--proto-package <name>` | Override the `package` identifier for `--proto` (defaults to a lower_snake_case name derived from the catalog title or preserved from the lockfile) |
+| `--nanopb` | Validate static bounds for `nanopb` C/C++ microcontrollers (requiring `maxLength` on strings, `maxItems` on arrays, `maxProperties` and `propertyNames.maxLength` on maps, and no dynamic JSON fallback or recursive cycles) and write `<out-stem>.options` (`max_size` = `4 * maxLength + 1` for UTF-8 strings, exact byte length + 1 for `const` strings, and `max_count` from `maxItems`/`maxProperties`) |
+| `--lock <file>` | Override the lockfile path for `--capnp` or `--proto` (defaults to `<out>.lock.json`) |
 | `--out <file>` | The file to write |
 | `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |
@@ -96,7 +99,7 @@ The four generators share repeated schemas. Each declaration keeps its name. Go 
 
 Each schema in the module carries the JSON Schema of the catalog (with only the `$defs` that it transitively references in TypeScript and Effect), so the catalog that the program writes equals the catalog file. Commit the module beside the program, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
 
-In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `generateCapnp(catalog, options?)`, `GenerateError`, `GenerateCore`, `GenerateOptions`, `CapnpLockfile`, and `CapnpGenerateResult` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source (or `{ schema, lockfile }` for `generateCapnp`).
+In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `generateCapnp(catalog, options?)`, `parseCapnpLockfile(text, source?)`, `generateProto(catalog, options?)`, `parseProtoLockfile(text, source?)`, `GenerateError`, `GenerateCore`, `GenerateOptions`, `CapnpLockfile`, `GenerateCapnpResult`, `ProtoLockfile`, `GenerateProtoOptions`, and `GenerateProtoResult` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source (or `{ schema, lockfile, lockfileText, ... }` for `generateCapnp` and `generateProto`, with `optionsText` when `nanopb: true`).
 
 ## target
 

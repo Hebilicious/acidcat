@@ -9,8 +9,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import packageJson from "../package.json" with { type: "json" };
 import { check, isCatalog, targetCatalog } from "./catalog.ts";
 import { DEADLINE } from "./conform/check.ts";
-import { generate, generateCapnp, GenerateError, parseCapnpLockfile } from "./generate/index.ts";
-import type { CapnpLockfile } from "./generate/index.ts";
+import { generate, generateCapnp, generateProto, GenerateError, parseCapnpLockfile, parseProtoLockfile } from "./generate/index.ts";
+import type { CapnpLockfile, ProtoLockfile } from "./generate/index.ts";
 import { codecBindings } from "./generate/capnp-bindings.ts";
 import { parseJson } from "./json.ts";
 
@@ -114,9 +114,21 @@ const generateCommand = Command.make(
   "generate",
   {
     file: Argument.String("catalog"),
-    core: Flag.Literals("core", ["effect", "ts", "rust", "go", "capnp"]).pipe(Flag.optional),
+    core: Flag.Literals("core", ["effect", "ts", "rust", "go", "capnp", "proto"]).pipe(Flag.optional),
     capnp: Flag.Boolean("capnp").pipe(
       Flag.withDescription("Generate a Cap'n Proto schema (.capnp) and deterministic ordinal lockfile (.capnp.lock.json)"),
+      Flag.withDefault(false),
+    ),
+    proto: Flag.Boolean("proto").pipe(
+      Flag.withDescription("Generate a Protobuf3 pure-message schema (.proto) and deterministic field-number lockfile (.proto.lock.json)"),
+      Flag.withDefault(false),
+    ),
+    protoPackage: Flag.String("proto-package").pipe(
+      Flag.withDescription("Protobuf package name for --proto (defaults to a lower_snake_case name derived from the catalog title)"),
+      Flag.optional,
+    ),
+    nanopb: Flag.Boolean("nanopb").pipe(
+      Flag.withDescription("Validate static nanopb bounds and emit a companion .options file (requires --proto)"),
       Flag.withDefault(false),
     ),
     messagesOnly: Flag.Boolean("messages-only").pipe(
@@ -126,7 +138,7 @@ const generateCommand = Command.make(
     out: Flag.String("out").pipe(Flag.optional),
     bindings: Flag.String("bindings").pipe(Flag.withDescription("Write typed Cap’n Proto RPC codec bindings for all cores"), Flag.optional),
     lock: Flag.String("lock").pipe(
-      Flag.withDescription("Path to the Cap'n Proto ordinal lockfile (defaults to <out>.lock.json)"),
+      Flag.withDescription("Path to the Cap'n Proto or Protobuf lockfile (defaults to <out>.lock.json)"),
       Flag.optional,
     ),
     acidcatImport: Flag.String("acidcat-import").pipe(
@@ -139,10 +151,22 @@ const generateCommand = Command.make(
     ),
     checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
   },
-  Effect.fn(function* ({ file, core, capnp, messagesOnly, out, bindings, lock, acidcatImport, target, checkOnly }) {
-    const selectedCore = Option.isSome(core) ? core.value : capnp ? "capnp" : undefined;
+  Effect.fn(function* ({ file, core, capnp, proto, protoPackage, nanopb, messagesOnly, out, bindings, lock, acidcatImport, target, checkOnly }) {
+    if (capnp && proto) {
+      yield* Console.error("Cannot combine --capnp with --proto.");
+      return yield* fail;
+    }
+    const selectedCore = Option.isSome(core) ? core.value : capnp ? "capnp" : proto ? "proto" : undefined;
     if (selectedCore === undefined) {
-      yield* Console.error("Give --core <effect|ts|rust|go|capnp> or --capnp.");
+      yield* Console.error("Give --core <effect|ts|rust|go|capnp|proto>, --capnp, or --proto.");
+      return yield* fail;
+    }
+    if (capnp && Option.isSome(core) && core.value !== "capnp") {
+      yield* Console.error("Cannot combine --capnp with --core " + core.value + ".");
+      return yield* fail;
+    }
+    if (proto && Option.isSome(core) && core.value !== "proto") {
+      yield* Console.error("Cannot combine --proto with --core " + core.value + ".");
       return yield* fail;
     }
     if (messagesOnly && selectedCore !== "capnp") {
@@ -157,8 +181,16 @@ const generateCommand = Command.make(
       yield* Console.error("--bindings requires --capnp with embedded protocol types.");
       return yield* fail;
     }
-    if (capnp && Option.isSome(core) && core.value !== "capnp") {
-      yield* Console.error("Cannot combine --capnp with --core " + core.value + ".");
+    if (Option.isSome(acidcatImport) && selectedCore !== "capnp") {
+      yield* Console.error("--acidcat-import requires --capnp.");
+      return yield* fail;
+    }
+    if (nanopb && selectedCore !== "proto") {
+      yield* Console.error("--nanopb requires --proto.");
+      return yield* fail;
+    }
+    if (Option.isSome(protoPackage) && selectedCore !== "proto") {
+      yield* Console.error("--proto-package requires --proto.");
       return yield* fail;
     }
     const { document } = yield* readCatalog(file);
@@ -166,6 +198,65 @@ const generateCommand = Command.make(
     if (errors.length > 0 || !isCatalog(document)) {
       yield* Console.error(`${file}: ${errors.join("\n")}`);
       return yield* fail;
+    }
+    if (selectedCore === "proto") {
+      const outPath = Option.isSome(out) ? out.value : `${file.replace(/\.acidcat\.json$/u, "")}.proto`;
+      const lockPath = Option.isSome(lock) ? lock.value : `${outPath}.lock.json`;
+      const optionsPath = nanopb
+        ? outPath.endsWith(".proto")
+          ? `${outPath.slice(0, -".proto".length)}.options`
+          : `${outPath}.options`
+        : undefined;
+      const paths = [file, outPath, lockPath, ...(optionsPath === undefined ? [] : [optionsPath])].map((path) => resolve(path));
+      if (new Set(paths).size !== paths.length) {
+        yield* Console.error("Use distinct file paths for catalog, --out, --lock, and the nanopb .options file.");
+        return yield* fail;
+      }
+      const fs = yield* FileSystem.FileSystem;
+      const lockExists = yield* fs.exists(lockPath).pipe(Effect.orElseSucceed(() => false));
+      let existingLock: ProtoLockfile | undefined;
+      if (lockExists) {
+        const lockText = yield* readText(lockPath);
+        try {
+          existingLock = parseProtoLockfile(lockText, lockPath);
+        } catch (error) {
+          if (!(error instanceof GenerateError)) throw error;
+          yield* Console.error(`${file}: ${error.message}`);
+          return yield* fail;
+        }
+      }
+      let result: ReturnType<typeof generateProto>;
+      try {
+        result = generateProto(document, {
+          ...(target.length === 0 ? {} : { targets: target }),
+          lockfile: existingLock,
+          packageName: Option.isSome(protoPackage) ? protoPackage.value : undefined,
+          nanopb,
+        });
+      } catch (error) {
+        if (!(error instanceof GenerateError)) throw error;
+        yield* Console.error(`${file}: ${error.message}`);
+        return yield* fail;
+      }
+      if (checkOnly) {
+        const currentSchema = yield* readText(outPath);
+        const currentLock = yield* readText(lockPath);
+        const optionsStale =
+          optionsPath !== undefined
+          && result.optionsText !== undefined
+          && (yield* readText(optionsPath)) !== result.optionsText;
+        if (currentSchema !== result.schema || currentLock !== result.lockfileText || optionsStale) {
+          yield* Console.error(`${outPath}: stale; run acid-cat generate --proto without --check`);
+          return yield* fail;
+        }
+      } else {
+        yield* writeText(outPath, result.schema, true);
+        yield* writeText(lockPath, result.lockfileText, true);
+        if (optionsPath !== undefined && result.optionsText !== undefined) {
+          yield* writeText(optionsPath, result.optionsText, true);
+        }
+      }
+      return;
     }
     if (selectedCore === "capnp") {
       const outPath = Option.isSome(out) ? out.value : `${file.replace(/\.acidcat\.json$/u, "")}.capnp`;
@@ -250,7 +341,7 @@ const generateCommand = Command.make(
     }
     yield* writeText(outPath, source, true);
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
-).pipe(Command.withDescription("Write the declarations and types of a catalog for a core or Cap'n Proto."));
+).pipe(Command.withDescription("Write the declarations and types of a catalog for a core, Cap'n Proto, or Protobuf."));
 
 const targetCommand = Command.make(
   "target",
