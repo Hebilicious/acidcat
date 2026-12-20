@@ -332,6 +332,7 @@ const app = defineApp<Context>({
       },
     }),
     defineCapability({ ...catalog.fixtureFlags, run: (input) => ok(input) }),
+    defineCapability({ ...catalog.fixtureFlagsets, run: (input) => ok(input) }),
     defineCapability({
       ...catalog.fixtureGuard,
       run: ({ kind, retryAfterSeconds }) =>
@@ -554,6 +555,7 @@ const served = await Effect.runPromise(
             }),
         }),
         Capability.make({ ...catalog.fixtureFlags, run: (input) => Effect.succeed(input) }),
+        Capability.make({ ...catalog.fixtureFlagsets, run: (input) => Effect.succeed(input) }),
         Capability.make({
           ...catalog.fixtureGuard,
           run: ({ kind, retryAfterSeconds }) =>
@@ -933,6 +935,17 @@ func main() {
 			var out catalog.FixtureFlagsOutput
 			if err := json.Unmarshal(raw, &out); err != nil {
 				return catalog.FixtureFlagsOutput{}, err
+			}
+			return out, nil
+		})).
+		Capability(catalog.FixtureFlagsets[*state]().Run(func(_ context.Context, in catalog.FixtureFlagsetsInput, _ *acidcat.Call[*state, acidcat.NoFailure]) (catalog.FixtureFlagsetsOutput, error) {
+			raw, err := json.Marshal(in)
+			if err != nil {
+				return catalog.FixtureFlagsetsOutput{}, err
+			}
+			var out catalog.FixtureFlagsetsOutput
+			if err := json.Unmarshal(raw, &out); err != nil {
+				return catalog.FixtureFlagsetsOutput{}, err
 			}
 			return out, nil
 		})).

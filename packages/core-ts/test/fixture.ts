@@ -230,6 +230,20 @@ const Flags = z.object({
   steps: z.array(z.number().int()).meta({ description: "Step numbers.", default: [] }).optional(),
   tags: z.array(z.string()).optional(),
 });
+const Flagsets = z.object({
+  label: z.string().meta({ description: "Display label." }).optional(),
+  note: z.string().meta({ contentMediaType: "text/plain", description: "Plain-text note." }).optional(),
+  endpoint: z.object({
+    address: z.string().meta({ description: "Target endpoint address." }),
+    mode: z.enum(["direct", "gate"]).meta({ description: "Connection mode.", default: "direct" }).optional(),
+  }).meta({ title: "Endpoint" }),
+  webhook: z.object({
+    cert: z.string().meta({ contentMediaType: "text/plain", description: "Client certificate path." }),
+    key: z.string().meta({ description: "Client key path." }),
+    minTtlMs: z.number().int().meta({ description: "Minimum lease duration in milliseconds." }).optional(),
+    tags: z.array(z.string()).meta({ description: "Webhook tags." }).optional(),
+  }).optional(),
+});
 const Tag = z.enum(["three", "five"]);
 const Numbered = z.object({ n: z.number().int().min(1).max(100), note: z.string().nullable(), parity: z.enum(["even", "odd"]), tags: z.array(Tag) });
 const filter = <const Field extends string>(field: Field, values: z.ZodType) => z.strictObject({ field: z.literal(field), op: z.enum(["=", "!="]), values: z.array(values).min(1) });
@@ -319,6 +333,14 @@ export const fixture = defineApp<Context>({
             page: { capability: "fixture.document", arguments: ["text"] },
             read: { capability: "fixture.read", arguments: ["text"] },
             pages: { capability: "fixture.pages" },
+            flagsets: { capability: "fixture.flagsets" },
+            "flagsets-fixed": { capability: "fixture.flagsets", input: { label: "fixed", note: "fixed", endpoint: { address: "tcp://fixed" } } },
+          },
+          flagSets: {
+            "fixture.flagsets": {
+              endpoint: { primary: "address" },
+              webhook: {},
+            },
           },
           default: "quick",
         },
@@ -449,6 +471,14 @@ export const fixture = defineApp<Context>({
       audience: ["cli"],
       input: Flags,
       output: Flags,
+      run: (input) => ok(input),
+    }),
+    defineCapability({
+      id: "fixture.flagsets",
+      description: "Return the input. The endpoint and webhook properties are command-line flag sets.",
+      audience: ["cli"],
+      input: Flagsets,
+      output: Flagsets,
       run: (input) => ok(input),
     }),
     defineCapability({

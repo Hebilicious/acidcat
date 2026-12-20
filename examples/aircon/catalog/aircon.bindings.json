@@ -1932,10 +1932,37 @@
         }
       ]
     },
+    "AirconServerRunInputAdmin": {
+      "words": 2,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "powerLimit",
+          "type": "Int64",
+          "key": "powerLimit",
+          "presence": 64,
+          "optional": true,
+          "offset": 0
+        },
+        {
+          "name": "token",
+          "type": "Text",
+          "key": "token",
+          "offset": 0
+        }
+      ]
+    },
     "AirconServerRunInput": {
       "words": 3,
-      "pointers": 0,
+      "pointers": 1,
       "fields": [
+        {
+          "name": "admin",
+          "type": "AirconServerRunInputAdmin",
+          "key": "admin",
+          "optional": true,
+          "offset": 0
+        },
         {
           "name": "capnp",
           "type": "Int64",

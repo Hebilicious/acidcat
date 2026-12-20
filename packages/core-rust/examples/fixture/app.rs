@@ -583,6 +583,54 @@ struct Flags {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum EndpointMode {
+    Direct,
+    Gate,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[schemars(title = "Endpoint")]
+struct FlagsetsEndpoint {
+    /// Target endpoint address.
+    address: String,
+    /// Connection mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = "direct"))]
+    mode: Option<EndpointMode>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct FlagsetsWebhook {
+    /// Client certificate path.
+    #[schemars(extend("contentMediaType" = "text/plain"))]
+    cert: String,
+    /// Client key path.
+    key: String,
+    /// Minimum lease duration in milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_ttl_ms: Option<i64>,
+    /// Webhook tags.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tags: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct Flagsets {
+    /// Display label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    /// Plain-text note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("contentMediaType" = "text/plain"))]
+    note: Option<String>,
+    endpoint: FlagsetsEndpoint,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    webhook: Option<FlagsetsWebhook>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
 struct Note {
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -714,7 +762,15 @@ pub fn fixture_forwarded_to(
                             "ticks-to": { "event": "fixture.ticks", "arguments": ["count"] },
                             "page": { "capability": "fixture.document", "arguments": ["text"] },
                             "read": { "capability": "fixture.read", "arguments": ["text"] },
-                            "pages": { "capability": "fixture.pages" }
+                            "pages": { "capability": "fixture.pages" },
+                            "flagsets": { "capability": "fixture.flagsets" },
+                            "flagsets-fixed": { "capability": "fixture.flagsets", "input": { "label": "fixed", "note": "fixed", "endpoint": { "address": "tcp://fixed" } } }
+                        },
+                        "flagSets": {
+                            "fixture.flagsets": {
+                                "endpoint": { "primary": "address" },
+                                "webhook": {}
+                            }
                         },
                         "default": "quick"
                     }
@@ -982,6 +1038,17 @@ pub fn fixture_forwarded_to(
             .audience(["cli"])
             .input::<Flags>()
             .output::<Flags>()
+            .run(|input, _| async move { Ok(input) }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new(
+                "fixture.flagsets",
+                "Return the input. The endpoint and webhook properties are command-line flag sets.",
+            )
+            .audience(["cli"])
+            .input::<Flagsets>()
+            .output::<Flagsets>()
             .run(|input, _| async move { Ok(input) }),
         )
         .capability_forwarded_when_given(

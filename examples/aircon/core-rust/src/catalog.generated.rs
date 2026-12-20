@@ -186,9 +186,19 @@ pub struct AirconScheduleSetInput {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconServerRunInput {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin: Option<AirconServerRunInputAdmin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub capnp: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconServerRunInputAdmin {
+    #[serde(rename = "powerLimit")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_limit: Option<i64>,
+    pub token: String,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -722,6 +732,24 @@ pub fn aircon_server_run<C>() -> acid_cat_core::Capability<C, AirconServerRunInp
         .audience(["cli"])
         .input_schema::<AirconServerRunInput>(serde_json::json!({
             "properties": {
+                "admin": {
+                    "properties": {
+                        "powerLimit": {
+                            "description": "Maximum power changes per session.",
+                            "minimum": 1,
+                            "type": "integer"
+                        },
+                        "token": {
+                            "description": "Bearer token required for admin capabilities.",
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "token"
+                    ],
+                    "title": "Admin",
+                    "type": "object"
+                },
                 "capnp": {
                     "maximum": 65535,
                     "minimum": 0,
@@ -1021,6 +1049,13 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                             }
                         },
                         "default": "status",
+                        "flagSets": {
+                            "aircon.server.run": {
+                                "admin": {
+                                    "primary": "token"
+                                }
+                            }
+                        },
                         "preferredViews": {
                             "aircon.status.report": [
                                 "source"

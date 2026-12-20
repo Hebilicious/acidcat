@@ -388,11 +388,18 @@ interface AirconScheduleSetCall @0xfdba3d9491b359a4 {
   cancel @1 () -> ();
 }
 
+struct AirconServerRunInputAdmin @0xa08bb6d12e65b7db {
+  powerLimit @0 :Int64;
+  hasPowerLimit @1 :Bool;
+  token @2 :Text;
+}
+
 struct AirconServerRunInput @0xe06651b074af68a2 {
   port @0 :Int64;
   hasPort @1 :Bool;
   capnp @2 :Int64;
   hasCapnp @3 :Bool;
+  admin @4 :AirconServerRunInputAdmin;
 }
 
 struct AirconServerRunOutcome @0xbd4b624bc8e07e99 {

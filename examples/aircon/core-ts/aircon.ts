@@ -49,14 +49,16 @@ const httpCapnp = httpCapnpCodec(parseCapnpBindings(JSON.stringify(airconBinding
 const serverRun = capability({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
-  run: async ({ capnp, port }, { signal, application, context }) => {
+  run: async ({ admin, capnp, port }, { signal, application, context }) => {
+    const resolvedAdminToken = admin?.token ?? adminToken;
+    const resolvedPowerLimit = admin?.powerLimit ?? powerLimit;
     const attachments = { store: memoryAttachmentStore() };
     const createContext = (request: Request): Context => ({ unit: context.unit, role: bearerToken(request) });
     const api =
-      adminToken !== undefined
+      resolvedAdminToken !== undefined
         ? (() => {
-            context.unit.adminToken = adminToken;
-            context.unit.powerLimit = powerLimit;
+            context.unit.adminToken = resolvedAdminToken;
+            context.unit.powerLimit = resolvedPowerLimit;
             return httpHandler(aircon, {
               target: "api",
               base: "/api",
@@ -82,7 +84,7 @@ const serverRun = capability({
           });
     const rpcOptions = { target: "api", port: capnp, attachments };
     await using rpc = capnp === undefined ? undefined : await (
-      adminToken === undefined
+      resolvedAdminToken === undefined
         ? application.use((app, current) => serveCapnp(app, { ...rpcOptions, context: current }))
         : serveCapnp(aircon, { ...rpcOptions, createContext })
     );

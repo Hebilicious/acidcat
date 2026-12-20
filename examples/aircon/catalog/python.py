@@ -48,6 +48,11 @@ def aircon_catalog() -> Catalog:
                     "restore": {"capability": "aircon.status.restore"},
                     "readings": {"capability": "aircon.readings.list"},
                 },
+                "flagSets": {
+                    "aircon.server.run": {
+                        "admin": {"primary": "token"},
+                    }
+                },
                 "default": "status",
             }
         },
@@ -272,7 +277,22 @@ def aircon_catalog() -> Catalog:
         description="Serve the unit to the command lines of other machines, until the program stops.",
         audience=["cli"],
         access="public",
-        input={"type": "object", "properties": {"capnp": listen_port, "port": listen_port}},
+        input={
+            "type": "object",
+            "properties": {
+                "admin": {
+                    "type": "object",
+                    "title": "Admin",
+                    "required": ["token"],
+                    "properties": {
+                        "token": {"type": "string", "description": "Bearer token required for admin capabilities."},
+                        "powerLimit": {"type": "integer", "minimum": 1, "description": "Maximum power changes per session."},
+                    },
+                },
+                "capnp": listen_port,
+                "port": listen_port,
+            },
+        },
     )
     catalog.capability(
         "aircon.mcp.serve",

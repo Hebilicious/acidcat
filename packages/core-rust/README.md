@@ -347,6 +347,10 @@ let surface = HttpSurface::with_request_context(app, move |parts: &http::request
 
 In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`. The command `export -` writes a file named `-`. A positional `-` reads standard input for a document input. Plain strings and repeated paths keep the literal value.
 
+### Flag sets
+
+Set `options.cli.flagSets` on the `cli` target to flatten top-level object properties into command-line flags as [flag sets](../../spec/surfaces/cli.md#flag-sets) define. Each flag set renders its own `--help` section, checks required child flags before reading standard input, and reconstructs the nested object for the capability. `call <id> '<json>'` keeps nested JSON directly.
+
 ### Output for people
 
 In the JSON form, a result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. `CliOptions::pretty` chooses the layout: with `None`, `run_cli` writes one line, and `cli_main` and `run_cli_process` choose from standard output.

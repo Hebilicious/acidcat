@@ -669,6 +669,10 @@ Set `cli: { preferredViews: { "file.format": ["source"] } }` on the target to us
 
 Use `list` to find the views and their order. On a command, an alias or `call`, use `--view source` to require that view or `--json` to get the full result. An unknown or unavailable view gives exit code 3. With a named or preferred view, a typed failure goes to standard error as JSON with exit code 1.
 
+#### Flag sets
+
+Set `cli: { flagSets: { "aircon.server.run": { admin: { primary: "token" } } } }` (or `options.cli.flagSets`) on the `cli` target to flatten top-level object properties into command-line flags as the [flag sets](../../spec/surfaces/cli.md#flag-sets) rules define. Each flag set renders its own `--help` section, verifies required child flags before reading standard input (`-`), and reconstructs the nested object for the capability. `call <id> '<json>'` keeps nested JSON directly.
+
 #### Output for a person
 
 The default form is JSON. A result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. The layout follows the `Cli.Terminal` reference, also without the `output` option.

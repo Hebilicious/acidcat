@@ -726,8 +726,12 @@
     "AirconServerRunInput": {
       "id": "0xe06651b074af68a2",
       "kind": "struct",
-      "nextOrdinal": 4,
+      "nextOrdinal": 5,
       "fields": {
+        "admin": {
+          "ordinal": 4,
+          "type": "AirconServerRunInputAdmin"
+        },
         "capnp": {
           "ordinal": 2,
           "type": "Int64"
@@ -743,6 +747,25 @@
         "port": {
           "ordinal": 0,
           "type": "Int64"
+        }
+      }
+    },
+    "AirconServerRunInputAdmin": {
+      "id": "0xa08bb6d12e65b7db",
+      "kind": "struct",
+      "nextOrdinal": 3,
+      "fields": {
+        "hasPowerLimit": {
+          "ordinal": 1,
+          "type": "Bool"
+        },
+        "powerLimit": {
+          "ordinal": 0,
+          "type": "Int64"
+        },
+        "token": {
+          "ordinal": 2,
+          "type": "Text"
         }
       }
     },
