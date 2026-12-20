@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
@@ -9,11 +9,9 @@ import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { conform } from "@acid-cat/cli";
-import type { Check } from "@acid-cat/cli";
+import { conform, fixture, generate } from "@acid-cat/toolkit";
+import type { Check } from "@acid-cat/toolkit";
 
-const CLI_MAIN = fileURLToPath(new URL("../../cli/.out/programs/src/main.mjs", import.meta.url));
-const FIXTURE_CATALOG = fileURLToPath(new URL("../../cli/conformance/fixture.acidcat.json", import.meta.url));
 const MCP_SKILLS_DIR = fileURLToPath(new URL("../../cli/conformance/mcp-skills", import.meta.url));
 const AIRCON_NODE_MODULES = fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url));
 const RUST_HARNESS = fileURLToPath(new URL("./rust-harness", import.meta.url));
@@ -29,13 +27,7 @@ function tempFolder(t: TestContext, prefix: string): string {
 }
 
 function generateFixture(core: "ts" | "effect" | "rust" | "go", out: string): void {
-  if (!existsSync(CLI_MAIN)) throw new Error(`${CLI_MAIN} does not exist. Run moon run cli:test-programs.`);
-  const result = spawnSync(
-    process.execPath,
-    [CLI_MAIN, "generate", FIXTURE_CATALOG, "--core", core, "--out", out],
-    { encoding: "utf-8" },
-  );
-  assert.equal(result.status, 0, `acid-cat generate --core ${core} failed:\n${result.stderr}`);
+  writeFileSync(out, generate(fixture, core), "utf-8");
 }
 
 async function runBuild(command: string, args: readonly string[], cwd: string): Promise<void> {

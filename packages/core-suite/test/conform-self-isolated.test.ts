@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { conform } from "@acid-cat/cli";
+import { conform } from "@acid-cat/toolkit";
 
 import { coreSuite } from "../src/index.ts";
 import { CONTEXT_CALLER, CONTEXT_TOKEN, WEBHOOK_LIMITS } from "../../core-ts/test/fixture.ts";
@@ -15,7 +15,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
     test("cancel-other-call fails the call isolation property checks and lifecycle trace checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
       const http = await conform({ signal: t.signal, http: server.httpUrl("cancel-other-call") });
-      const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("cancel-other-call") });
+      const mcp = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("cancel-other-call") } });
       const failed = assertFailedChecks([...http, ...mcp], [
         "http properties: cancelling a call affects only that call",
         "http properties: each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows",
@@ -51,7 +51,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
 
     test("wrong-heartbeat-grant fails only the MCP heartbeat grant checks", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
-      const results = await conform({ signal: t.signal, mcp: server.mcpUrl("wrong-heartbeat-grant") });
+      const results = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("wrong-heartbeat-grant") } });
       assertFailedChecks(results, [
         "mcp: events/stream with absent or null heartbeatMs grants the default heartbeatMs of the deployment",
         "mcp: events/stream with heartbeatMs: 2500 grants heartbeatMs: 2500 on notifications/events/active",
@@ -62,7 +62,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
 
     test("wrong-default-heartbeat fails only the default heartbeatMs grant check", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
-      const results = await conform({ signal: t.signal, mcp: server.mcpUrl("wrong-default-heartbeat") });
+      const results = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("wrong-default-heartbeat") } });
       assertFailedChecks(results, [
         "mcp: events/stream with absent or null heartbeatMs grants the default heartbeatMs of the deployment",
       ]);
@@ -70,7 +70,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
 
     test("abrupt-server-stop fails all server-stop checks", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
-      const results = await conform({ signal: t.signal, serverStop: server.serverStop("abrupt-server-stop") });
+      const results = await conform({ signal: t.signal, stopServer: server.serverStop("abrupt-server-stop") });
       assertFailedChecks(results, [
         "http: stopping the server ends an open SSE subscription with event: complete",
         "http: stopping the server ends an open WebSocket subscription with complete and closes with 1000",
@@ -82,7 +82,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
     test("trust-content-length fails only the streamed body limit checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
       const http = await conform({ signal: t.signal, http: server.httpUrl("trust-content-length") });
-      const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("trust-content-length") });
+      const mcp = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("trust-content-length") } });
       assertFailedChecks([...http, ...mcp], [
         "http: a streamed body with no Content-Length over the limit is rejected with 413",
         "mcp: a streamed body with no Content-Length over the limit is rejected with 413 and -32600",
@@ -92,7 +92,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
     test("run-before-validate fails only the validate-before-start checks across surfaces", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
       const http = await conform({ signal: t.signal, http: server.httpUrl("run-before-validate") });
-      const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("run-before-validate") });
+      const mcp = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("run-before-validate") } });
       const cli = await conform({ signal: t.signal, cli: server.cliArgs("run-before-validate") });
       const webmcp = await conform({ signal: t.signal, webmcp: server.webmcp("run-before-validate") });
       assertFailedChecks([...http, ...mcp, ...cli, ...webmcp], [
@@ -108,7 +108,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
 
     test("skip-mcp-name-poll fails only the events/poll Mcp-Name header check", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
-      const results = await conform({ signal: t.signal, mcp: server.mcpUrl("skip-mcp-name-poll") });
+      const results = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("skip-mcp-name-poll") } });
       assertFailedChecks(results, [
         "mcp: events/poll with no Mcp-Name header, or another name, gets 400 and HeaderMismatch",
       ]);
@@ -116,7 +116,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
 
     test("skip-integer-mcp-param fails only the integer Mcp-Param header check", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
-      const results = await conform({ signal: t.signal, mcp: server.mcpUrl("skip-integer-mcp-param") });
+      const results = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("skip-integer-mcp-param") } });
       assertFailedChecks(results, [
         "mcp: the Mcp-Param header of an annotated integer argument must agree with its decimal text",
       ]);
@@ -189,7 +189,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
       const server = fixture();
       const results = await conform({
         signal: t.signal,
-        pollLease: { mcp: server.pollLeaseUrl("lease-expires-without-cancelling"), leaseMs: server.pollLeaseMs },
+        pollLease: { mcp: server.pollLeaseUrl("lease-expires-without-cancelling"), ms: server.pollLeaseMs },
         deadline: 2_000,
       });
       const failed = assertFailedChecks(results, [
@@ -204,7 +204,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
       const server = fixture();
       const results = await conform({
         signal: t.signal,
-        mcp: server.webhookUrl("webhook-refuses-renewal-at-limit"),
+        mcp: { url: server.webhookUrl("webhook-refuses-renewal-at-limit") },
         webhook: { principal: "conform", otherPrincipal: "conform-other", ...server.webhookCertificate, ...WEBHOOK_LIMITS },
         deadline: DEADLINE,
       });
@@ -219,7 +219,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
     test("cors-missing-origin fails only the CORS checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
       const server = fixture();
       const http = await conform({ signal: t.signal, http: server.httpUrl("cors-missing-origin"), allowedOrigin: ALLOWED_ORIGIN });
-      const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("cors-missing-origin"), allowedOrigin: ALLOWED_ORIGIN });
+      const mcp = await conform({ signal: t.signal, mcp: { url: server.mcpUrl("cors-missing-origin") }, allowedOrigin: ALLOWED_ORIGIN });
       assertFailedChecks([...http, ...mcp], [
         "http: OPTIONS preflight from an allowed origin answers 204 and echoes Access-Control-Request-Headers",
         "http: OPTIONS preflight from an allowed origin with no Access-Control-Request-Headers answers 204 with default headers",
@@ -248,7 +248,7 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
       const server = fixture();
       const [http, mcp, webmcp] = await Promise.all([
         conform({ signal: t.signal, http: server.httpUrl("guard-drops-retry-after") }),
-        conform({ signal: t.signal, mcp: server.mcpUrl("guard-drops-retry-after") }),
+        conform({ signal: t.signal, mcp: { url: server.mcpUrl("guard-drops-retry-after") } }),
         conform({ signal: t.signal, webmcp: server.webmcp("guard-drops-retry-after") }),
       ]);
       assertFailedChecks([...http, ...mcp, ...webmcp], [

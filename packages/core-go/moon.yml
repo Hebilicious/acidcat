@@ -23,6 +23,7 @@ tasks:
       - "/packages/catalog/go/**/*.go"
       - "/packages/catalog/go/go.mod"
       - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/packages/core-suite/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"

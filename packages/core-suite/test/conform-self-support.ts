@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before } from "node:test";
 
-import type { Check } from "@acid-cat/cli";
+import type { Check } from "@acid-cat/toolkit";
 
 import { startBrokenFixture } from "./broken-fixture.ts";
 import type { BrokenFixture } from "./broken-fixture.ts";

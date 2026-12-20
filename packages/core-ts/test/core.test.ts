@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { check } from "@acid-cat/cli";
-import conformanceFixture from "@acid-cat/cli/conformance/fixture.acidcat.json" with { type: "json" };
+import { check, fixture as conformanceFixture } from "@acid-cat/toolkit";
 import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 

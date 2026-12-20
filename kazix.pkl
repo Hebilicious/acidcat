@@ -11,6 +11,7 @@ packages {
   ["@acid-cat/core-ts"] = module.npmPackage("packages/core-ts")
   ["@acid-cat/capnp-ts"] = module.npmPackage("packages/capnp-ts")
   ["@acid-cat/shared-ts"] = module.npmPackage("packages/shared-ts")
+  ["@acid-cat/toolkit"] = module.npmPackage("packages/toolkit")
 
   ["catalog-python"] = (module.pythonPackage("packages/catalog/python")) {
     displayName = "acid-cat-catalog (PyPI)"
@@ -139,6 +140,7 @@ groups {
       "@acid-cat/core-ts"
       "@acid-cat/capnp-ts"
       "@acid-cat/shared-ts"
+      "@acid-cat/toolkit"
     }
     tag = "npm/v{version}"
     replacePackageTags = true

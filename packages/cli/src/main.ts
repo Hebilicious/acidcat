@@ -6,13 +6,12 @@ import { canonicalText } from "@acid-cat/catalog";
 import { Console, Data, Effect, FileSystem, Layer, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { check, isCatalog, targetCatalog } from "@acid-cat/toolkit";
+import { codecBindings } from "@acid-cat/toolkit/capnp-bindings";
+import { DEADLINE, parseJson } from "@acid-cat/toolkit/conform-primitives";
+import { generate, generateCapnp, generateProto, GenerateError, parseCapnpLockfile, parseProtoLockfile } from "@acid-cat/toolkit/generate";
+import type { CapnpLockfile, ProtoLockfile } from "@acid-cat/toolkit/generate";
 import packageJson from "../package.json" with { type: "json" };
-import { check, isCatalog, targetCatalog } from "./catalog.ts";
-import { DEADLINE } from "./conform/check.ts";
-import { generate, generateCapnp, generateProto, GenerateError, parseCapnpLockfile, parseProtoLockfile } from "./generate/index.ts";
-import type { CapnpLockfile, ProtoLockfile } from "./generate/index.ts";
-import { codecBindings } from "./generate/capnp-bindings.ts";
-import { parseJson } from "./json.ts";
 
 class UnreadableFile extends Data.TaggedError("UnreadableFile")<{ readonly file: string; readonly reason: string }> {}
 
@@ -481,33 +480,38 @@ const conformCommand = Command.make(
       yield* Console.error("Zstandard framing on --capnp requires a TCP or Unix stream, not WebSocket.");
       return yield* fail;
     }
+    const mcpUrl = value(options.mcp);
     const capnpBindings = Option.isSome(options.capnpBindings) ? yield* readText(options.capnpBindings.value) : undefined;
+    const capnpCompression = options.capnpZstd ? "zstd" : options.capnpZstdStream ? "zstd-stream" : undefined;
     const results = yield* Effect.promise(async () => {
-      const { conform } = await import("./conform/index.ts");
+      const { conform } = await import("@acid-cat/toolkit/conform");
       return conform({
-        mcp: value(options.mcp),
-        mcpHandshake: options.mcpHandshake,
+        mcp: mcpUrl === undefined ? undefined : { url: mcpUrl, handshake: options.mcpHandshake },
         mcpStdio: words(options.mcpStdio),
         corsCredentials: value(options.corsCredentials),
-        mcpOAuth: value(options.mcpOAuth),
+        mcpOauth: value(options.mcpOAuth),
         mcpTextOnly: value(options.mcpTextOnly),
         mcpStdioTextOnly: words(options.mcpStdioTextOnly),
         mcpHeartbeatMs: optionalInt(options.mcpHeartbeatMs),
         http: value(options.http),
-        capnp: capnpAddress,
-        capnpMode: capnpModeRaw,
-        capnpToken: value(options.capnpToken),
-        capnpBufferLimit: optionalInt(options.capnpBufferLimit),
-        capnpZstd: options.capnpZstd,
-        capnpZstdStream: options.capnpZstdStream,
+        capnp:
+          capnpAddress === undefined
+            ? undefined
+            : {
+                address: capnpAddress,
+                mode: capnpModeRaw,
+                token: value(options.capnpToken),
+                bufferLimit: optionalInt(options.capnpBufferLimit),
+                compression: capnpCompression,
+              },
         capnpBindings,
         cli: words(options.cli),
         webmcp: value(options.webmcp),
-        serverStop: words(options.stopServer),
-        poll: { bufferLimit: optionalInt(options.pollBuffer) },
-        pollLease: Option.isSome(options.pollLeaseMcp) && Option.isSome(options.pollLeaseMs) ? { mcp: options.pollLeaseMcp.value, leaseMs: options.pollLeaseMs.value } : undefined,
+        stopServer: words(options.stopServer),
+        pollBuffer: optionalInt(options.pollBuffer),
+        pollLease: Option.isSome(options.pollLeaseMcp) && Option.isSome(options.pollLeaseMs) ? { mcp: options.pollLeaseMcp.value, ms: options.pollLeaseMs.value } : undefined,
         webhook,
-        maximumBytes: options.maximumBytes,
+        maxBytes: options.maximumBytes,
         allowedOrigin: value(options.allowedOrigin),
         deadline: options.deadline,
       });

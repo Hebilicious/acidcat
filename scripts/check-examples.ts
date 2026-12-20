@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { canonicalText } from "@acid-cat/catalog";
-import { check } from "@acid-cat/cli";
+import { check } from "@acid-cat/toolkit";
 
 import { catalogFiles, pklSources, renderedPath, root } from "./catalogs.ts";
 

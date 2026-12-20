@@ -4,8 +4,8 @@ import { assertMixedVisibilityHttpSurface } from "./server.ts";
 import { once } from "node:events";
 import { after, before, test } from "node:test";
 
-import { serve } from "@acid-cat/cli";
-import type { Served } from "@acid-cat/cli";
+import { serve } from "@acid-cat/toolkit";
+import type { Served } from "@acid-cat/toolkit";
 import { newHttpBatchRpcSession, newWebSocketRpcSession } from "capnweb";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 

@@ -50,4 +50,4 @@ When an exploration finds a real bug:
 1. Replay the minimal counterexample with `EPHYRA_REPLAY=<seed>:<iteration>`.
 2. Confirm the rule in `spec/` that the behavior breaks.
 3. Fix the root cause across every affected core or catalog library.
-4. Add a permanent regression test to the owning shared suite (`packages/cli/src/conform/`, `packages/core-suite/src/`, `model/`, or `packages/catalog/testdata/`) and verify that the test fails without the fix and passes with it.
+4. Add a permanent regression test to the owning shared suite (`packages/toolkit/src/conform/`, `packages/core-suite/src/`, `model/`, or `packages/catalog/testdata/`) and verify that the test fails without the fix and passes with it.

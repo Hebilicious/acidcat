@@ -2,8 +2,8 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
-import { isObject, memberOf, serve } from "@acid-cat/cli/conform-primitives";
-import type { StoppableServer, WebHandler, WebMcpInstall } from "@acid-cat/cli/conform-primitives";
+import { isObject, memberOf, serve } from "@acid-cat/toolkit/conform-primitives";
+import type { StoppableServer, WebHandler, WebMcpInstall } from "@acid-cat/toolkit/conform-primitives";
 import { httpWebSocketOf } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketHandler } from "@acid-cat/shared-ts/http-ws";
 import { attachNodeWebSockets } from "@acid-cat/shared-ts/node-ws";

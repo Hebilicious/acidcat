@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { conform } from "@acid-cat/cli";
+import { conform } from "@acid-cat/toolkit";
 import { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
@@ -17,7 +17,7 @@ import { connectCapnpTransportNode } from "@acid-cat/shared-ts/capnp/node-transp
 import { HTTP_CAPNP_MEDIA_TYPE, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
 import { Effect, Exit, Layer, Scope } from "effect";
 
-import { EVEN_FILTER, isEven, negativeReport, pageItems, until } from "../../cli/src/conform/check.ts";
+import { EVEN_FILTER, isEven, negativeReport, pageItems, until } from "../../toolkit/src/conform/check.ts";
 import * as CoreEffect from "../../core-effect/src/index.ts";
 import * as EffectCapnp from "../../core-effect/src/Capnp.ts";
 import * as NodeCapnp from "../../core-effect/src/NodeCapnp.ts";
@@ -361,11 +361,12 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
 
       for (const target of targets.filter((entry) => entry.conformOwned === true)) {
         const results = await conform({
-          capnp: target.endpoint,
-          capnpMode: target.mode,
-          capnpToken: target.token,
-          capnpZstd: target.zstd,
-          capnpZstdStream: target.zstdStream,
+          capnp: {
+            address: target.endpoint,
+            mode: target.mode,
+            token: target.token,
+            compression: target.zstd ? "zstd" : target.zstdStream ? "zstd-stream" : undefined,
+          },
           capnpBindings: bindingText,
         });
         const failed = results.filter((check) => !check.passed);

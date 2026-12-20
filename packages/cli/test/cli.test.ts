@@ -8,8 +8,9 @@ import { fileURLToPath } from "node:url";
 
 import { canonicalText } from "@acid-cat/catalog";
 
-import { check, targetCatalog, type Catalog } from "../src/catalog.ts";
-import { isObject, isStringArray } from "../src/json.ts";
+import { isObject, isStringArray } from "@acid-cat/toolkit/conform-primitives";
+
+import { check, targetCatalog, type Catalog } from "../src/index.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 test("strict catalog checks require explicit access and declared scopes at every depth", (t) => {

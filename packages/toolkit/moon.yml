@@ -1,0 +1,50 @@
+language: "typescript"
+layer: "library"
+
+project:
+  title: "@acid-cat/toolkit"
+  description: "Catalog checking, code generation and conformance library. Bundled into @acid-cat/cli and used directly by workspace packages. Not published."
+
+toolchains:
+  default: ["javascript", "node", "pnpm"]
+
+tasks:
+  test:
+    description: "Test catalog checks, flag sets, conformance helpers, SSE, WebMCP test host and Standard JSON Schema Cap'n Proto generation."
+    command: "node"
+    args: ["--test", "test/"]
+    inputs:
+      - "src/**/*.ts"
+      - "test/**/*.ts"
+      - "/packages/cli/conformance/*.json"
+      - "/packages/cli/conformance/mcp-skills/**/*"
+      - "/model/lifecycle/*.tla"
+      - "/schemas/**/*.json"
+      - "/test-support/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/capnp-ts/src/**/*.ts"
+
+  typecheck:
+    description: "Type-check the sources and tests."
+    command: "tsc"
+    args: ["-p", "."]
+    inputs:
+      - "src/**/*.ts"
+      - "test/**/*.ts"
+      - "/packages/cli/conformance/*.json"
+      - "/schemas/**/*.json"
+      - "/test-support/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/capnp-ts/src/**/*.ts"
+      - "tsconfig.json"
+      - "/tsconfig.base.json"
+
+  browser:
+    description: "Install Chromium for `acid-cat conform --webmcp`. Skipped in CI where Playwright installs and caches browsers before running Moon."
+    script: 'test -n "${CI:-}" || playwright install chromium'
+    options:
+      cache: false

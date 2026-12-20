@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { conform, serve } from "@acid-cat/cli";
+import { conform, serve } from "@acid-cat/toolkit";
 import { build } from "esbuild";
 
 import { Http } from "../src/index.ts";

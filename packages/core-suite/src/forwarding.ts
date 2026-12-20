@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 
-import { abortable, Checks, expect, expectEqual, isArrayOf, isObject, memberOf, parseJson, serve } from "@acid-cat/cli/conform-primitives";
-import type { WebHandler } from "@acid-cat/cli/conform-primitives";
+import { abortable, Checks, expect, expectEqual, isArrayOf, isObject, memberOf, parseJson, serve } from "@acid-cat/toolkit/conform-primitives";
+import type { WebHandler } from "@acid-cat/toolkit/conform-primitives";
 
 const RULE = "spec/surfaces/cli.md#server";
 const SECRET_TOKEN = "s3cr3t-t0k3n";

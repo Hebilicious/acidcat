@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import airconBindings from "../catalog/aircon.bindings.json" with { type: "json" };
 
-import { checkMcpSkills } from "@acid-cat/cli";
+import { checkMcpSkills } from "@acid-cat/toolkit";
 import { App, Cli, Handles, Http, Mcp, Session } from "@acid-cat/core-effect";
 import * as NodeCapnp from "@acid-cat/core-effect/NodeCapnp";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";

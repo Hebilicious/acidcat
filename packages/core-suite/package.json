@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@acid-cat/catalog": "workspace:*",
-    "@acid-cat/cli": "workspace:*",
+    "@acid-cat/toolkit": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
     "@effect/platform-node": "catalog:",

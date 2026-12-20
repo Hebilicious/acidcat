@@ -115,29 +115,30 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 
 | Flag | In code | What it does |
 | --- | --- | --- |
-| `--mcp <url>` | `mcp` | Test the MCP surface through HTTP |
-| `--mcp-handshake` | `mcpHandshake: true` | Also test the `initialize` handshake of earlier revisions through HTTP |
+| `--mcp <url>` | `mcp: { url }` | Test the MCP surface through HTTP |
+| `--mcp-handshake` | `mcp.handshake: true` | Also test the `initialize` handshake of earlier revisions through HTTP |
+| `--mcp-oauth <url>` | `mcpOauth` | Test the protected MCP fixture with OAuth discovery |
 | `--mcp-text-only <url>` | `mcpTextOnly` | Test an MCP HTTP server mounted with `textOnly` enabled |
 | `--mcp-heartbeat-ms <ms>` | `mcpHeartbeatMs` | The default heartbeat interval of the MCP server, in milliseconds. The default is 15 000 |
 | `--mcp-stdio "<command>"` | `mcpStdio` | Test the MCP surface through stdio. Each check starts the server as a process |
 | `--mcp-stdio-text-only "<command>"` | `mcpStdioTextOnly` | Test an MCP stdio server started with `textOnly` enabled |
 | `--http <url>` | `http` | Test the HTTP surface. The URL is the base URL, before `/capabilities` |
-| `--capnp <endpoint>` | `capnp` | Test the Cap'n Proto surface (`tcp://host:port`, `tls://host:port`, `unix:///path`, `ws://...`, or `wss://...`) |
-| `--capnp-mode <mode>` | `capnpMode` | Bootstrap mode for `--capnp`: `direct` (default) or `gate` |
-| `--capnp-token <token>` | `capnpToken` | Authentication credential sent to `Gate.authenticate` when `--capnp-mode gate` |
-| `--capnp-buffer-limit <n>` | `capnpBufferLimit` | Set this to the server buffer limit to check that a slow client gets the latest occurrence with a truncation indication |
-| `--capnp-zstd` | `capnpZstd: true` | Use stateless Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
-| `--capnp-zstd-stream` | `capnpZstdStream: true` | Use connection-scoped streaming Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
+| `--capnp <endpoint>` | `capnp: { address }` | Test the Cap'n Proto surface (`tcp://host:port`, `tls://host:port`, `unix:///path`, `ws://...`, or `wss://...`) |
+| `--capnp-mode <mode>` | `capnp.mode` | Bootstrap mode for `--capnp`: `direct` (default) or `gate` |
+| `--capnp-token <token>` | `capnp.token` | Authentication credential sent to `Gate.authenticate` when `--capnp-mode gate` |
+| `--capnp-buffer-limit <n>` | `capnp.bufferLimit` | Set this to the server buffer limit to check that a slow client gets the latest occurrence with a truncation indication |
+| `--capnp-zstd` | `capnp.compression: "zstd"` | Use stateless Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
+| `--capnp-zstd-stream` | `capnp.compression: "zstd-stream"` | Use connection-scoped streaming Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
 | `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate --capnp --bindings` (JSON text in code) to check Layer 2 typed RPC calls, compact occurrences, and 128-event batching on `--capnp`, and binary `application/capnp` payloads on `--http` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
-| `--max-bytes <n>` | `maximumBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |
+| `--max-bytes <n>` | `maxBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |
 | `--cors-credentials <base>` | `corsCredentials` | Check credentialed HTTP and MCP preflight and refusals on the context fixtures. Give `--allowed-origin`. |
 | `--allowed-origin <origin>` | `allowedOrigin` | An origin that the remote surfaces allow. With it, conform checks CORS preflight and response headers |
-| `--stop-server "<command>"` | `serverStop` | Start a fresh server that writes `{ "http": "...", "mcp": "..." }` to standard output and stops cleanly on `SIGTERM` or `SIGINT`, to test that server stop ends open subscriptions as complete. In code, `serverStop` can also be a function that returns `{ http?, mcp?, stop }` |
-| `--poll-buffer <n>` | `poll.bufferLimit` | The poll buffer size of the deployment, from 1 to 97 |
-| `--poll-lease-mcp <url>`, `--poll-lease-ms <ms>` | `pollLease: { mcp, leaseMs }` | An MCP server through HTTP with a poll lease time shorter than the deadline, and that lease time. Give both together |
+| `--stop-server "<command>"` | `stopServer` | Start a fresh server that writes `{ "http": "...", "mcp": "..." }` to standard output and stops cleanly on `SIGTERM` or `SIGINT`, to test that server stop ends open subscriptions as complete. In code, `stopServer` can also be a function that returns `{ http?, mcp?, stop }` |
+| `--poll-buffer <n>` | `pollBuffer` | The poll buffer size of the deployment, from 1 to 97 |
+| `--poll-lease-mcp <url>`, `--poll-lease-ms <ms>` | `pollLease: { mcp, ms }` | An MCP server through HTTP with a poll lease time shorter than the deadline, and that lease time. Give both together |
 | `--webhook-principal <name>`, `--webhook-cert <file>`, `--webhook-key <file>` | `webhook: { principal, cert, key }`, with the PEM text | Test webhook delivery. Give all three together |
 | `--webhook-min-ttl-ms <ms>`, `--webhook-max-ttl-ms <ms>` | `webhook.minTtlMs`, `webhook.maxTtlMs` | The webhook lifetimes of the deployment. The defaults are 60 000 and 3 600 000 |
 | `--webhook-max-subscriptions <n>` | `webhook.maxSubscriptions` | The limit of webhook subscriptions for one principal |

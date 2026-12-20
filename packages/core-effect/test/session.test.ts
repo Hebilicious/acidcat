@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { check } from "@acid-cat/cli";
+import { check } from "@acid-cat/toolkit";
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
 import type { CatalogDocument } from "@acid-cat/spec-ts";

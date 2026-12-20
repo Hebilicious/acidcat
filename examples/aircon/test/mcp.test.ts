@@ -2,9 +2,9 @@ import { assertMcpAccess, mcpCaller } from "./mcp-access.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { checkMcpSkills, serve } from "@acid-cat/cli";
+import { checkMcpSkills, serve } from "@acid-cat/toolkit";
 import { App } from "@acid-cat/core-effect";
-import type { Served } from "@acid-cat/cli";
+import type { Served } from "@acid-cat/toolkit";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 
