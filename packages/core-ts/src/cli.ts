@@ -5,10 +5,12 @@ import {
   CLI_WATCH_EXIT_CODES,
   cliAfterPage,
   cliAliases,
+  cliAliasFlagSets,
   cliAliasOfArgs,
   cliAliasInput,
   cliAliasSynopsis,
   cliAliasUsage,
+  cliCheckFlagSets,
   cliCommandList,
   cliEventSynopsis,
   cliEventUsage,
@@ -19,6 +21,7 @@ import {
   cliFlagCase,
   cliFlagErrors,
   cliFlagName,
+  cliFlagSetsOf,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
@@ -27,6 +30,7 @@ import {
   cliPages,
   cliPositions,
   cliReadArguments,
+  cliReconstructFlagSets,
   cliRepeatedItems,
   cliResolve,
   cliStandardInput,
@@ -42,9 +46,10 @@ import {
   normalizeCallFailure,
   ownMember,
   MISSING_CAPABILITY_MESSAGE,
+  resolveCliFlagSets,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, CliFilterField, CliFlagCase, JsonObject, Outcome } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, CliFilterField, CliFlagCase, CliFlagSets, JsonObject, Outcome, ResolvedCliFlagSet } from "@acid-cat/spec-ts";
 
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { CliAttachmentOpenError, nodeReadAttachmentFile, registerCliAttachment } from "@acid-cat/shared-ts/cli-attachments";
@@ -59,6 +64,7 @@ import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generate
 
 import { cliFormatErrors, cliLayout, cliListText } from "./cli-human.ts";
 import type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliRender } from "./cli-human.ts";
+import { catalogOf } from "./app.ts";
 import type { App, ToJsonSchema } from "./app.ts";
 import { createSession } from "./session.ts";
 
@@ -185,18 +191,21 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const types = catalog.$defs ?? {};
   const commands = Object.keys(catalog.capabilities).map((id) => ({ id, path: commandPath(id) }));
   checkCommandPaths(commands.map(({ path }) => path));
-  const cliFlagProblems = cliFlagErrors(catalog, target);
+  const fullCatalog = catalogOf(app, { toJsonSchema: options.toJsonSchema });
+  const cliFlagProblems = cliFlagErrors(fullCatalog, target);
   if (cliFlagProblems.length > 0) throw new Error(cliFlagProblems.join("\n"));
   const flagCase = cliFlagCase(catalog, target);
   const declared = cliAliases(catalog, target);
   const { aliases, default: defaultAlias, errors: aliasErrors } = declared;
   if (aliasErrors.length > 0) throw new Error(aliasErrors.join("\n"));
+  const flagSetsOf = (id: string): CliFlagSets | undefined => cliFlagSetsOf(catalog, target, id);
+  const aliasFlagSets = (alias: CliAlias): CliFlagSets | undefined => cliAliasFlagSets(catalog, target, alias);
   const usageOf = (id: string): string => {
     const input = capabilityIn(catalog, id).input;
-    return cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase);
+    return cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase, flagSetsOf(id));
   };
-  const aliasUsage = (alias: CliAlias): string => cliAliasUsage(options.name, alias, cliAliasInput(catalog, alias), flagCase);
-  const aliasSynopsis = (alias: CliAlias): string => cliAliasSynopsis(options.name, alias, cliAliasInput(catalog, alias), flagCase);
+  const aliasUsage = (alias: CliAlias): string => cliAliasUsage(options.name, alias, cliAliasInput(catalog, alias), flagCase, aliasFlagSets(alias));
+  const aliasSynopsis = (alias: CliAlias): string => cliAliasSynopsis(options.name, alias, cliAliasInput(catalog, alias), flagCase, aliasFlagSets(alias));
   const aliasUsages = (kind: CliAlias["kind"], id: string): readonly string[] =>
     aliases.filter((alias) => alias.kind === kind && alias.id === id).map(aliasUsage);
 
@@ -317,13 +326,23 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       throw error;
     }
   };
-  const flagsInput = async (args: readonly string[], schema: JsonObject, capabilityId?: string): Promise<Record<string, unknown>> => {
-    const { input, fromStandardInput, attachments } = parseFlags(args, schema, flagCase);
+  const flagsInput = async (args: readonly string[], schema: JsonObject, capabilityId?: string, flagSets?: CliFlagSets): Promise<Record<string, unknown>> => {
+    const { input, flagSetValues, resolvedFlagSets, fromStandardInput, attachments } = parseFlags(args, schema, flagCase, flagSets);
     if (fromStandardInput !== undefined) {
       if (fromStandardInput.attachment) {
         input.set(fromStandardInput.name, await registerAttachment(capabilityId, "-"));
       } else {
-        input.set(fromStandardInput.name, valueOf(fromStandardInput.flagName, await standardInput(), fromStandardInput.type));
+        const value = valueOf(fromStandardInput.flagName, await standardInput(), fromStandardInput.type);
+        if (fromStandardInput.flagSet !== undefined) {
+          let values = flagSetValues.get(fromStandardInput.flagSet);
+          if (values === undefined) {
+            values = new Map<string, unknown>();
+            flagSetValues.set(fromStandardInput.flagSet, values);
+          }
+          values.set(fromStandardInput.name, value);
+        } else {
+          input.set(fromStandardInput.name, value);
+        }
       }
     }
     for (const binding of attachments) {
@@ -334,6 +353,9 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
         for (const path of binding.paths) handles.push(await registerAttachment(capabilityId, path));
         input.set(binding.name, handles);
       }
+    }
+    for (const [prop, value] of cliReconstructFlagSets(resolvedFlagSets, flagSetValues)) {
+      input.set(prop, value);
     }
     return Object.fromEntries(input);
   };
@@ -389,20 +411,21 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const runAlias = async (alias: CliAlias, rest: readonly string[]): Promise<number> => {
     const entry = alias.kind === "event" ? catalog.events?.[alias.id] : catalog.capabilities[alias.id];
     if (entry === undefined) throw new Error(`The catalog of the session has no ${alias.kind} ${alias.id}.`);
+    const currentFlagSets = aliasFlagSets(alias);
     if (isHelp(rest)) {
       const aliasSchema = cliAliasInput(catalog, alias);
-      io.stdout(cliHelp(aliasSynopsis(alias), entry.description, aliasSchema, { event: alias.kind === "event", positional: alias.arguments, flagCase }));
+      io.stdout(cliHelp(aliasSynopsis(alias), entry.description, aliasSchema, { event: alias.kind === "event", positional: alias.arguments, flagCase, flagSets: currentFlagSets }));
       return CLI_EXIT_CODES.value;
     }
     const schema = cliAliasInput(catalog, alias) ?? NO_FLAGS;
-    const normalized = cliNormalizeFlagArgs(rest, schema, flagCase, { event: alias.kind === "event" });
+    const normalized = cliNormalizeFlagArgs(rest, schema, flagCase, { event: alias.kind === "event", flagSets: currentFlagSets });
     if ("error" in normalized) throw new UsageError(normalized.error, CLI_EXIT_CODES["invalid-input"]);
-    const read = flagsAndValues(alias, schema, normalized.args, flagCase);
+    const read = flagsAndValues(alias, schema, normalized.args, flagCase, currentFlagSets);
     const { flagArgs, resume } = alias.kind === "event" ? resumeFlags(read) : { flagArgs: read, resume: {} };
     const run = async (input: unknown): Promise<number> =>
       alias.kind === "event" ? await follow(alias.id, input, resume) : await invoke(alias.id, input);
     if (schema.properties !== undefined) {
-      return await run({ ...alias.input, ...(await flagsInput(flagArgs, schema, alias.kind === "capability" ? alias.id : undefined)) });
+      return await run({ ...alias.input, ...(await flagsInput(flagArgs, schema, alias.kind === "capability" ? alias.id : undefined, currentFlagSets)) });
     }
     const [text = "{}", extra] = flagArgs;
     if (extra !== undefined) throw new UsageError(`Unexpected argument ${extra}.`, CLI_EXIT_CODES["invalid-input"]);
@@ -534,14 +557,15 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const capability = capabilityIn(catalog, match.id);
     const capabilityInput = capability.input === undefined ? undefined : cliInputSchema(capability.input, types);
     const schema = capabilityInput ?? cliInputSchema({ type: "object" }, types);
+    const capFlagSets = flagSetsOf(match.id);
     const flagArgs = args.slice(match.path.length);
     if (isHelp(flagArgs)) {
-      io.stdout(cliHelp(cliSynopsis(options.name, match.id, capabilityInput, flagCase), capability.description, capabilityInput, { flagCase }));
+      io.stdout(cliHelp(cliSynopsis(options.name, match.id, capabilityInput, flagCase, capFlagSets), capability.description, capabilityInput, { flagCase, flagSets: capFlagSets }));
       return CLI_EXIT_CODES.value;
     }
-    const normalized = cliNormalizeFlagArgs(flagArgs, schema, flagCase);
+    const normalized = cliNormalizeFlagArgs(flagArgs, schema, flagCase, { flagSets: capFlagSets });
     if ("error" in normalized) throw new UsageError(normalized.error, CLI_EXIT_CODES["invalid-input"]);
-    return await invoke(match.id, await flagsInput(normalized.args, schema, match.id));
+    return await invoke(match.id, await flagsInput(normalized.args, schema, match.id, capFlagSets));
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     io.stderr(error.message);
@@ -558,10 +582,10 @@ const jsonOf = (value: unknown): unknown => {
 
 type Resume = { cursor?: string; maxAgeMs?: number };
 
-function flagsAndValues(command: Pick<CliAlias, "kind" | "arguments">, schema: JsonObject, args: readonly string[], flagCase: CliFlagCase): readonly string[] {
+function flagsAndValues(command: Pick<CliAlias, "kind" | "arguments">, schema: JsonObject, args: readonly string[], flagCase: CliFlagCase, flagSets?: CliFlagSets): readonly string[] {
   const readsFlags = command.kind === "event" ? schema.properties !== undefined : command.arguments !== undefined;
   if (!readsFlags) return args;
-  const read = cliReadArguments(args, cliPositions(command, schema, flagCase), cliValueFlags(command, schema, flagCase));
+  const read = cliReadArguments(args, cliPositions(command, schema, flagCase), cliValueFlags(command, schema, flagCase, flagSets));
   if ("missingValue" in read) throw new UsageError(`The flag ${read.missingValue} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
   return read.args;
 }
@@ -595,32 +619,91 @@ type AttachmentBinding =
 
 interface ParsedFlags {
   readonly input: Map<string, unknown>;
-  readonly fromStandardInput: { readonly name: string; readonly flagName: string; readonly type: JsonObject; readonly attachment: boolean } | undefined;
+  readonly flagSetValues: Map<string, Map<string, unknown>>;
+  readonly resolvedFlagSets: readonly ResolvedCliFlagSet[];
+  readonly fromStandardInput: { readonly flagSet?: string; readonly name: string; readonly flagName: string; readonly type: JsonObject; readonly attachment: boolean } | undefined;
   readonly attachments: readonly AttachmentBinding[];
 }
 
-function parseFlags(args: readonly string[], schema: JsonObject, flagCase: CliFlagCase): ParsedFlags {
+type FlagTarget =
+  | { readonly kind: "top"; readonly name: string; readonly declared: JsonObject; readonly resolved: JsonObject }
+  | { readonly kind: "flagSet"; readonly flagSet: string; readonly name: string; readonly declared: JsonObject; readonly resolved: JsonObject };
+
+function parseFlags(args: readonly string[], schema: JsonObject, flagCase: CliFlagCase, flagSets?: CliFlagSets): ParsedFlags {
   const properties = objectOrEmpty(schema.properties);
   const definitions = objectOrEmpty(schema.$defs);
-  const propertyByFlag = new Map<string, string>();
-  for (const property of Object.keys(properties)) propertyByFlag.set(cliFlagName(property, flagCase), property);
+  const resolvedFlagSets = resolveCliFlagSets(schema, flagSets, flagCase);
+  const flagSetProps = new Set(resolvedFlagSets.map((fs) => fs.property));
+  const targetByFlag = new Map<string, FlagTarget>();
+  for (const property of Object.keys(properties)) {
+    if (flagSetProps.has(property)) continue;
+    const declared = objectOrEmpty(ownMember(properties, property));
+    targetByFlag.set(cliFlagName(property, flagCase), { kind: "top", name: property, declared, resolved: cliResolve(declared, definitions) });
+  }
+  for (const fs of resolvedFlagSets) {
+    for (const child of fs.children) {
+      targetByFlag.set(child.flagName, { kind: "flagSet", flagSet: fs.property, name: child.property, declared: child.declared, resolved: child.resolved });
+    }
+  }
   // A map, not an object, so that a flag name such as `__proto__` or `constructor` is an ordinary key.
   const input = new Map<string, unknown>();
+  const flagSetValues = new Map<string, Map<string, unknown>>();
+  const flagSetProvided = new Map<string, Set<string>>();
+  const markProvided = (fs: string, child: string) => {
+    let set = flagSetProvided.get(fs);
+    if (set === undefined) {
+      set = new Set<string>();
+      flagSetProvided.set(fs, set);
+    }
+    set.add(child);
+  };
+  const setFlagSetValue = (fs: string, child: string, value: unknown) => {
+    let values = flagSetValues.get(fs);
+    if (values === undefined) {
+      values = new Map<string, unknown>();
+      flagSetValues.set(fs, values);
+    }
+    values.set(child, value);
+  };
   let fromStandardInput: ParsedFlags["fromStandardInput"];
   let stdinClaimed = false;
   const attachmentSingles = new Map<string, string>();
   const repeated = new Map<string, { readonly flagName: string; readonly items: JsonObject; readonly values: string[]; readonly attachment: boolean }>();
+  const flagSetRepeated = new Map<string, { readonly flagSet: string; readonly name: string; readonly flagName: string; readonly items: JsonObject; readonly values: string[] }>();
   const filterValues: string[] = [];
   let filterFields: readonly CliFilterField[] | undefined;
   const flagsAndValues = args.values();
   for (const arg of flagsAndValues) {
     if (!arg.startsWith("--")) throw new UsageError(`Unexpected argument ${arg}.`, CLI_EXIT_CODES["invalid-input"]);
     const [flagName = "", inline] = arg.slice(2).split(/=(.*)/s, 2);
-    const name = propertyByFlag.get(flagName);
-    if (name === undefined) throw new UsageError(`Unknown flag --${flagName}.`, CLI_EXIT_CODES["invalid-input"]);
-    const property = ownMember(properties, name);
-    const declared = objectOrEmpty(property);
-    const type = cliResolve(declared, definitions);
+    const target = targetByFlag.get(flagName);
+    if (target === undefined) throw new UsageError(`Unknown flag --${flagName}.`, CLI_EXIT_CODES["invalid-input"]);
+    const { declared, resolved: type } = target;
+    if (target.kind === "flagSet") {
+      markProvided(target.flagSet, target.name);
+      if (type.type === "boolean") {
+        setFlagSetValue(target.flagSet, target.name, inline === undefined ? true : inline === "true");
+        continue;
+      }
+      const text = inline ?? flagsAndValues.next().value;
+      if (text === undefined) throw new UsageError(`The flag --${flagName} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
+      const items = cliRepeatedItems(type, definitions);
+      if (text === "-" && cliStandardInput(declared, definitions) !== "none") {
+        if (stdinClaimed) throw new UsageError(MESSAGES.twoStandardInputs, CLI_EXIT_CODES["invalid-input"]);
+        stdinClaimed = true;
+        fromStandardInput = { flagSet: target.flagSet, name: target.name, flagName, type, attachment: false };
+        flagSetValues.get(target.flagSet)?.delete(target.name);
+      } else if (items === undefined) {
+        setFlagSetValue(target.flagSet, target.name, valueOf(flagName, text, type));
+      } else {
+        const key = `${target.flagSet}\u0000${target.name}`;
+        const flag = flagSetRepeated.get(key) ?? { flagSet: target.flagSet, name: target.name, flagName, items, values: [] };
+        flag.values.push(text);
+        flagSetRepeated.set(key, flag);
+      }
+      continue;
+    }
+    const name = target.name;
     if (type.type === "boolean") {
       input.set(name, inline === undefined ? true : inline === "true");
       continue;
@@ -645,7 +728,7 @@ function parseFlags(args: readonly string[], schema: JsonObject, flagCase: CliFl
     } else if (isAttachment) {
       attachmentSingles.set(name, text);
       input.delete(name);
-      if (fromStandardInput?.name === name) fromStandardInput = undefined;
+      if (fromStandardInput?.flagSet === undefined && fromStandardInput?.name === name) fromStandardInput = undefined;
     } else if (items === undefined) {
       input.set(name, valueOf(flagName, text, type));
     } else {
@@ -672,6 +755,9 @@ function parseFlags(args: readonly string[], schema: JsonObject, flagCase: CliFl
       input.set(name, cliJsonArray(values) ?? values.map((text) => valueOf(flagName, text, items)));
     }
   }
+  for (const { flagSet, name, flagName, items, values } of flagSetRepeated.values()) {
+    setFlagSetValue(flagSet, name, cliJsonArray(values) ?? values.map((text) => valueOf(flagName, text, items)));
+  }
   if (filterFields !== undefined) {
     const read = cliFilters(filterValues, filterFields);
     if ("error" in read) throw new UsageError(read.error, CLI_EXIT_CODES["invalid-input"]);
@@ -680,13 +766,24 @@ function parseFlags(args: readonly string[], schema: JsonObject, flagCase: CliFl
   const attachmentNames = new Set(attachments.map((each) => each.name));
   const required = Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === "string") : [];
   for (const name of required) {
-    if (!input.has(name) && fromStandardInput?.name !== name && !attachmentNames.has(name)) {
+    if (flagSetProps.has(name)) continue;
+    const isStdin = fromStandardInput?.flagSet === undefined && fromStandardInput?.name === name;
+    if (!input.has(name) && !isStdin && !attachmentNames.has(name)) {
       throw new UsageError(`The flag --${cliFlagName(name, flagCase)} is required.`, CLI_EXIT_CODES["invalid-input"]);
     }
   }
+  const flagSetError = cliCheckFlagSets(resolvedFlagSets, flagSetProvided);
+  if (flagSetError !== undefined) throw new UsageError(flagSetError, CLI_EXIT_CODES["invalid-input"]);
+  const stdinOverwritten =
+    fromStandardInput !== undefined &&
+    (fromStandardInput.flagSet === undefined
+      ? input.has(fromStandardInput.name)
+      : flagSetValues.get(fromStandardInput.flagSet)?.has(fromStandardInput.name) === true);
   return {
     input,
-    fromStandardInput: fromStandardInput === undefined || input.has(fromStandardInput.name) ? undefined : fromStandardInput,
+    flagSetValues,
+    resolvedFlagSets,
+    fromStandardInput: stdinOverwritten ? undefined : fromStandardInput,
     attachments,
   };
 }

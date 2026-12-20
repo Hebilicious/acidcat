@@ -1,0 +1,662 @@
+{
+  "validationCases": [
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": false,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": true,
+      "reason": "ok"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": true,
+        "primaryInProps": true,
+        "primaryRequired": true,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": true,
+      "reason": "ok"
+    },
+    {
+      "input": {
+        "inTarget": false,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": false,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "not-in-target"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": false,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": false,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "property-missing"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": false,
+        "hasForbiddenChild": false,
+        "hasPrimary": false,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "not-object-with-properties"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": true,
+        "hasPrimary": false,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "forbidden-child"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": true,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "primary-missing"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": true,
+        "primaryInProps": true,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "primary-not-required"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": true,
+        "primaryInProps": true,
+        "primaryRequired": true,
+        "primaryIsBool": true,
+        "hasCollision": false,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "primary-boolean"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": false,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": true,
+        "inAliasArguments": false
+      },
+      "valid": false,
+      "reason": "collision"
+    },
+    {
+      "input": {
+        "inTarget": true,
+        "propVisible": true,
+        "isObjectWithProps": true,
+        "hasForbiddenChild": false,
+        "hasPrimary": false,
+        "primaryInProps": false,
+        "primaryRequired": false,
+        "primaryIsBool": false,
+        "hasCollision": false,
+        "inAliasArguments": true
+      },
+      "valid": false,
+      "reason": "alias-argument"
+    }
+  ],
+  "runtimeCases": [
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "omit",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "omit",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "omit",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "omit",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "omit",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "omit",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "missing-required",
+        "exitCode": 3,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "missing-required",
+        "exitCode": 3,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": false,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "empty-object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "empty-object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "empty-object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "empty-object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": false,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "missing-required",
+        "exitCode": 3,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "missing-required",
+        "exitCode": 3,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "missing-required",
+        "exitCode": 3,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": false,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "missing-required",
+        "exitCode": 3,
+        "readsStdin": false,
+        "includeProperty": false
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": false,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": false
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": false,
+        "includeProperty": true
+      }
+    },
+    {
+      "input": {
+        "topRequired": true,
+        "hasRequiredChild": true,
+        "requiredChildGiven": true,
+        "optionalChildGiven": true,
+        "stdinRequested": true
+      },
+      "result": {
+        "outcome": "object",
+        "exitCode": 0,
+        "readsStdin": true,
+        "includeProperty": true
+      }
+    }
+  ]
+}

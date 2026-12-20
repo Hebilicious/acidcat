@@ -62,6 +62,7 @@ tasks:
       - "/packages/core-rust/tests/fixtures/cli_alias_cases.json"
       - "/packages/spec-ts/test/fixtures/cli-filter-cases.json"
       - "/packages/core-rust/tests/fixtures/cli_filter_cases.json"
+      - "/packages/spec-ts/test/fixtures/cli-flagsets-cases.json"
       - "lifecycle/Facts.tla"
 
   typecheck:

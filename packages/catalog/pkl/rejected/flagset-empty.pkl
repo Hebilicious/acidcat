@@ -1,0 +1,20 @@
+// pkl eval fails with: Type constraint `!isEmpty` violated
+amends "../Catalog.pkl"
+
+targets {
+  ["cli"] {
+    surfaces { "cli" }
+    cli {
+      flagSets {
+        ["a.b"] {}
+      }
+    }
+  }
+}
+
+capabilities {
+  ["a.b"] {
+    description = "Example."
+    audience { "cli" }
+  }
+}

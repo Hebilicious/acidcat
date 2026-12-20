@@ -168,6 +168,18 @@ class CliOptions {
   /// The alias that runs when the program gets no arguments.
   default: String?
 
+  /// Top-level object input properties whose child properties appear as command-line flags.
+  flagSets: Mapping<Id, Mapping<String, CliFlagSet>(!isEmpty)>
+
+  /// Members that this specification does not define, rendered with an `x-` prefix.
+  extensions: Mapping<String, Any>
+}
+
+/// A flag-set definition for one top-level object input property (spec/surfaces/cli.md#flag-sets).
+class CliFlagSet {
+  /// The required non-boolean child property that uses the flag set's own CLI name.
+  primary: String(!isEmpty)?
+
   /// Members that this specification does not define, rendered with an `x-` prefix.
   extensions: Mapping<String, Any>
 }
@@ -286,6 +298,7 @@ output {
       [Target] = (target) -> renderedTarget(target)
       [CliOptions] = (options) -> rendered(options)
       [CliAlias] = (alias) -> rendered(alias)
+      [CliFlagSet] = (flagSet) -> rendered(flagSet)
       [Capability] = (capability) -> rendered(capability)
       [Event] = (event) -> rendered(event)
     }

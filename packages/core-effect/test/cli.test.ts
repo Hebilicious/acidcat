@@ -364,3 +364,20 @@ test("App.formatFailure shares failure formatting across capabilities, respects 
     /failure format of Unused.*not in the target/,
   );
 });
+
+test("the command line stops at startup if a flag set is invalid or collides with an output flag", () => {
+  const run = Capability.make({
+    id: "probe.run",
+    description: "Run.",
+    audience: ["cli"],
+    input: Schema.Struct({ webhook: Schema.optionalKey(Schema.Struct({ cert: Schema.String })) }),
+    run: () => Effect.succeed(null),
+  });
+  const makeApp = (flagSets: Record<string, Record<string, { readonly primary?: string }>>) =>
+    App.make({ targets: { cli: { surfaces: ["cli"], cli: { flagSets } } }, capabilities: [run] });
+  assert.throws(() => Cli.command(makeApp({ "probe.missing": { webhook: {} } }), { name: "probe", version: "0.0.0" }), /not a capability/);
+  assert.throws(
+    () => Cli.command(makeApp({ "probe.run": { webhook: {} } }), { name: "probe", version: "0.0.0", output: { flags: [{ names: ["--webhook-cert"], form: "json" }] } }),
+    /--webhook-cert/,
+  );
+});

@@ -439,6 +439,26 @@ test("the command line stops when it starts if the path of a capability is the s
   assert.equal((await run("aircon.status.get", "aircon.statuses", "aircon.power.set")).code, 0);
 });
 
+test("the command line stops when it starts if a flag set is invalid or collides with an output flag", async () => {
+  const cap = defineCapability({
+    id: "probe.run",
+    description: "Run.",
+    audience: ["cli"],
+    input: z.object({ webhook: z.object({ cert: z.string() }).optional() }),
+    run: () => ok(null),
+  });
+  const makeApp = (flagSets: Record<string, Record<string, { readonly primary?: string }>>) =>
+    defineApp<Context>({ targets: { cli: { surfaces: ["cli"], cli: { flagSets } } }, capabilities: [cap] });
+  await assert.rejects(
+    commandLine(makeApp({ "probe.missing": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options() }, "list"),
+    /not a capability/,
+  );
+  await assert.rejects(
+    commandLine(makeApp({ "probe.run": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options(), output: { flags: [{ names: ["--webhook-cert"], form: "json" }] } }, "list"),
+    /--webhook-cert/,
+  );
+});
+
 test("WebMCP: a failed update keeps the last tools, and retry registers them again", async (t) => {
   const tools = new Map<string, ModelContextTool>();
   const refuse = new Set<string>();

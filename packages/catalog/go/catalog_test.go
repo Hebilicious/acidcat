@@ -266,6 +266,55 @@ func TestRefusesFiltersForAnItemSchemaWithNoFilterableField(t *testing.T) {
 	}
 }
 
+func TestWritesOptionsCliFlagSetsInCanonicalForm(t *testing.T) {
+	rendered, err := catalog.New("", "").
+		Target("cli", catalog.Target{
+			Surfaces: []string{"cli"},
+			Options: catalog.Schema{
+				"cli": catalog.Schema{
+					"flagSets": catalog.Schema{
+						"implementation.conform": catalog.Schema{
+							"webhook": catalog.Schema{},
+							"capnp":   catalog.Schema{"primary": "address"},
+						},
+					},
+				},
+			},
+		}).
+		Capability("implementation.conform", catalog.Capability{
+			Description: "Run conformance checks.",
+			Audience:    []string{"cli"},
+			Input: catalog.Schema{
+				"type": "object",
+				"properties": catalog.Schema{
+					"capnp": catalog.Schema{
+						"type":     "object",
+						"title":    "Cap'n Proto",
+						"required": []string{"address"},
+						"properties": catalog.Schema{
+							"address": catalog.Schema{"type": "string"},
+							"tls":     catalog.Schema{"type": "boolean"},
+						},
+					},
+					"webhook": catalog.Schema{
+						"type":     "object",
+						"title":    "Webhook",
+						"required": []string{"cert"},
+						"properties": catalog.Schema{
+							"cert":     catalog.Schema{"type": "string"},
+							"minTtlMs": catalog.Schema{"type": "integer"},
+						},
+					},
+				},
+			},
+		}).
+		Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectBytes(t, rendered, "../testdata/flagsets.acidcat.json")
+}
+
 func expectBytes(t *testing.T, rendered, path string) {
 	t.Helper()
 	expected, err := os.ReadFile(path)
