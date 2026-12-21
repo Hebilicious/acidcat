@@ -1,7 +1,7 @@
 /**
  * The modules that need Node.js. The main entry point, `@acid-cat/core-effect`, works in all runtimes.
  *
- * `NodeCli` and `NodeMcp` need `@effect/platform-node`. `NodeServer` and `NodeWebhook` need only Node.js. Import them
+ * `NodeCli` and `NodeMcp` need `@effect/platform-node`. `NodeServer` needs `ws`, and `NodeWebhook` needs only Node.js. Import them
  * from `@acid-cat/core-effect/NodeServer` and `@acid-cat/core-effect/NodeWebhook` to serve without
  * `@effect/platform-node`.
  */
