@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { conform } from "@acid-cat/cli";
+import { conform } from "@acid-cat/toolkit";
 
 import { assertFailedChecks, DEADLINE, DID_NOT_SETTLE, TIMEOUT, useBrokenFixture } from "./conform-self-support.ts";
 
@@ -11,7 +11,7 @@ describe("acid-cat conform fails call cancellation faults across surfaces, and r
   test("ignore-call-cancellation fails only the call cancellation checks across surfaces, and returns", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
     const runs = await Promise.all([
-      conform({ signal: t.signal, mcp: server.mcpUrl("ignore-call-cancellation"), deadline: DEADLINE }),
+      conform({ signal: t.signal, mcp: { url: server.mcpUrl("ignore-call-cancellation") }, deadline: DEADLINE }),
       conform({ signal: t.signal, http: server.httpUrl("ignore-call-cancellation"), deadline: DEADLINE }),
       conform({ signal: t.signal, cli: server.cliArgs("ignore-call-cancellation"), deadline: DEADLINE }),
       conform({ signal: t.signal, webmcp: server.webmcp("ignore-call-cancellation"), deadline: DEADLINE }),

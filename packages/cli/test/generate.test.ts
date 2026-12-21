@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { generate as generateSource, generateEffect, generateGo, generateRust, generateTs, GenerateError } from "../src/index.ts";
 import type { Catalog } from "../src/index.ts";
-import { KEYWORDS } from "../src/generate/keywords.ts";
+import { KEYWORDS } from "../../toolkit/src/generate/keywords.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 function folderOf(t: TestContext) {

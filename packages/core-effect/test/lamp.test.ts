@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { check } from "@acid-cat/cli";
+import { check } from "@acid-cat/toolkit";
 import { Effect, Fiber, Layer, Scope, Stream } from "effect";
 
 import { App, Session } from "../src/index.ts";

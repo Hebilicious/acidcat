@@ -1,0 +1,45 @@
+{
+  "name": "@acid-cat/toolkit",
+  "version": "0.52.0",
+  "private": true,
+  "sideEffects": false,
+  "description": "Catalog checking, code generation and conformance library bundled into @acid-cat/cli and used directly by workspace packages.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./generate": "./src/generate/index.ts",
+    "./conform": "./src/conform/index.ts",
+    "./conform-primitives": "./src/conform-primitives.ts",
+    "./capnp-bindings": "./src/generate/capnp-bindings.ts"
+  },
+  "dependencies": {
+    "@acid-cat/catalog": "workspace:*",
+    "@acid-cat/shared-ts": "workspace:*",
+    "@acid-cat/spec-ts": "workspace:*",
+    "@modelcontextprotocol/client": "catalog:",
+    "capnp-es": "catalog:",
+    "effect": "catalog:",
+    "everystate": "catalog:",
+    "fast-check": "catalog:",
+    "ws": "catalog:"
+  },
+  "peerDependencies": {
+    "playwright": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "playwright": "catalog:",
+    "typescript": "catalog:",
+    "zod": "catalog:"
+  }
+}

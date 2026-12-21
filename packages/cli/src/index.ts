@@ -1,8 +1,25 @@
-export { bundle, check, isCatalog, targetCatalog } from "./catalog.ts";
-export type { Catalog, Report } from "./catalog.ts";
-export { checkMcpSkills, conform, createNativeWebMcpClient, createTestHost, fixture, serve } from "./conform/index.ts";
-export type { Check, ConformOptions, McpSkillsOptions, PollSettings, Routes, Served, ServerStop, StoppableServer, TestHost, WebHandler, WebhookSettings } from "./conform/index.ts";
-export { generate, generateCapnp, generateEffect, generateGo, generateProto, generateRust, generateTs, GenerateError, parseCapnpLockfile, parseProtoLockfile } from "./generate/index.ts";
+export {
+  bundle,
+  check,
+  checkMcpSkills,
+  conform,
+  createNativeWebMcpClient,
+  createTestHost,
+  fixture,
+  generate,
+  generateCapnp,
+  generateEffect,
+  generateGo,
+  generateProto,
+  generateRust,
+  generateTs,
+  GenerateError,
+  isCatalog,
+  parseCapnpLockfile,
+  parseProtoLockfile,
+  serve,
+  targetCatalog,
+} from "@acid-cat/toolkit";
 export type {
   CapnpLockedEnum,
   CapnpLockedEnumerant,
@@ -12,6 +29,12 @@ export type {
   CapnpLockedStruct,
   CapnpLockedType,
   CapnpLockfile,
+  Catalog,
+  Check,
+  ConformCapnpOptions,
+  ConformMcpOptions,
+  ConformOptions,
+  ConformPollLeaseOptions,
   GenerateCapnpOptions,
   GenerateCapnpResult,
   GenerateCore,
@@ -19,10 +42,19 @@ export type {
   GenerateOptions,
   GenerateProtoOptions,
   GenerateProtoResult,
+  McpSkillsOptions,
   ProtoLockedEnum,
   ProtoLockedEnumValue,
   ProtoLockedField,
   ProtoLockedMessage,
   ProtoLockedType,
   ProtoLockfile,
-} from "./generate/index.ts";
+  Report,
+  Routes,
+  Served,
+  ServerStop,
+  StoppableServer,
+  TestHost,
+  WebHandler,
+  WebhookSettings,
+} from "@acid-cat/toolkit";

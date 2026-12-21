@@ -7,6 +7,7 @@
   "devDependencies": {
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/cli": "workspace:*",
+    "@acid-cat/toolkit": "workspace:*",
     "@acid-cat/core-suite": "workspace:*",
     "@kazix/core": "catalog:",
     "@types/node": "catalog:",

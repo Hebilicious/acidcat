@@ -369,6 +369,9 @@ importers:
       '@acid-cat/core-suite':
         specifier: workspace:*
         version: link:packages/core-suite
+      '@acid-cat/toolkit':
+        specifier: workspace:*
+        version: link:packages/toolkit
       '@kazix/core':
         specifier: 'catalog:'
         version: 0.6.0
@@ -402,9 +405,6 @@ importers:
       '@acid-cat/catalog':
         specifier: workspace:*
         version: link:../packages/catalog/typescript
-      '@acid-cat/cli':
-        specifier: workspace:*
-        version: link:../packages/cli
       '@acid-cat/core-effect':
         specifier: workspace:*
         version: link:../packages/core-effect
@@ -414,6 +414,9 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../packages/spec-ts
+      '@acid-cat/toolkit':
+        specifier: workspace:*
+        version: link:../packages/toolkit
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -511,9 +514,6 @@ importers:
       '@acid-cat/catalog':
         specifier: workspace:*
         version: link:../../packages/catalog/typescript
-      '@acid-cat/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@acid-cat/core-effect':
         specifier: workspace:*
         version: link:../../packages/core-effect
@@ -523,6 +523,9 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../../packages/spec-ts
+      '@acid-cat/toolkit':
+        specifier: workspace:*
+        version: link:../../packages/toolkit
       '@elysiajs/node':
         specifier: 'catalog:'
         version: 1.4.5(elysia@1.4.30(@sinclair/typebox@0.34.52)(exact-mirror@1.2.6)(file-type@22.1.1(supports-color@7.2.0))(openapi-types@12.1.3)(typescript@7.0.2))
@@ -671,6 +674,9 @@ importers:
       '@acid-cat/shared-ts':
         specifier: workspace:*
         version: link:../shared-ts
+      '@acid-cat/toolkit':
+        specifier: workspace:*
+        version: link:../toolkit
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -711,15 +717,15 @@ importers:
       '@acid-cat/capnp-ts':
         specifier: workspace:*
         version: link:../capnp-ts
-      '@acid-cat/cli':
-        specifier: workspace:*
-        version: link:../cli
       '@acid-cat/core-suite':
         specifier: workspace:*
         version: link:../core-suite
       '@acid-cat/shared-ts':
         specifier: workspace:*
         version: link:../shared-ts
+      '@acid-cat/toolkit':
+        specifier: workspace:*
+        version: link:../toolkit
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.3.0(@opentelemetry/api@1.10.0))
@@ -753,15 +759,15 @@ importers:
       '@acid-cat/catalog':
         specifier: workspace:*
         version: link:../catalog/typescript
-      '@acid-cat/cli':
-        specifier: workspace:*
-        version: link:../cli
       '@acid-cat/shared-ts':
         specifier: workspace:*
         version: link:../shared-ts
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
+      '@acid-cat/toolkit':
+        specifier: workspace:*
+        version: link:../toolkit
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.3.0(@opentelemetry/api@1.10.0))
@@ -812,15 +818,15 @@ importers:
       '@acid-cat/capnp-ts':
         specifier: workspace:*
         version: link:../capnp-ts
-      '@acid-cat/cli':
-        specifier: workspace:*
-        version: link:../cli
       '@acid-cat/core-suite':
         specifier: workspace:*
         version: link:../core-suite
       '@acid-cat/shared-ts':
         specifier: workspace:*
         version: link:../shared-ts
+      '@acid-cat/toolkit':
+        specifier: workspace:*
+        version: link:../toolkit
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -928,6 +934,52 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+
+  packages/toolkit:
+    dependencies:
+      '@acid-cat/catalog':
+        specifier: workspace:*
+        version: link:../catalog/typescript
+      '@acid-cat/shared-ts':
+        specifier: workspace:*
+        version: link:../shared-ts
+      '@acid-cat/spec-ts':
+        specifier: workspace:*
+        version: link:../spec-ts
+      '@modelcontextprotocol/client':
+        specifier: 'catalog:'
+        version: 2.4.0
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+      everystate:
+        specifier: 'catalog:'
+        version: 0.4.6
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.10.2
+      ws:
+        specifier: 'catalog:'
+        version: 8.22.2
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      '@types/ws':
+        specifier: 'catalog:'
+        version: 8.18.2
+      playwright:
+        specifier: 'catalog:'
+        version: 1.65.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
   site:
     dependencies:

@@ -2,7 +2,7 @@ import { isCidr, MCP_EVENTS_EXTENSION, MCP_SERVER_CARD_CACHE_CONTROL, MCP_SERVER
 import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
 
-import cardJsonSchema from "../../conformance/server-card.schema.json" with { type: "json" };
+import cardJsonSchema from "../../../cli/conformance/server-card.schema.json" with { type: "json" };
 import { isObject, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { expect, expectEqual } from "./check.ts";

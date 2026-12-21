@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 
-import { conform } from "@acid-cat/cli";
-import type { Check } from "@acid-cat/cli";
+import { conform } from "@acid-cat/toolkit";
+import type { Check } from "@acid-cat/toolkit";
 import { coreSuite } from "@acid-cat/core-suite";
 
 import { httpHandler, mcpHandler, mcpHandshake, memoryAttachmentStore, refuse } from "../src/index.ts";
@@ -84,13 +84,12 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
   test("through MCP over HTTP, with the handshake, poll and webhook delivery", { timeout }, async (t) => {
     const results = await conform({
       signal: t.signal,
-      mcp: `${url}/mcp`,
-      mcpHandshake: true,
-      mcpOAuth: `${url}/oauth-mcp`,
+      mcp: { url: `${url}/mcp`, handshake: true },
+      mcpOauth: `${url}/oauth-mcp`,
       mcpTextOnly: `${url}/mcp-text-only`,
       allowedOrigin: ALLOWED_ORIGIN,
-      poll: POLL,
-      pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS },
+      pollBuffer: POLL.bufferLimit,
+      pollLease: { mcp: `${url}/mcp-lease`, ms: POLL_LEASE_MS },
       webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS },
     });
     assertConforms(results, 60);
@@ -103,7 +102,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
         signal: t.signal,
         mcpStdio: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts")],
         mcpStdioTextOnly: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts"), "--text-only"],
-        poll: POLL,
+        pollBuffer: POLL.bufferLimit,
       }),
       50,
     );
@@ -137,32 +136,38 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
     try {
       const plainResults = await conform({
         signal: t.signal,
-        capnp: plain.address,
-        capnpMode: "gate",
-        capnpToken: "conform-token",
-        capnpBufferLimit: 4,
+        capnp: {
+          address: plain.address,
+          mode: "gate",
+          token: "conform-token",
+          bufferLimit: 4,
+        },
       });
       assertConforms(plainResults, 19);
       assert.ok(plainResults.some((result) => result.rule === "spec/invocation.md#sessions"), "Cap'n Proto lifecycle traces are checked");
       assertConforms(
         await conform({
           signal: t.signal,
-          capnp: zstd.address,
-          capnpMode: "gate",
-          capnpToken: "conform-token",
-          capnpBufferLimit: 4,
-          capnpZstd: true,
+          capnp: {
+            address: zstd.address,
+            mode: "gate",
+            token: "conform-token",
+            bufferLimit: 4,
+            compression: "zstd",
+          },
         }),
         21,
       );
       assertConforms(
         await conform({
           signal: t.signal,
-          capnp: zstdStream.address,
-          capnpMode: "gate",
-          capnpToken: "conform-token",
-          capnpBufferLimit: 4,
-          capnpZstdStream: true,
+          capnp: {
+            address: zstdStream.address,
+            mode: "gate",
+            token: "conform-token",
+            bufferLimit: 4,
+            compression: "zstd-stream",
+          },
         }),
         21,
       );
@@ -211,7 +216,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
     assertConforms(
       await conform({
         signal: t.signal,
-        serverStop: async () => {
+        stopServer: async () => {
           const shared = options();
           const stopMcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...shared, poll: POLL });
           const stopHttp = httpHandler(fixture, { allowedOrigins: [], base: "/api", ...shared });

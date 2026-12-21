@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { checkMcpSkills } from "@acid-cat/cli";
+import { checkMcpSkills } from "@acid-cat/toolkit";
 import { build } from "esbuild";
 
 import { catalogOf, defineApp, defineSkill, mcpHandler } from "../src/index.ts";

@@ -24,8 +24,8 @@ import {
   sorted,
   startsOf,
   until,
-} from "@acid-cat/cli/conform-primitives";
-import type { Invoke, JsonObject, Session, WatchTrace } from "@acid-cat/cli/conform-primitives";
+} from "@acid-cat/toolkit/conform-primitives";
+import type { Invoke, JsonObject, Session, WatchTrace } from "@acid-cat/toolkit/conform-primitives";
 import { CALL_FAILURE_KINDS, targetCatalog } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
 

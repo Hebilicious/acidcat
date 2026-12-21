@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, w
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { gzipSync } from "node:zlib";
-import { generate } from "@acid-cat/cli";
+import { generate } from "@acid-cat/toolkit";
 import { buildSync, transformSync } from "esbuild";
 import { canonical, catalog } from "./fixture.ts";
 

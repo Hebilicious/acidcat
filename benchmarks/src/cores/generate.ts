@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { generate } from "@acid-cat/cli";
+import { generate } from "@acid-cat/toolkit";
 import { catalog } from "./fixture.ts";
 
 mkdirSync(".out/cores", { recursive: true });

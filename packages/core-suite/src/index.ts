@@ -1,5 +1,5 @@
-import { DEADLINE } from "@acid-cat/cli/conform-primitives";
-import type { Check } from "@acid-cat/cli/conform-primitives";
+import { DEADLINE } from "@acid-cat/toolkit/conform-primitives";
+import type { Check } from "@acid-cat/toolkit/conform-primitives";
 
 import { checkCliBlocking } from "./cli-blocking.ts";
 import { checkForwarding } from "./forwarding.ts";
@@ -7,8 +7,8 @@ import { checkLanguage } from "./language.ts";
 import { checkRequestContext } from "./request-context.ts";
 import type { RequestContextOptions } from "./request-context.ts";
 
-export { DEADLINE } from "@acid-cat/cli/conform-primitives";
-export type { Check } from "@acid-cat/cli/conform-primitives";
+export { DEADLINE } from "@acid-cat/toolkit/conform-primitives";
+export type { Check } from "@acid-cat/toolkit/conform-primitives";
 export type { RequestContextOptions } from "./request-context.ts";
 
 export interface CoreSuiteOptions {

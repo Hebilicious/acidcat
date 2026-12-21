@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";
 
-import { conform } from "@acid-cat/cli";
+import { conform } from "@acid-cat/toolkit";
 
 import { coreSuite } from "../src/index.ts";
 import { bundledProgram } from "./bundled-program.ts";

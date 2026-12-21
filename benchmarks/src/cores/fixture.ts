@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { check, isCatalog } from "@acid-cat/cli";
+import { check, isCatalog } from "@acid-cat/toolkit";
 import { Catalog } from "@acid-cat/catalog";
 
 function fixture() {

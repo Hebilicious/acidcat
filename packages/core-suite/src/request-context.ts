@@ -15,7 +15,7 @@ import {
   readJson,
   sseReader,
   until,
-} from "@acid-cat/cli/conform-primitives";
+} from "@acid-cat/toolkit/conform-primitives";
 import { httpWebSocketUrl } from "@acid-cat/shared-ts/http-ws";
 import { httpWsClientMessage, isOccurrence } from "@acid-cat/spec-ts";
 

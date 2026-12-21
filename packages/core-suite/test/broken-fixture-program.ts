@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { writeFileSync } from "node:fs";
 
-import { isObject } from "@acid-cat/cli/conform-primitives";
+import { isObject } from "@acid-cat/toolkit/conform-primitives";
 
 import { cliMain, httpClient, mcpStdioMain, memoryAttachmentStore, runCli } from "../../core-ts/src/index.ts";
 import { fileMarker } from "../../core-ts/test/file-marker.ts";

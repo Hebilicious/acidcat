@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { abortable, Checks, expect, expectEqual, isObject, parseJson, until } from "@acid-cat/cli/conform-primitives";
+import { abortable, Checks, expect, expectEqual, isObject, parseJson, until } from "@acid-cat/toolkit/conform-primitives";
 import { INTERRUPT_GRACE_MS } from "@acid-cat/spec-ts";
 
 const SECOND_INTERRUPT_MAX_MS = 5_000;

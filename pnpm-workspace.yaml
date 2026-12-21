@@ -3,6 +3,7 @@ packages:
   - "packages/capnp-ts"
   - "packages/shared-ts"
   - "packages/mcp-handshake"
+  - "packages/toolkit"
   - "packages/cli"
   - "packages/core-suite"
   - "packages/core-effect"

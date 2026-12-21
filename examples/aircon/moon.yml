@@ -30,6 +30,7 @@ tasks:
       - "core-rust/src/catalog.generated.rs"
       - "core-go/catalog/catalog_generated.go"
       - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/model/lifecycle/*.tla"
       - "/packages/spec-ts/src/**/*.ts"
       - "/pnpm-lock.yaml"
@@ -59,7 +60,7 @@ tasks:
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
       - "test/mcp-access.ts"
-      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/model/lifecycle/*.tla"
     outputs:
       - "core-rust/target/debug/aircon"
@@ -82,7 +83,7 @@ tasks:
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
       - "test/mcp-access.ts"
-      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/model/lifecycle/*.tla"
     outputs:
       - "core-go/.out/aircon"
@@ -130,11 +131,11 @@ tasks:
       - "/packages/shared-ts/src/**/*.ts"
       - "/packages/capnp-ts/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
-      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/model/lifecycle/*.tla"
 
   test-webmcp:
-    deps: ["cli:browser"]
+    deps: ["toolkit:browser"]
     description: "Open the web page of each TypeScript core in Chromium with native document.modelContext and test its WebMCP tools."
     command: "node"
     args: ["--test", "--test-timeout=60000", "test/webmcp-page.test.ts"]
@@ -183,10 +184,10 @@ tasks:
       - "/packages/core-effect/src/internal/issues.ts"
       - "/packages/core-effect/src/internal/resume.ts"
       - "/packages/core-effect/src/internal/served.ts"
-      - "/packages/cli/src/index.ts"
-      - "/packages/cli/src/json.ts"
-      - "/packages/cli/src/conform/index.ts"
-      - "/packages/cli/src/conform/webmcp*.ts"
+      - "/packages/toolkit/src/index.ts"
+      - "/packages/toolkit/src/json.ts"
+      - "/packages/toolkit/src/conform/index.ts"
+      - "/packages/toolkit/src/conform/webmcp*.ts"
       - "/pnpm-lock.yaml"
 
   typecheck:
@@ -204,6 +205,7 @@ tasks:
       - "tsconfig.json"
       - "/tsconfig.base.json"
       - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/packages/core-ts/src/**/*.ts"
       - "/packages/core-effect/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"

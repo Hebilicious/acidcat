@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { createNativeWebMcpClient, createTestHost } from "@acid-cat/cli";
+import { createNativeWebMcpClient, createTestHost } from "@acid-cat/toolkit";
 import { Session as EffectSession, WebMcp as EffectWebMcp } from "@acid-cat/core-effect";
 import { createSession, installWebMcp } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";

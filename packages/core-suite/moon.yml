@@ -20,7 +20,7 @@ tasks:
       - "/scripts/copy-lifecycle-model.ts"
       - "/model/lifecycle/*.tla"
       - "/schemas/**/*.json"
-      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"
@@ -46,7 +46,7 @@ tasks:
       - "test/bundled-program.ts"
       - "test/conform-self*.ts"
       - "/model/lifecycle/*.tla"
-      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"
       - "/packages/cli/conformance/mcp-skills/**/*"
       - "/packages/spec-ts/src/**/*.ts"
@@ -62,7 +62,6 @@ tasks:
       - "/test-support/**/*.ts"
 
   generate-conform:
-    deps: ["cli:test-programs"]
     description: "Run generated fixture declarations for core-ts, core-effect, core-rust and core-go through acid-cat conform over HTTP."
     command: "node"
     args: ["--test", "test/generate-conform.test.ts"]
@@ -75,7 +74,7 @@ tasks:
       - "test/rust-harness/Cargo.lock"
       - "test/rust-harness/src/main.rs"
       - "/model/lifecycle/*.tla"
-      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"
       - "/packages/cli/conformance/mcp-skills/**/*"
       - "/packages/spec-ts/src/**/*.ts"
@@ -96,22 +95,21 @@ tasks:
       - "/packages/core-rust/Cargo.lock"
 
   capnp-interop:
-    deps: ["cli:test-programs"]
     description: "Run cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients against core-ts, core-effect, core-go, and core-rust over TCP, Unix, and WebSocket."
     script: |
       set -e
       mkdir -p .out
       go -C ../core-go build -o ../core-suite/.out/go-fixture ./cmd/fixture
       cargo build --locked --manifest-path ../core-rust/Cargo.toml --example fixture
-      node ../cli/.out/programs/src/main.mjs generate ../cli/conformance/fixture.acidcat.json --capnp --target api --out .out/fixture.capnp --bindings .out/fixture.bindings.json
-      node ../cli/.out/programs/src/main.mjs generate ../cli/conformance/fixture.acidcat.json --capnp --messages-only --target api --out .out/fixture-messages.capnp --lock .out/fixture.capnp.lock.json --bindings .out/fixture-messages.bindings.json
+      node test/generate-capnp-fixtures.ts
       node --test test/capnp-interop.test.ts
     inputs:
       - "test/capnp-interop.test.ts"
+      - "test/generate-capnp-fixtures.ts"
       - "/model/lifecycle/*.tla"
       - "/packages/cli/conformance/fixture.acidcat.json"
-      - "/packages/cli/src/conform/**/*.ts"
-      - "/packages/cli/src/generate/**/*.ts"
+      - "/packages/toolkit/src/conform/**/*.ts"
+      - "/packages/toolkit/src/generate/**/*.ts"
       - "/schemas/acidcat.capnp"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"
@@ -140,7 +138,7 @@ tasks:
     inputs:
       - "src/**/*.ts"
       - "test/**/*.ts"
-      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
       - "/packages/core-ts/src/**/*.ts"
       - "/packages/core-ts/test/fixture*.ts"
       - "/packages/core-ts/test/file-marker.ts"

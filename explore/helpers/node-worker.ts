@@ -3,9 +3,9 @@ import { createInterface } from "node:readline";
 
 import { Catalog, canonicalText } from "../../packages/catalog/typescript/src/index.ts";
 import type { CapabilityOptions, EventOptions, Schema, TargetOptions } from "../../packages/catalog/typescript/src/index.ts";
-import { check as checkCatalog } from "../../packages/cli/src/catalog.ts";
-import { Checks } from "../../packages/cli/src/conform/check.ts";
-import { PollLeaseTraces, Sessions } from "../../packages/cli/src/conform/lifecycle.ts";
+import { check as checkCatalog } from "../../packages/toolkit/src/catalog.ts";
+import { Checks } from "../../packages/toolkit/src/conform/check.ts";
+import { PollLeaseTraces, Sessions } from "../../packages/toolkit/src/conform/lifecycle.ts";
 import { faultOptions, isFault, startBrokenFixture } from "../../packages/core-suite/test/broken-fixture.ts";
 import { httpHandler, mcpHandler, runCli } from "../../packages/core-ts/src/index.ts";
 import { serve } from "../../packages/core-ts/src/node.ts";

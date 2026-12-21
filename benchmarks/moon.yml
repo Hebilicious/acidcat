@@ -10,7 +10,7 @@ toolchains:
 
 tasks:
   core-sources:
-    inputs: ["src/cores/fixture.ts", "src/cores/generate.ts", "/packages/cli/src/**/*.ts"]
+    inputs: ["src/cores/fixture.ts", "src/cores/generate.ts", "/packages/toolkit/src/**/*.ts"]
     command: "node"
     args: ["src/cores/generate.ts"]
     options:

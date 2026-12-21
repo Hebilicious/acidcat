@@ -4,6 +4,7 @@ projects:
   capnp-ts: "packages/capnp-ts"
   shared-ts: "packages/shared-ts"
   mcp-handshake: "packages/mcp-handshake"
+  toolkit: "packages/toolkit"
   cli: "packages/cli"
   core-suite: "packages/core-suite"
   core-effect: "packages/core-effect"

@@ -10,8 +10,8 @@ import { test } from "node:test";
 
 import airconBindings from "../catalog/aircon.bindings.json" with { type: "json" };
 
-import { check, checkMcpSkills } from "@acid-cat/cli";
-import type { Catalog } from "@acid-cat/cli";
+import { check, checkMcpSkills } from "@acid-cat/toolkit";
+import type { Catalog } from "@acid-cat/toolkit";
 
 import { resolveScopes, aircon, bearerToken, fanSet, forwardedTo, output, powerSet, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
 import * as catalog from "../core-ts/catalog.generated.ts";

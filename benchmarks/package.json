@@ -7,7 +7,7 @@
   "type": "module",
   "dependencies": {
     "@acid-cat/catalog": "workspace:*",
-    "@acid-cat/cli": "workspace:*",
+    "@acid-cat/toolkit": "workspace:*",
     "@acid-cat/core-effect": "workspace:*",
     "@acid-cat/core-ts": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
