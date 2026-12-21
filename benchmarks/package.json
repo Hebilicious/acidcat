@@ -15,7 +15,6 @@
     "esbuild": "catalog:",
     "lighthouse": "catalog:",
     "playwright": "catalog:",
-    "ws": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
