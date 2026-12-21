@@ -333,3 +333,106 @@ func TestSharedFailureTagFormats(t *testing.T) {
 		t.Fatalf("expected unknown failure tag error, got %q", prob)
 	}
 }
+
+func TestCLIFlagSetStartupRejection(t *testing.T) {
+	runCap := acidcat.NewCapability[struct{}, map[string]any, acidcat.NoOutput, acidcat.NoFailure](
+		"probe.run", "Run.",
+	).Audience("cli").InputSchema(map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"webhook":    map[string]any{"type": "object", "properties": map[string]any{"cert": map[string]any{"type": "string"}, "minTtlMs": map[string]any{"type": "integer"}}},
+			"emptyChild": map[string]any{"type": "object", "properties": map[string]any{"": map[string]any{"type": "string"}}},
+			"dashChild":  map[string]any{"type": "object", "properties": map[string]any{"-bad": map[string]any{"type": "string"}}},
+			"spaceChild": map[string]any{"type": "object", "properties": map[string]any{"a b": map[string]any{"type": "string"}}},
+		},
+	}).Run(func(_ context.Context, _ map[string]any, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+		return acidcat.NoOutput{}, nil
+	})
+	ticksEv := acidcat.NewEvent[struct{}, map[string]any, acidcat.NoPayload]("probe.ticks", "Ticks.").Audience("cli").
+		InputSchema(map[string]any{"type": "object", "properties": map[string]any{"opts": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}}}}).
+		Subscribe(func(_ context.Context, _ map[string]any, _ *acidcat.Subscription[struct{}], _ func(acidcat.Emitted[acidcat.NoPayload]) error) error {
+			return nil
+		})
+	start := func(flagCase string, flagSets map[string]any, out *cli.CLIOutput) string {
+		cliOpts := map[string]any{"flagSets": flagSets}
+		if flagCase != "" {
+			cliOpts["flagCase"] = flagCase
+		}
+		app, err := acidcat.NewApp[struct{}]().
+			TargetWith("cli", acidcat.Target{Surfaces: []string{"cli"}, Options: map[string]any{"cli": cliOpts}}).
+			Capability(runCap).Event(ticksEv).Build()
+		if err != nil {
+			t.Fatalf("build app: %v", err)
+		}
+		opts := cli.NewCLIOptions("probe", "0.0.0")
+		if out != nil {
+			opts = opts.WithOutput(out)
+		}
+		_, prob := cli.RunCLI(app, struct{}{}, opts, []string{"list"}, &cli.CLIIO{Stdout: func(string) {}, Stderr: func(string) {}, Write: func(string) {}, Ctx: context.Background()})
+		return prob
+	}
+	if prob := start("", map[string]any{"probe.missing": map[string]any{"webhook": map[string]any{}}}, nil); !strings.Contains(prob, "not a capability") {
+		t.Fatalf("expected unknown capability error, got %q", prob)
+	}
+	if prob := start("", map[string]any{"probe.ticks": map[string]any{"opts": map[string]any{}}}, nil); !strings.Contains(prob, "not a capability") {
+		t.Fatalf("expected event id rejection, got %q", prob)
+	}
+	for _, prop := range []string{"emptyChild", "dashChild", "spaceChild"} {
+		if prob := start("exact", map[string]any{"probe.run": map[string]any{prop: map[string]any{}}}, nil); !strings.Contains(prob, "not a valid flag name") {
+			t.Fatalf("expected invalid exact child segment for %s, got %q", prop, prob)
+		}
+	}
+	if prob := start("any", map[string]any{"probe.run": map[string]any{"webhook": map[string]any{}}}, cli.NewCLIOutput().Switch([]string{"--webhookMinTtlMs"}, cli.OutputFormJSON)); !strings.Contains(prob, "--webhookMinTtlMs") {
+		t.Fatalf("expected output flag collision error under any, got %q", prob)
+	}
+}
+
+func TestCLIFlagSetsFlagCaseModes(t *testing.T) {
+	runCap := acidcat.NewCapability[struct{}, map[string]any, map[string]any, acidcat.NoFailure](
+		"probe.run", "Run.",
+	).Audience("cli").InputSchema(map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"admin": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"powerLimit": map[string]any{"type": "integer"}},
+			},
+		},
+	}).OutputSchema(map[string]any{"type": "object"}).Run(func(_ context.Context, in map[string]any, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (map[string]any, error) {
+		return in, nil
+	})
+	execMode := func(flagCase string, args ...string) (int, string, string) {
+		cliOpts := map[string]any{"flagSets": map[string]any{"probe.run": map[string]any{"admin": map[string]any{}}}}
+		if flagCase != "" {
+			cliOpts["flagCase"] = flagCase
+		}
+		app, err := acidcat.NewApp[struct{}]().
+			TargetWith("cli", acidcat.Target{Surfaces: []string{"cli"}, Options: map[string]any{"cli": cliOpts}}).
+			Capability(runCap).Build()
+		if err != nil {
+			t.Fatalf("build app (%s): %v", flagCase, err)
+		}
+		var out, errOut []string
+		code, prob := cli.RunCLI(app, struct{}{}, cli.NewCLIOptions("probe", "0.0.0"), args, &cli.CLIIO{
+			Stdout: func(s string) { out = append(out, s) },
+			Stderr: func(s string) { errOut = append(errOut, s) },
+			Write:  func(s string) { out = append(out, s) },
+			Ctx:    context.Background(),
+		})
+		if prob != "" {
+			t.Fatalf("unexpected startup problem (%s): %q", flagCase, prob)
+		}
+		return code, strings.Join(out, "\n"), strings.Join(errOut, "\n")
+	}
+
+	wantJSON := `{"admin":{"powerLimit":5}}`
+	if code, out, errOut := execMode("", "probe", "run", "--admin-powerLimit", "5"); code != cli.ExitValue || errOut != "" || out != wantJSON {
+		t.Fatalf("exact mode: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if code, out, errOut := execMode("kebab", "probe", "run", "--admin-power-limit", "5"); code != cli.ExitValue || errOut != "" || out != wantJSON {
+		t.Fatalf("kebab mode: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if code, out, errOut := execMode("kebab", "probe", "run", "--admin-powerLimit", "5"); code != cli.ExitInvalidInput || out != "" || errOut == "" {
+		t.Fatalf("kebab rejects exact spelling: code=%d out=%q err=%q", code, out, errOut)
+	}
+}
