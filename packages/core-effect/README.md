@@ -7,9 +7,12 @@ A capability is an Effect program with Effect Schema types, an event is a `Strea
 ```sh
 pnpm add @acid-cat/core-effect effect
 pnpm add @effect/platform-node  # only for NodeCli and NodeMcp, from @acid-cat/core-effect/node
+pnpm add ws yaml  # only for the Node.js server entries and @acid-cat/core-effect/Skill
 ```
 
 `effect` (version 4) and `@effect/platform-node` are peer dependencies, so the application and the core share one Effect.
+
+`ws` and `yaml` are optional peer dependencies. Install `ws` for `@acid-cat/core-effect/node`, `@acid-cat/core-effect/NodeServer` and `@acid-cat/core-effect/NodeCapnp`. Install `yaml` for `@acid-cat/core-effect/Skill`. The main entry and `@acid-cat/core-effect/NodeCli` need neither.
 
 ## HTTP client credential refresh
 
@@ -297,7 +300,7 @@ Layer.launch(NodeServer.layer({ "/mcp": mcp, "/": http }, { port: 3000 })).pipe(
 | `hostname` | `127.0.0.1` | The address. The default accepts connections only from the same computer. Use `0.0.0.0` or `::` to accept connections from the network |
 | `path` | none | The path of a new Unix socket, in place of `port` and `hostname`. The address is then `{ url: "http://localhost", path }`. Serving fails with `ServeError` when a file is at `path`, and the socket file goes away when the scope closes. Windows named pipes are not supported |
 
-`@acid-cat/core-effect/NodeServer` needs only Node.js. `@acid-cat/core-effect/node` also exports it, with `NodeWebhook`, `NodeCli` and `NodeMcp` (these last two need `@effect/platform-node`).
+`@acid-cat/core-effect/NodeServer` needs `ws`. `@acid-cat/core-effect/node` also exports it, with `NodeWebhook`, `NodeCli` and `NodeMcp` (these last two need `@effect/platform-node`), so it needs `ws` too.
 
 `NodeServer` serves plain HTTP/1.1 by default, and accepts `tls` (Node.js `https.ServerOptions`, including TLS 1.3 via `minVersion: "TLSv1.3"`) for HTTPS and `listener` for a pre-bound `node:net` server or file descriptor handle. It closes no idle connection and sends no `Keep-Alive` header, as hyper and Go's `net/http` do by default. The client or the proxy in front closes an idle connection. A client that sends a request on an idle connection at the moment when the server closes it gets `ECONNRESET`. Undici (the `fetch` of Node.js) keeps an idle connection for the `Keep-Alive` time of the server less 2 s, and proxies keep one for 60 s (AWS load balancers, nginx) to 90 s (Cloudflare Tunnel) or more, so every idle timeout of the server leaves this race open. When the scope closes, the server stops accepting connections, and ends each idle connection at once. It ends each open subscription of a handler of `Http.toWebHandler`, `Mcp.toWebHandler` or `Mcp.withEvents` as complete (`event: complete`, or the result of `events/stream`), so that the client sees the normal end of the stream. It ends each other connection when both its request and its response are complete, so it cuts no request that the server accepted: a call in progress gets its answer. The close of the scope ends when every connection has ended, so another response that does not end keeps it waiting. The poll leases and the webhook subscriptions of an MCP handler are not requests: `dispose` (or `await using`, through `Symbol.asyncDispose`) of the handler ends them. For network clients behind a platform (a load balancer, a Kubernetes ingress, Cloudflare Tunnel), end TLS there and set `hostname` to `0.0.0.0` or `::`; for direct TLS in the process, pass `tls`. For HTTP/2 or middleware, pass the handler to a library such as [srvx](https://srvx.h3.dev), and check that it aborts the request signal when the client disconnects; otherwise a closed connection does not cancel the call.
 

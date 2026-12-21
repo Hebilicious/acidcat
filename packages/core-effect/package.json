@@ -134,20 +134,26 @@
   "dependencies": {
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/mcp-handshake": "workspace:*",
-    "@acid-cat/spec-ts": "workspace:*",
-    "ws": "catalog:",
-    "yaml": "catalog:"
+    "@acid-cat/spec-ts": "workspace:*"
   },
   "peerDependencies": {
     "@effect/platform-node": "catalog:peers",
     "capnp-es": "catalog:peers",
-    "effect": "catalog:peers"
+    "effect": "catalog:peers",
+    "ws": "catalog:peers",
+    "yaml": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@effect/platform-node": {
       "optional": true
     },
     "capnp-es": {
+      "optional": true
+    },
+    "ws": {
+      "optional": true
+    },
+    "yaml": {
       "optional": true
     }
   },
@@ -164,6 +170,8 @@
     "esbuild": "catalog:",
     "playwright": "catalog:",
     "tsdown": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "ws": "catalog:",
+    "yaml": "catalog:"
   }
 }

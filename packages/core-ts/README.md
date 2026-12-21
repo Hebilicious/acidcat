@@ -6,7 +6,10 @@ Use it if you want AcidCat without Effect. A capability is an async function, an
 
 ```sh
 pnpm add @acid-cat/core-ts
+pnpm add ws yaml  # only for the Node.js entries and @acid-cat/core-ts/skills
 ```
+
+`ws` and `yaml` are optional peer dependencies. Install `ws` for `@acid-cat/core-ts/node` and `@acid-cat/core-ts/node-capnp`. Install `yaml` for `@acid-cat/core-ts/node` and `@acid-cat/core-ts/skills`. The main entry needs neither, so a CLI, a stdio MCP server or a Worker that imports only `@acid-cat/core-ts` does not install them.
 
 ## HTTP client credential refresh
 

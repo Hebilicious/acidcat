@@ -10,6 +10,10 @@ sidebar:
 
 <PackageInstall packages="@acid-cat/core-ts" />
 
+`ws` and `yaml` are optional peer dependencies. Install `ws` for `@acid-cat/core-ts/node` and `@acid-cat/core-ts/node-capnp`. Install `yaml` for `@acid-cat/core-ts/node` and `@acid-cat/core-ts/skills`. The main entry needs neither, so a CLI, a stdio MCP server or a Worker that imports only `@acid-cat/core-ts` does not install them.
+
+<PackageInstall packages="ws yaml" />
+
 The package needs Node.js 24 or later. Start with the [Quick start](/docs/quick-start/) if you have not used it before.
 
 ## HTTP client credential refresh
