@@ -107,7 +107,7 @@ const isEntry = (value: unknown): value is Entry => isObject(value) && typeof va
 
 function entriesOf(stdout: string): readonly Entry[] {
   const list = parseJson(stdout);
-  if (!isArrayOf(list, isEntry)) throw new Error(`list must give a list of objects with an id, got ${JSON.stringify(list)}`);
+  if (!isArrayOf(list, isEntry)) throw new Error(`_list must give a list of objects with an id, got ${JSON.stringify(list)}`);
   return list;
 }
 
@@ -720,7 +720,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
   const run = (signal: AbortSignal, ...args: string[]) => start(command, args, signal).run;
   const entry = (entries: readonly Entry[], id: string) => {
     const found = entries.find((each) => each.id === id);
-    if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") throw new Error(`list must give ${id} with its usage and its description`);
+    if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") throw new Error(`_list must give ${id} with its usage and its description`);
     const program = found.usage.split(" ")[0] ?? "";
     return { program, usage: found.usage, description: found.description, aliases: isArrayOf(found.aliases, (alias) => typeof alias === "string") ? found.aliases : [] };
   };
@@ -1092,7 +1092,7 @@ function checkFlagSets(check: Define, command: readonly string[], listed: Listed
     const entries = await listed(signal);
     const found = entries.find((each) => each.id === "fixture.flagsets");
     if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") {
-      throw new Error("list must give fixture.flagsets with its usage and its description");
+      throw new Error("_list must give fixture.flagsets with its usage and its description");
     }
     const program = found.usage.split(" ")[0] ?? "";
     const topFlags = [

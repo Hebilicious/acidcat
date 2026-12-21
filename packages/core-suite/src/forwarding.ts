@@ -71,9 +71,9 @@ function expectNoSecret(result: ProcessResult, what: string): void {
 
 function listEntry(stdout: string, id: string): Record<string, unknown> {
   const parsed = parseJson(stdout);
-  if (!isArrayOf(parsed, isObject)) throw new Error(`list must write a JSON array of objects, got ${JSON.stringify(stdout)}`);
+  if (!isArrayOf(parsed, isObject)) throw new Error(`_list must write a JSON array of objects, got ${JSON.stringify(stdout)}`);
   const found = parsed.find((entry) => entry.id === id);
-  if (found === undefined) throw new Error(`list did not include ${id}`);
+  if (found === undefined) throw new Error(`_list did not include ${id}`);
   return found;
 }
 
