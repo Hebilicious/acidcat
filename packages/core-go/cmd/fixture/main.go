@@ -651,7 +651,8 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 			"limit":  map[string]any{"type": "integer", "minimum": float64(1), "maximum": float64(10)},
 			"cursor": map[string]any{"type": "string"},
 			"where": map[string]any{
-				"type": "array",
+				"description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
+				"type":        "array",
 				"items": map[string]any{
 					"anyOf": []any{
 						map[string]any{
@@ -756,6 +757,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 						"read":          map[string]any{"capability": "fixture.read", "arguments": []any{"text"}},
 						"pages":         map[string]any{"capability": "fixture.pages"},
 					},
+					"flagCase":       "any",
 					"preferredViews": map[string]any{"fixture.format": []string{"source", "quoted"}},
 					"default":        "quick",
 				},
@@ -954,9 +956,24 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, flagsPayload, flagsPayload, acidcat.NoFailure](
 				"fixture.flags", "Return the input. The input has one property for each kind of command-line flag.",
-			).Audience("cli").Run(func(_ context.Context, in flagsPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (flagsPayload, error) {
-				return in, nil
-			}),
+			).Audience("cli").
+				InputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"mode"},
+					"properties": map[string]any{
+						"mode":    map[string]any{"type": "string", "enum": []any{"fast", "slow"}},
+						"count":   map[string]any{"type": "integer", "description": "Number of items.", "default": float64(1048576)},
+						"ratio":   map[string]any{"type": "number"},
+						"label":   map[string]any{"type": "string", "description": "Display label."},
+						"verbose": map[string]any{"type": "boolean", "default": false},
+						"extra":   map[string]any{"type": "object"},
+						"steps":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Step numbers.", "default": []any{}},
+						"tags":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					},
+				}).
+				Run(func(_ context.Context, in flagsPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (flagsPayload, error) {
+					return in, nil
+				}),
 		)).
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, watchedPayload, deliveredOutput, acidcat.NoFailure](

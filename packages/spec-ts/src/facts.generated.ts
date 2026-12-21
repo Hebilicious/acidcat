@@ -38,6 +38,21 @@ export const CLI_RESERVED_FLAGS = ["--help", "--version"] as const;
 
 export const CLI_RESUME_FLAGS = ["cursor", "max-age-ms"] as const;
 
+export const CLI_RESUME_FLAG_DESCRIPTIONS = {
+  cursor: "Resume after this cursor of an occurrence.",
+  "max-age-ms": "Do not replay occurrences older than this number of milliseconds.",
+} as const;
+
+export const CLI_START_MESSAGES = {
+  genericCommand: "The command {command} has the same name as a command of the command line.",
+  sharedPrefix: "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.",
+  resumeProperty: "The input of the event {id} has a property {flag}, which is a flag of watch.",
+  badFlagName: "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name.",
+  duplicateFlagName: "The input properties {first} and {second} of {id} both give the CLI flag --{flag}.",
+  badFlagCase: "{where}: options.cli.flagCase must be exact, kebab or any",
+  duplicateFlagSpelling: "The flag --{flag} was given with two spellings: --{first} and --{second}.",
+} as const;
+
 export const KEEPALIVE_MS = 15000;
 
 export const PUBLIC_ACCESS = "public";

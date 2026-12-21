@@ -8,7 +8,16 @@ import {
   callFailure,
   canonicalJson,
   cliExitCode,
+  cliFlagCase,
+  cliFlagErrors,
+  cliFlagName,
+  cliFlagSpellings,
   cliFlags,
+  cliNormalizeFlagArgs,
+  cliAliasSynopsis,
+  cliEventSynopsis,
+  cliSynopsis,
+  isCliFlagName,
   corsAllowHeaders,
   mergeVaryHeader,
   ownMember,
@@ -100,8 +109,220 @@ test("the usage of a command reads a $ref, and gives a required repeated flag, a
   assert.equal(cliUsage("aircon", "aircon.fan.set", input), "aircon aircon fan set --levels <integer>... --speed <auto|low> [--limits <json>] [--pairs <json>] [--speeds <auto|low>...]");
 });
 
+test("cliFlagName, cliFlagSpellings, cliNormalizeFlagArgs and cliFlagErrors respect options.cli.flagCase", () => {
+  assert.equal(cliFlagName("retryAfterSeconds"), "retryAfterSeconds");
+  assert.equal(cliFlagName("retryAfterSeconds", "exact"), "retryAfterSeconds");
+  assert.equal(cliFlagName("retryAfterSeconds", "kebab"), "retry-after-seconds");
+  assert.equal(cliFlagName("retry_after_seconds", "kebab"), "retry-after-seconds");
+  assert.equal(cliFlagName("mediaType", "kebab"), "media-type");
+  assert.equal(cliFlagName("textOnly", "kebab"), "text-only");
+  assert.equal(cliFlagName("maxAgeMs", "kebab"), "max-age-ms");
+  assert.equal(cliFlagName("HTTPPort", "kebab"), "http-port");
+  assert.equal(cliFlagName("already-kebab", "kebab"), "already-kebab");
+  assert.equal(isCliFlagName("retry-after-seconds"), true);
+  assert.equal(isCliFlagName("snake_case"), false);
+  assert.equal(isCliFlagName("1bad"), false);
+
+  assert.deepEqual(cliFlagSpellings("retryAfterSeconds", "exact"), ["retryAfterSeconds"]);
+  assert.deepEqual(cliFlagSpellings("retryAfterSeconds", "kebab"), ["retry-after-seconds"]);
+  assert.deepEqual(cliFlagSpellings("retryAfterSeconds", "any"), ["retry-after-seconds", "retryAfterSeconds", "retry_after_seconds"]);
+  assert.deepEqual(cliFlagSpellings("HTTPPort", "any"), ["http-port", "httpPort", "http_port", "HTTPPort"]);
+
+  const normSchema = {
+    type: "object",
+    properties: {
+      retryAfterSeconds: { type: "integer" },
+      myTags: { type: "array", items: { type: "string" } },
+      key: { type: "string" },
+    },
+  };
+  assert.deepEqual(
+    cliNormalizeFlagArgs(["--key", "--retryAfterSeconds", "--retry_after_seconds", "5", "--myTags", "a", "--my-tags", "b", "--my_tags=c"], normSchema, "any"),
+    { args: ["--key", "--retryAfterSeconds", "--retry-after-seconds", "5", "--my-tags", "a", "--my-tags", "b", "--my-tags=c"] },
+  );
+  const dup = cliNormalizeFlagArgs(["--retry-after-seconds", "1", "--retryAfterSeconds", "2"], normSchema, "any");
+  assert.ok("error" in dup && dup.error.includes("--retry-after-seconds"));
+
+  assert.deepEqual(
+    cliFlags({ type: "object", properties: { a1: { type: "boolean" }, aZ: { type: "boolean" } } }, "kebab"),
+    ["[--a-z]", "[--a1]"],
+  );
+  assert.deepEqual(
+    cliFlags({ type: "object", properties: { a1: { type: "boolean" }, aZ: { type: "boolean" } } }, "exact"),
+    ["[--a1]", "[--aZ]"],
+  );
+
+  const exactCatalog: CatalogDocument = {
+    acidcat: "0.1",
+    targets: { cli: { surfaces: ["cli"] }, api: { surfaces: ["http"] } },
+    capabilities: {
+      "probe.exact": {
+        description: "Exact.",
+        audience: ["cli"],
+        input: { type: "object", properties: { _leading: { type: "string" }, maxAge: { type: "integer" }, "max-age": { type: "integer" } } },
+      },
+      "probe.http": {
+        description: "HTTP only.",
+        audience: ["api"],
+        input: { type: "object", properties: { _http_ok: { type: "string" } } },
+      },
+    },
+    events: {
+      "probe.ev": {
+        description: "Event.",
+        audience: ["cli"],
+        input: { type: "object", properties: { maxAgeMs: { type: "integer" }, cursor: { type: "string" } } },
+      },
+    },
+  };
+  assert.equal(cliFlagCase(exactCatalog, "cli"), "exact");
+  assert.deepEqual(cliFlagErrors(exactCatalog, "api"), []);
+  assert.deepEqual(cliFlagErrors(exactCatalog, "cli"), [
+    "The input of the event probe.ev has a property cursor, which is a flag of watch.",
+  ]);
+
+  const kebabCatalog: CatalogDocument = {
+    acidcat: "0.1",
+    targets: { cli: { surfaces: ["cli"], options: { cli: { flagCase: "kebab" } } } },
+    capabilities: {
+      "probe.bad": {
+        description: "Bad.",
+        audience: ["cli"],
+        input: {
+          type: "object",
+          properties: {
+            _leading: { type: "string" },
+            maxAge: { type: "integer" },
+            max_age: { type: "integer" },
+          },
+        },
+      },
+    },
+    events: {
+      "probe.ev": {
+        description: "Event.",
+        audience: ["cli"],
+        input: { type: "object", properties: { maxAgeMs: { type: "integer" } } },
+      },
+    },
+  };
+  assert.equal(cliFlagCase(kebabCatalog, "cli"), "kebab");
+  assert.deepEqual(cliFlagErrors(kebabCatalog, "cli"), [
+    "The input property _leading of probe.bad gives the CLI flag ---leading, which is not a valid flag name.",
+    "The input properties maxAge and max_age of probe.bad both give the CLI flag --max-age.",
+    "The input of the event probe.ev has a property maxAgeMs, which is a flag of watch.",
+  ]);
+
+  for (const flagCase of ["kebab", "any"] as const) {
+    const reservedCatalog: CatalogDocument = {
+      acidcat: "0.1",
+      targets: { cli: { surfaces: ["cli"], options: { cli: { flagCase } } } },
+      capabilities: {
+        "probe.reserved": {
+          description: "Reserved.",
+          audience: ["cli"],
+          input: {
+            type: "object",
+            properties: {
+              Help: { type: "boolean" },
+              Version: { type: "string" },
+            },
+          },
+        },
+      },
+    };
+    assert.deepEqual(cliFlagErrors(reservedCatalog, "cli"), [
+      "target cli: the input property Help of probe.reserved gives the CLI flag --help, which is a reserved flag",
+      "target cli: the input property Version of probe.reserved gives the CLI flag --version, which is a reserved flag",
+    ]);
+  }
+});
+
 test("the help of a command, and the command list of a shared prefix, in the order of the capabilities", () => {
-  assert.equal(cliHelp("aircon aircon power set --on", "Turn the unit on or off."), "Usage: aircon aircon power set --on\n\nTurn the unit on or off.");
+  const powerInput = { type: "object", required: ["on"], properties: { on: { type: "boolean", description: "Power state." } } };
+  assert.equal(
+    cliHelp(cliSynopsis("aircon", "aircon.power.set", powerInput), "Turn the unit on or off.", powerInput),
+    "Usage: aircon aircon power set --on\n\nTurn the unit on or off.\n\nFlags:\n  --on\n      Power state.",
+  );
+  const annotatedInput = {
+    type: "object",
+    required: ["targetPath"],
+    properties: {
+      targetPath: { type: "string" },
+      maxBytes: { type: "integer", description: "Maximum size.", default: 1048576 },
+      strictMode: { type: "boolean", default: false },
+    },
+  };
+  assert.equal(
+    cliSynopsis("tool", "tool.check", annotatedInput),
+    "tool tool check --targetPath <string> [flags]",
+  );
+  assert.equal(
+    cliSynopsis("tool", "tool.check", annotatedInput, "kebab"),
+    "tool tool check --target-path <string> [flags]",
+  );
+  assert.equal(
+    cliHelp(cliSynopsis("tool", "tool.check", annotatedInput, "kebab"), "Check files.", annotatedInput, { flagCase: "kebab" }),
+    [
+      "Usage: tool tool check --target-path <string> [flags]",
+      "",
+      "Check files.",
+      "",
+      "Flags:",
+      "  --target-path <string>",
+      "  [--max-bytes <integer>]",
+      "      Maximum size. (default: 1048576)",
+      "  [--strict-mode]",
+      "      Default: false",
+    ].join("\n"),
+  );
+  assert.equal(
+    cliAliasSynopsis("tool", { name: "check", kind: "capability", arguments: ["targetPath"] }, annotatedInput, "kebab"),
+    "tool check <target-path> [flags]",
+  );
+  const aliasInput = {
+    type: "object",
+    $defs: {
+      Mode: { type: "string", enum: ["fast", "slow"], description: "Run mode." },
+      Count: { type: "integer", default: 10 },
+    },
+    required: ["targetPath"],
+    properties: {
+      targetPath: { type: "string", description: "File to check." },
+      mode: { $ref: "#/$defs/Mode" },
+      maxCount: { $ref: "#/$defs/Count" },
+      strictMode: { type: "boolean", default: false },
+    },
+  };
+  assert.equal(
+    cliHelp(
+      cliAliasSynopsis("tool", { name: "check", kind: "capability", arguments: ["targetPath", "mode", "maxCount"] }, aliasInput, "kebab"),
+      "Check files.",
+      aliasInput,
+      { positional: ["targetPath", "mode", "maxCount"], flagCase: "kebab" },
+    ),
+    [
+      "Usage: tool check <target-path> [<fast|slow>] [<max-count>] [flags]",
+      "",
+      "Check files.",
+      "",
+      "Arguments:",
+      "  <target-path>",
+      "      File to check.",
+      "  [<fast|slow>]",
+      "      Run mode.",
+      "  [<max-count>]",
+      "      Default: 10",
+      "",
+      "Flags:",
+      "  [--strict-mode]",
+      "      Default: false",
+    ].join("\n"),
+  );
+  assert.equal(
+    cliEventSynopsis("tool", "tool.tick", undefined),
+    "tool watch tool.tick [flags]",
+  );
   const capabilities = [
     { id: "aircon.status.get", usage: "aircon aircon status get" },
     { id: "aircon.power.set", usage: "aircon aircon power set --on" },

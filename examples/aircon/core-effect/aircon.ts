@@ -126,7 +126,7 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
       Effect.gen(function* () {
         const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
         if ("kind" in status) return yield* new Session.CallFailed(status);
-        if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+        if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({}));
         return yield* written(path, status.value);
       }),
   });

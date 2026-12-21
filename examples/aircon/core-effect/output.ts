@@ -1,6 +1,7 @@
 import { App, Cli } from "@acid-cat/core-effect";
 
 import { statusChanged, statusGet } from "./aircon.ts";
+import { FailureOffline } from "./catalog.generated.ts";
 import type { Status } from "./catalog.generated.ts";
 
 const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: Status, ui: Cli.Ui) =>
@@ -13,10 +14,8 @@ export const output: Cli.Output = {
     { names: ["--json"], form: "json" },
   ],
   formats: [
-    App.format(statusGet, {
-      value: statusText,
-      failures: { Offline: ({ since }, ui) => `${ui.error("offline")}${since === undefined ? "" : ` since ${since}`}` },
-    }),
+    App.format(statusGet, statusText),
+    App.formatFailure(FailureOffline, ({ since }, ui) => `${ui.error("offline")}${since === undefined ? "" : ` since ${since}`}`),
     App.format(statusChanged, statusText),
   ],
 };

@@ -81,7 +81,7 @@ test("watch takes the resume flags after JSON text, and rejects a negative or em
   assert.equal(await commandLine(["watch", "sensor.ticks", "--cursor"]).code, 3);
 });
 
-test("the command line stops with an error when an input of an event has a property cursor or max-age-ms", async () => {
+test("the command line stops with an error when an input of an event collides with cursor or max-age-ms", async () => {
   for (const name of ["cursor", "max-age-ms"]) {
     const app = defineApp({
       targets: { cli: { surfaces: ["cli"] } },
@@ -90,4 +90,10 @@ test("the command line stops with an error when an input of an event has a prope
     });
     await assert.rejects(runCli(app, { name: "probe", version: "0", toJsonSchema, context: undefined }, ["list"], { stdout: () => {}, stderr: () => {} }), new RegExp(`property ${name}`));
   }
+  const kebabApp = defineApp({
+    targets: { cli: { surfaces: ["cli"], options: { cli: { flagCase: "kebab" } } } },
+    capabilities: [],
+    events: [defineEvent({ id: "probe.changed", description: "A probe event.", audience: ["cli"], input: z.object({ maxAgeMs: z.string() }), async *subscribe() {} })],
+  });
+  await assert.rejects(runCli(kebabApp, { name: "probe", version: "0", toJsonSchema, context: undefined }, ["list"], { stdout: () => {}, stderr: () => {} }), /property maxAgeMs/);
 });

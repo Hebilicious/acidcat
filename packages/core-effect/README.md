@@ -603,7 +603,7 @@ node cli.ts aircon schedule set --days mon --days fri --hours 7 --hours 18   # {
 node cli.ts aircon schedule set --days '["mon","fri"]' --hours '[7,18]'      # the same input, as JSON text
 node cli.ts aircon schedule set --days '[]'                                   # an empty array
 node cli.ts list                                                             # the usage of each command
-node cli.ts aircon power set --help                                          # Usage: aircon aircon power set --on, then the description
+node cli.ts aircon power set --help                                          # Usage: aircon aircon power set --on, description, and Flags:
 node cli.ts aircon status --help                                             # Commands:, then the usage of each command under aircon status
 ```
 
@@ -689,7 +689,7 @@ In the human form, exit codes and streams stay the same. Text has color only on 
 
 Without a formatter, `Cli.layout(value)` writes a generic layout: one line per object member, a table for an array of objects, comma-separated scalars.
 
-`App.format` makes a formatter. It gets the value decoded with its schema (`Type` form) and `ui`: the styles `bold`, `dim`, `ok`, `warn`, `error`, and `table(header, rows)`. From [`examples/aircon/core-effect/output.ts`](../../examples/aircon/core-effect/output.ts):
+`App.format` and `App.formatFailure` make formatters. Each formatter gets the value decoded with its schema (`Type` form) and `ui`: the styles `bold`, `dim`, `ok`, `warn`, `error`, and `table(header, rows)`. From [`examples/aircon/core-effect/output.ts`](../../examples/aircon/core-effect/output.ts):
 
 ```ts
 const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: Status, ui: Cli.Ui) =>
@@ -702,10 +702,8 @@ export const output: Cli.Output = {
     { names: ["--json"], form: "json" },
   ],
   formats: [
-    App.format(statusGet, {
-      value: statusText,
-      failures: { Offline: ({ since }, ui) => `${ui.error("offline")}${since === undefined ? "" : ` since ${since}`}` },
-    }),
+    App.format(statusGet, statusText),
+    App.formatFailure(FailureOffline, ({ since }, ui) => `${ui.error("offline")}${since === undefined ? "" : ` since ${since}`}`),
     App.format(statusChanged, statusText),
   ],
 };
@@ -716,7 +714,8 @@ node cli.ts status --output human   # off · cool · fan auto · target 22°C ·
 node cli.ts status --json           # {"power": false, "mode": "cool", …}
 ```
 
-- `App.format(capability, { value, failures })` takes optional formatters for the value and each failure tag; `App.format(capability, value)` and `App.format(event, payload)` take one. TypeScript checks the tags and types.
+- `App.format(capability, { value, failures })` takes optional formatters for the value and each failure tag; `App.format(capability, value)` and `App.format(event, payload)` take one. `App.formatFailure(failureSchema, format)` registers a shared formatter for a failure tag across all capabilities in the target; a per-capability failure formatter takes precedence. TypeScript checks the tags and types.
+- Set `options.cli.flagCase` (or `cli: { flagCase }` on a target) to `"exact"` (default, verbatim property names), `"kebab"` (kebab-case only), or `"any"` (kebab-case in help/usage/errors, accepting kebab-case, camelCase, snake_case, and original property names on input).
 - A `null` value writes nothing. If decoding or the formatter fails, the generic layout is written, with the same exit code.
 - In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability.forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
 - A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through the standard output of `Stdio`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword with `App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/csv" })`.

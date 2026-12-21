@@ -309,7 +309,7 @@ export async function assertAttachments(context: TestContext, program: readonly 
   assert.equal(await server.interrupt(), 0);
 }
 
-const SERVE_HELP = "Usage: aircon serve [--capnp <integer>] [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
+const SERVE_HELP = "Usage: aircon serve [flags]\n\nServe the unit to the command lines of other machines, until the program stops.\n\nFlags:\n  [--capnp <integer>]\n  [--port <integer>]\n";
 
 export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
   const aircon = (env: NodeJS.ProcessEnv, ...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], env);

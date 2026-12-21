@@ -16,6 +16,7 @@ targets {
   ["cli"] {
     surfaces { "cli" }
     cli {
+      flagCase = "any"
       preferredViews { ["fixture.format"] { "source"; "quoted" } }
       aliases {
         ["check"] { capability = "fixture.check"; arguments { "path" } }
@@ -104,12 +105,12 @@ local flags = new Dynamic {
   required { "mode" }
   properties {
     mode { type = "string"; `enum` { "fast"; "slow" } }
-    count { type = "integer" }
+    count { type = "integer"; description = "Number of items."; ["default"] = 1048576 }
     ratio { type = "number" }
-    label { type = "string" }
-    verbose { type = "boolean" }
+    label { type = "string"; description = "Display label." }
+    verbose { type = "boolean"; ["default"] = false }
     extra { type = "object" }
-    steps { type = "array"; items { type = "integer" } }
+    steps { type = "array"; items { type = "integer" }; description = "Step numbers."; ["default"] = new Listing {} }
     tags { type = "array"; items { type = "string" } }
   }
 }

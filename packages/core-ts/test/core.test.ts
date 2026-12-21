@@ -6,7 +6,7 @@ import conformanceFixture from "@acid-cat/cli/conformance/fixture.acidcat.json" 
 import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
-import { AVAILABLE, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli } from "../src/index.ts";
+import { AVAILABLE, catalogOf, cliAlias, cliAliasDefault, cliFailureFormat, cliFormat, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli } from "../src/index.ts";
 import type { App, CliAlias, CliOptions, ModelContextTool } from "../src/index.ts";
 import { Holds, options, readJson, Starts, Switch, toJsonSchema, Watchers } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
@@ -368,9 +368,9 @@ test("the path of a capability must not start with a generic command", async () 
   await assert.rejects(commandLine(watchCapability, { name: "probe", version: "0.0.0", ...options() }, "list"), /watch start/);
 });
 
-test("the help lists the aliases, and only the name of a flag alias selects it", async () => {
+test("the help lists the aliases concisely, and only the name of a flag alias selects it", async () => {
   const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...options() }, ...args);
-  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}check <path> \[--strict\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}fmt <items>\.\.\.\n {2}format <text> \[--check\] \[--path <string>\]\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[--cursor <string>\] \[--limit <integer>\] \[--where <filter>\.\.\.\]\n {2}pick <fast\|slow> \[<label>\][^\n]*\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}read <text> \[--data <json>\]\n {2}release --key <string>\n {2}review \[<label>\][^\n]*\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\][^\n]*\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}ticks-to <count> \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]$/);
+  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[flags\]\n {2}check <path> \[flags\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[flags\]\n {2}fixture \[flags\]\n {2}fmt <items>\.\.\.\n {2}format <text> \[flags\]\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[flags\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[flags\]\n {2}pick <fast\|slow> \[<label>\] \[flags\]\n {2}quick \[flags\]\n {2}raw '<json>'\n {2}read <text> \[flags\]\n {2}release --key <string>\n {2}review \[<label>\] \[flags\]\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\] \[flags\]\n {2}ticks \[flags\]\n {2}ticks-to <count> \[flags\]$/);
   assert.equal((await run("alias --hello")).code, 2);
   assert.equal((await run("--hello", "--text", "x")).code, 3);
 });
@@ -482,4 +482,37 @@ test("WebMCP: a failed update keeps the last tools, and retry registers them aga
   assert.equal(tools.size, 0);
   assert.equal(installed.status.getSnapshot().phase, "disposed");
   assert.equal(installWebMcp(session), undefined);
+});
+
+test("flagCase exact keeps verbatim names while kebab converts camelCase/snake_case and rejects non-canonical spellings", async () => {
+  const Input = z.object({ retryAfterSeconds: z.number().int().optional(), snake_case: z.string().optional() });
+  const cap = defineCapability({ id: "probe.ping", description: "Ping.", audience: ["cli"], input: Input, output: Input, run: (input) => ok(input) });
+  const exactApp = defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [cap] });
+  const exactRes = await commandLine(exactApp, { name: "probe", version: "0.0.0", context: undefined, toJsonSchema }, "probe", "ping", "--retryAfterSeconds", "5", "--snake_case", "ok");
+  assert.deepEqual([exactRes.code, JSON.parse(exactRes.stdout)], [0, { retryAfterSeconds: 5, snake_case: "ok" }]);
+
+  const kebabApp = defineApp({ targets: { cli: { surfaces: ["cli"], cli: { flagCase: "kebab" } } }, capabilities: [cap] });
+  const kebabRes = await commandLine(kebabApp, { name: "probe", version: "0.0.0", context: undefined, toJsonSchema }, "probe", "ping", "--retry-after-seconds", "5", "--snake-case", "ok");
+  assert.deepEqual([kebabRes.code, JSON.parse(kebabRes.stdout)], [0, { retryAfterSeconds: 5, snake_case: "ok" }]);
+  const rejected = await commandLine(kebabApp, { name: "probe", version: "0.0.0", context: undefined, toJsonSchema }, "probe", "ping", "--retryAfterSeconds", "5");
+  assert.deepEqual([rejected.code, rejected.stdout], [3, ""]);
+});
+
+test("cliFailureFormat shares failure formatting across capabilities, respects overrides, and validates startup errors", async () => {
+  const Offline = z.object({ since: z.string().optional() });
+  const first = defineCapability({ id: "probe.first", description: "First.", audience: ["cli"], failures: { Offline }, run: () => fail({ _tag: "Offline", since: "10:00" }) });
+  const second = defineCapability({ id: "probe.second", description: "Second.", audience: ["cli"], failures: { Offline }, run: () => fail({ _tag: "Offline", since: "11:00" }) });
+  const app = defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [first, second] });
+  const shared = cliFailureFormat("Offline", Offline, ({ since }) => `shared-offline ${since ?? ""}`);
+  const runHuman = (formats: NonNullable<CliOptions<undefined>["output"]>["formats"], ...args: string[]) =>
+    commandLine(app, { name: "probe", version: "0.0.0", context: undefined, toJsonSchema, output: { flags: [{ names: ["--human"], form: "human" }], formats } }, "--human", ...args);
+
+  const formats = [shared, cliFormat(second, { failures: { Offline: ({ since }) => `override-offline ${since ?? ""}` } })];
+  const r1 = await runHuman(formats, "probe", "first");
+  assert.deepEqual([r1.code, r1.stdout], [1, "shared-offline 10:00"]);
+  const r2 = await runHuman(formats, "probe", "second");
+  assert.deepEqual([r2.code, r2.stdout], [1, "override-offline 11:00"]);
+
+  await assert.rejects(runHuman([shared, shared], "probe", "first"), /Two failure formats are for Offline/);
+  await assert.rejects(runHuman([cliFailureFormat("Unused", () => "unused")], "probe", "first"), /failure Unused.*not in the target/);
 });

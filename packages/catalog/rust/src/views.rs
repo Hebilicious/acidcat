@@ -15,6 +15,17 @@ impl Catalog {
         target: &Target,
         problems: &mut Vec<String>,
     ) {
+        if let Some(flag_case) = target
+            .options
+            .as_ref()
+            .and_then(|v| v.pointer("/cli/flagCase"))
+        {
+            let valid = target.surfaces.iter().any(|surface| surface == "cli")
+                && matches!(flag_case.as_str(), Some("exact" | "kebab" | "any"));
+            if !valid {
+                problems.push(format!("target {name} has invalid flagCase"));
+            }
+        }
         let Some(preferred) = target
             .options
             .as_ref()

@@ -49,11 +49,11 @@ export interface CliUi {
 /** Gives the text of a JSON value, or `undefined` when the value does not agree with the schema. */
 export type CliRender = (json: unknown, ui: CliUi) => Promise<string | undefined>;
 
-/** The formatters of one capability or one event for the human form of the command line. Make it with `cliFormat`. */
+/** The formatters of one capability, one event, or one shared failure tag for the human form of the command line. Make it with `cliFormat` or `cliFailureFormat`. */
 export interface CliFormat {
-  readonly member: "capability" | "event";
+  readonly member: "capability" | "event" | "failure";
   readonly id: string;
-  /** The formatter of the value of a capability, or of the payload of an event. */
+  /** The formatter of the value of a capability, the payload of an event, or a shared failure tag. */
   readonly value?: CliRender | undefined;
   /** The formatter of each failure tag of a capability. */
   readonly failures: ReadonlyMap<string, CliRender>;
@@ -121,6 +121,54 @@ export function cliFormat<Value, Failures extends FailureData>(
   };
 }
 
+/**
+ * A shared formatter for a declared failure tag across all capabilities in the target. Per-capability failure
+ * formatters in `cliFormat` take precedence over this shared formatter.
+ */
+export function cliFailureFormat<Tag extends string, Value extends object>(
+  tag: Tag,
+  schema: StandardSchemaV1<unknown, Value>,
+  format: Format<{ readonly _tag: Tag } & NoInfer<Value>>,
+): CliFormat;
+export function cliFailureFormat<Tag extends string>(
+  tag: Tag,
+  format: Format<{ readonly _tag: Tag }>,
+): CliFormat;
+export function cliFailureFormat<Tag extends string, Value extends object = EmptyInput>(
+  tag: Tag,
+  schemaOrFormat: StandardSchemaV1<unknown, Value> | Format<{ readonly _tag: Tag }>,
+  maybeFormat?: Format<{ readonly _tag: Tag } & Value>,
+): CliFormat {
+  if (typeof schemaOrFormat === "function") {
+    const format = schemaOrFormat;
+    return {
+      member: "failure",
+      id: tag,
+      value: async (json, ui) => (isRecord(json) && json._tag === tag ? format({ _tag: tag }, ui) : undefined),
+      failures: new Map(),
+    };
+  }
+  const render = maybeFormat === undefined ? undefined : failureTagRender(tag, schemaOrFormat, maybeFormat);
+  return {
+    member: "failure",
+    id: tag,
+    ...(render === undefined ? {} : { value: render }),
+    failures: new Map(),
+  };
+}
+
+function failureTagRender<Tag extends string, Value extends object>(
+  tag: Tag,
+  schema: StandardSchemaV1<unknown, Value>,
+  format: Format<{ readonly _tag: Tag } & Value>,
+): CliRender {
+  return async (json, ui) => {
+    if (!isRecord(json) || json._tag !== tag) return undefined;
+    const decoded = await schema["~standard"].validate(json);
+    return decoded.issues === undefined ? format({ ...decoded.value, _tag: tag }, ui) : undefined;
+  };
+}
+
 const isKeyOf = <T extends object>(object: T, key: string): key is Extract<keyof T, string> => Object.hasOwn(object, key);
 
 function renderWith<Value>(schema: StandardSchemaV1<unknown, Value>, format: Format<Value>): CliRender {
@@ -147,10 +195,22 @@ function failureRender<Failures extends FailureData, Tag extends keyof Failures 
   };
 }
 
-export function cliFormatErrors(formats: readonly CliFormat[], capabilities: readonly string[], events: readonly string[]): string[] {
+export function cliFormatErrors(
+  formats: readonly CliFormat[],
+  capabilities: readonly string[],
+  events: readonly string[],
+  failures: readonly string[] = [],
+): string[] {
   const errors: string[] = [];
   const seen = new Set<string>();
+  const seenFailures = new Set<string>();
   for (const { member, id } of formats) {
+    if (member === "failure") {
+      if (seenFailures.has(id)) errors.push(`Two failure formats are for ${id}. Give one format for each failure tag.`);
+      seenFailures.add(id);
+      if (!failures.includes(id)) errors.push(`A format is for the failure ${id}, which is not in the target of the command line.`);
+      continue;
+    }
     if (seen.has(id)) errors.push(`Two formats are for ${id}. Give one format for each capability or event.`);
     seen.add(id);
     if (!(member === "capability" ? capabilities : events).includes(id)) errors.push(`A format is for the ${member} ${id}, which is not in the target of the command line.`);

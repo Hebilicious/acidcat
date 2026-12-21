@@ -235,6 +235,16 @@ const (
 	AliasMessageFlagOfDefault          = "{where}: the alias {name} has the name of a flag of the default alias {default}"
 )
 
+type ResumeFlagDescription struct {
+	Name        string
+	Description string
+}
+
+var CLIResumeFlagDescriptions = []ResumeFlagDescription{
+	{Name: "cursor", Description: "Resume after this cursor of an occurrence."},
+	{Name: "max-age-ms", Description: "Do not replay occurrences older than this number of milliseconds."},
+}
+
 const (
 	FilterMessageNoOperator    = "The filter {filter} of --where has no operator. Use = or !=."
 	FilterMessageOtherOperator = "The filter {filter} of --where has the operator {operator} after the field {field}. Use = or !=."

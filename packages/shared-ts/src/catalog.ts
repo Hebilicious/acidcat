@@ -1,5 +1,5 @@
 import { inputPropertyAudienceErrors, isJsonObject, ownMember, targetCatalog, viewErrors } from "@acid-cat/spec-ts";
-import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
+import type { CatalogCapability, CatalogDocument, CatalogEvent, CliFlagCase, JsonObject } from "@acid-cat/spec-ts";
 
 export function perCatalog<T>(cache: WeakMap<CatalogDocument, T>, catalog: CatalogDocument, make: (catalog: CatalogDocument) => T): T {
   let result = cache.get(catalog);
@@ -40,6 +40,7 @@ interface Alias {
 export interface CliSettings<A> {
   readonly aliases?: Readonly<Record<string, A>> | undefined;
   readonly preferredViews?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly flagCase?: CliFlagCase | undefined;
 }
 
 interface Target {
@@ -131,6 +132,7 @@ function optionsOf(name: string, target: Target): { readonly options?: JsonObjec
       cli: {
         ...(target.cli.aliases === undefined ? {} : { aliases }),
         ...(defaultAlias === undefined ? {} : { default: defaultAlias }),
+        ...(target.cli.flagCase === undefined ? {} : { flagCase: target.cli.flagCase }),
         ...(target.cli.preferredViews === undefined ? {} : { preferredViews: target.cli.preferredViews }),
       },
     },

@@ -20,14 +20,14 @@ const VIEWS = `${RULE}#output-views`;
 
 const USAGES: { readonly [id: string]: string } = {
   "fixture.attachment.inspect": "fixture attachment inspect --file <file> [--keep]",
-  "fixture.attachment.produce": "fixture attachment produce --text <string> [--mediaType <string>]",
+  "fixture.attachment.produce": "fixture attachment produce --text <string> [--media-type <string>]",
   "fixture.check": "fixture check --path <string> [--strict]",
   "fixture.crash": "fixture crash",
   "fixture.format": "fixture format --text <document> [--check] [--path <string>]",
   "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
   "fixture.flags": "fixture flags --mode <fast|slow> [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
-  "fixture.guard": "fixture guard --kind <unauthenticated|forbidden|rate-limited> [--retryAfterSeconds <integer>]",
+  "fixture.guard": "fixture guard --kind <unauthenticated|forbidden|rate-limited> [--retry-after-seconds <integer>]",
   "fixture.held": "fixture held",
   "fixture.hold": "fixture hold --key <string> [--marker <string>]",
   "fixture.note": "fixture note --text <string> [--loud]",
@@ -47,7 +47,7 @@ const USAGES: { readonly [id: string]: string } = {
 const EVENT_USAGES: { readonly [id: string]: string } = {
   "fixture.broken": "watch fixture.broken [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.echoes": "watch fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]",
-  "fixture.guarded": "watch fixture.guarded --kind <unauthenticated|forbidden|rate-limited> [--retryAfterSeconds <integer>] [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.guarded": "watch fixture.guarded --kind <unauthenticated|forbidden|rate-limited> [--retry-after-seconds <integer>] [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.ticks": "watch fixture.ticks --count <integer> [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.watch": "watch fixture.watch --key <string> [--marker <string>] [--cursor <string>] [--max-age-ms <integer>]",
 };
@@ -442,12 +442,28 @@ export async function checkCli(command: readonly string[], options: { readonly d
       });
     }
     check("a rate-limited capability call with retryAfterSeconds writes retryAfterSeconds on standard error with exit code 8", `${RULE}#outcomes`, async (signal) => {
-      const result = await call(signal, "fixture", "guard", "--kind", "rate-limited", "--retryAfterSeconds", "60");
+      const result = await call(signal, "fixture", "guard", "--kind", "rate-limited", "--retry-after-seconds", "60");
       expectEqual(result.code, 8, "exit code");
       expectEqual(result.stdout, "", "standard output");
       const parsed = parseJson(result.stderr);
       expectEqual(memberOf(parsed, "kind"), "rate-limited", "kind on standard error");
       expectEqual(memberOf(parsed, "retryAfterSeconds"), 60, "retryAfterSeconds on standard error");
+    });
+    check("flagCase any accepts kebab-case, camelCase and snake_case spellings and rejects two spellings of a non-repeated flag", `${RULE}#commands`, async (signal) => {
+      const [produced, camel, snake] = await Promise.all([
+        call(signal, "fixture", "attachment", "produce", "--text", "hello", "--media-type", "text/markdown"),
+        call(signal, "fixture", "guard", "--kind", "rate-limited", "--retryAfterSeconds", "45"),
+        call(signal, "fixture", "guard", "--kind", "rate-limited", "--retry_after_seconds", "30"),
+      ]);
+      expectEqual(produced.code, 0, `exit code, stderr ${JSON.stringify(produced.stderr)}`);
+      expect(typeof memberOf(parseJson(produced.stdout), "file") === "string", "attachment handle");
+      expectEqual(camel.code, 8, "camelCase exit code");
+      expectEqual(camel.stdout, "", "camelCase stdout");
+      expectEqual(memberOf(parseJson(camel.stderr), "retryAfterSeconds"), 45, "camelCase retryAfterSeconds");
+      expectEqual(snake.code, 8, "snake_case exit code");
+      expectEqual(snake.stdout, "", "snake_case stdout");
+      expectEqual(memberOf(parseJson(snake.stderr), "retryAfterSeconds"), 30, "snake_case retryAfterSeconds");
+      await expectUsageError(call(signal, "fixture", "guard", "--kind", "rate-limited", "--retry-after-seconds", "1", "--retryAfterSeconds", "2"), 3);
     });
     for (const [name, args, code] of [
       ["an unknown command has exit code 2", ["nothing"], 2],
@@ -680,71 +696,163 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
   const entry = (entries: readonly Entry[], id: string) => {
     const found = entries.find((each) => each.id === id);
     if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") throw new Error(`list must give ${id} with its usage and its description`);
-    return { usage: found.usage, description: found.description, aliases: isArrayOf(found.aliases, (alias) => typeof alias === "string") ? found.aliases : [] };
+    const program = found.usage.split(" ")[0] ?? "";
+    return { program, usage: found.usage, description: found.description, aliases: isArrayOf(found.aliases, (alias) => typeof alias === "string") ? found.aliases : [] };
   };
-  const expectHelp = (result: Run, usage: string, description: string) => {
-    expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
-    expectEqual(result.stdout, `Usage: ${usage}\n\n${description}\n`, "standard output");
-    expectEqual(result.stderr, "", "standard error");
+  const expectHelpText = (result: Run, expected: string, label: string) => {
+    expectEqual(result.code, 0, `exit code of ${label}, with standard error ${JSON.stringify(result.stderr)}`);
+    expectEqual(result.stdout, `${expected}\n`, `standard output of ${label}`);
+    expectEqual(result.stderr, "", `standard error of ${label}`);
   };
   const commandList = (entries: readonly Entry[], prefix: string) =>
     ["Commands:", ...entries.filter((each) => each.kind === "capability" && each.id.startsWith(`${prefix}.`)).map((each) => `  ${String(each.usage)}`), ""].join("\n");
 
-  check("--help after the path of a command writes the help of the capability", `${RULE}#commands`, async (signal) => {
+  const RESUME_FLAGS_HELP = [
+    "  [--cursor <string>]",
+    "      Resume after this cursor of an occurrence.",
+    "  [--max-age-ms <integer>]",
+    "      Do not replay occurrences older than this number of milliseconds.",
+  ];
+
+  const OPTIONAL_FLAGS_HELP = [
+    "  [--count <integer>]",
+    "      Number of items. (default: 1048576)",
+    "  [--extra <json>]",
+    "  [--label <string>]",
+    "      Display label.",
+    "  [--ratio <number>]",
+    "  [--steps <integer>...]",
+    "      Step numbers. (default: [])",
+    "  [--tags <string>...]",
+    "  [--verbose]",
+    "      Default: false",
+  ];
+
+  check("--help after the path of a command writes the deterministic descriptive help of the capability", `${RULE}#commands`, async (signal) => {
     const entries = await listed(signal);
-    const helps = ["fixture.raw", "fixture.read", "fixture.switch.set"].map((id) => ({ id, args: [...id.split("."), "--help"] }));
-    helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "hello", "--help"] });
-    helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "--help"] });
-    helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--", "--help"] });
+    const { program } = entry(entries, "fixture.echo");
+    const cases: readonly (readonly [args: readonly string[], id: string, synopsis: string, flagLines: readonly string[]])[] = [
+      [["fixture", "raw", "--help"], "fixture.raw", `${program} call fixture.raw '<json>'`, []],
+      [["fixture", "crash", "--help"], "fixture.crash", `${program} fixture crash`, []],
+      [["fixture", "read", "--help"], "fixture.read", `${program} fixture read --text <document> [flags]`, ["  --text <document>", "  [--data <json>]"]],
+      [["fixture", "switch", "set", "--help"], "fixture.switch.set", `${program} fixture switch set --on`, ["  --on"]],
+      [["fixture", "flags", "--help"], "fixture.flags", `${program} fixture flags --mode <fast|slow> [flags]`, ["  --mode <fast|slow>", ...OPTIONAL_FLAGS_HELP]],
+      [["fixture", "guard", "--help"], "fixture.guard", `${program} fixture guard --kind <unauthenticated|forbidden|rate-limited> [flags]`, ["  --kind <unauthenticated|forbidden|rate-limited>", "  [--retry-after-seconds <integer>]"]],
+      [["fixture", "echo", "--text", "hello", "--help"], "fixture.echo", `${program} fixture echo --text <string>`, ["  --text <string>"]],
+      [["fixture", "echo", "--text", "--help"], "fixture.echo", `${program} fixture echo --text <string>`, ["  --text <string>"]],
+      [["fixture", "echo", "--", "--help"], "fixture.echo", `${program} fixture echo --text <string>`, ["  --text <string>"]],
+    ];
     await Promise.all(
-      helps.map(async ({ id, args }) => {
-        const { usage, description } = entry(entries, id);
-        expectHelp(await run(signal, ...args), usage, description);
+      cases.map(async ([args, id, synopsis, flagLines]) => {
+        const { description } = entry(entries, id);
+        const sections = [`Usage: ${synopsis}`, description, ...(flagLines.length > 0 ? [["Flags:", ...flagLines].join("\n")] : [])];
+        expectHelpText(await run(signal, ...args), sections.join("\n\n"), args.join(" "));
       }),
     );
   });
-  check("--help after the name of an alias writes the help of the alias", ALIASES, async (signal) => {
+  check("--help after the name of an alias writes the deterministic descriptive help of the alias", ALIASES, async (signal) => {
     const entries = await listed(signal);
+    const { program } = entry(entries, "fixture.echo");
+    const cases: readonly (readonly [
+      args: readonly string[],
+      id: string,
+      synopsis: string,
+      argLines: readonly string[],
+      flagLines: readonly string[],
+    ])[] = [
+      [["say", "--help"], "fixture.echo", `${program} say --text <string>`, [], ["  --text <string>"]],
+      [["fmt", "-", "--help"], "fixture.repeat", `${program} fmt <items>...`, ["  <items>..."], []],
+      [
+        ["review", "--help"],
+        "fixture.flags",
+        `${program} review [<label>] [flags]`,
+        ["  [<label>]", "      Display label."],
+        OPTIONAL_FLAGS_HELP.filter((line) => !line.includes("--label") && !line.includes("Display label.")),
+      ],
+      [["review", "record", "--help"], "fixture.echo", `${program} review record <text>`, ["  <text>"], []],
+      [["notes", "add", "--help"], "fixture.note", `${program} notes add --text <string> [flags]`, [], ["  --text <string>", "  [--loud]"]],
+      [["ticks", "--help"], "fixture.ticks", `${program} ticks [flags]`, [], ["  [--gap <integer>]", "  [--key <string>]", ...RESUME_FLAGS_HELP]],
+      [
+        ["ticks-to", "--help"],
+        "fixture.ticks",
+        `${program} ticks-to <count> [flags]`,
+        ["  <count>"],
+        ["  [--gap <integer>]", "  [--key <string>]", ...RESUME_FLAGS_HELP],
+      ],
+      [
+        ["steps", "--help"],
+        "fixture.flags",
+        `${program} steps [<steps>...] [flags]`,
+        ["  [<steps>...]", "      Step numbers. (default: [])"],
+        OPTIONAL_FLAGS_HELP.filter((line) => !line.includes("--steps") && !line.includes("Step numbers.")),
+      ],
+      [
+        ["pick", "slow", "--help"],
+        "fixture.flags",
+        `${program} pick <fast|slow> [<label>] [flags]`,
+        ["  <fast|slow>", "  [<label>]", "      Display label."],
+        OPTIONAL_FLAGS_HELP.filter((line) => !line.includes("--label") && !line.includes("Display label.")),
+      ],
+      [["--hello", "--help"], "fixture.echo", `${program} --hello`, [], []],
+    ];
     await Promise.all(
-      (
-        [
-          ["say", "fixture.echo", []],
-          ["fmt", "fixture.repeat", ["-"]],
-          ["review", "fixture.flags", []],
-          ["review record", "fixture.echo", []],
-          ["notes add", "fixture.note", []],
-          ["ticks", "fixture.ticks", []],
-          ["pick", "fixture.flags", ["slow"]],
-        ] as const
-      ).map(async ([name, id, values]) => {
-        const { aliases, description } = entry(entries, id);
-        const usage = aliases.find((each) => {
-          const rest = each.split(" ").slice(1).join(" ");
-          return rest === name || rest.startsWith(`${name} `);
-        });
-        expect(usage !== undefined, `list must give the usage of the alias ${name} of ${id}`);
-        expectHelp(await run(signal, ...name.split(" "), ...values, "--help"), usage, description);
+      cases.map(async ([args, id, synopsis, argLines, flagLines]) => {
+        const { description } = entry(entries, id);
+        const sections = [
+          `Usage: ${synopsis}`,
+          description,
+          ...(argLines.length > 0 ? [["Arguments:", ...argLines].join("\n")] : []),
+          ...(flagLines.length > 0 ? [["Flags:", ...flagLines].join("\n")] : []),
+        ];
+        expectHelpText(await run(signal, ...args), sections.join("\n\n"), args.join(" "));
       }),
     );
   });
-  check("the help of a command and of an alias with a filter flag ends with the filter list", FILTERS, async (signal) => {
-    const { usage, description, aliases } = entry(await listed(signal), "fixture.pages");
-    const [alias] = aliases;
-    expect(alias !== undefined, "list must give the usage of the alias pages of fixture.pages");
-    for (const [args, expected] of [
-      [["fixture", "pages", "--help"], usage],
-      [["pages", "--help"], alias],
+  check("the help of a command and of an alias with a filter flag includes Flags and ends with the filter list", FILTERS, async (signal) => {
+    const entries = await listed(signal);
+    const { program, description } = entry(entries, "fixture.pages");
+    const pagesFlags = [
+      "Flags:",
+      "  --count <integer>",
+      "  [--cursor <string>]",
+      "  [--limit <integer>]",
+      "  [--where <filter>...]",
+      "      Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
+    ].join("\n");
+    for (const [args, synopsis] of [
+      [["fixture", "pages", "--help"], `${program} fixture pages --count <integer> [flags]`],
+      [["pages", "--help"], `${program} pages --count <integer> [flags]`],
     ] as const) {
-      const result = await run(signal, ...args);
-      expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
-      expectEqual(result.stdout, `Usage: ${expected}\n\n${description}\n\n${FILTER_LIST}\n`, `standard output of ${args.join(" ")}`);
+      expectHelpText(await run(signal, ...args), [`Usage: ${synopsis}`, description, pagesFlags, FILTER_LIST].join("\n\n"), args.join(" "));
     }
   });
-  check("--help after watch and the id of an event writes the help of the event", `${RULE}#events`, async (signal) => {
-    const { usage, description } = entry(await listed(signal), "fixture.ticks");
-    expectHelp(await run(signal, "watch", "fixture.ticks", "--help"), usage, description);
-    expectHelp(await run(signal, "watch", "fixture.ticks", "--cursor", "--help"), usage, description);
-    expectHelp(await run(signal, "watch", "fixture.ticks", "--", "--help"), usage, description);
+  check("--help after watch and the id of an event writes the deterministic descriptive help of the event", `${RULE}#events`, async (signal) => {
+    const entries = await listed(signal);
+    const { program, description: ticksDesc } = entry(entries, "fixture.ticks");
+    const ticksExpected = [
+      `Usage: ${program} watch fixture.ticks --count <integer> [flags]`,
+      ticksDesc,
+      ["Flags:", "  --count <integer>", "  [--gap <integer>]", "  [--key <string>]", ...RESUME_FLAGS_HELP].join("\n"),
+    ].join("\n\n");
+    expectHelpText(await run(signal, "watch", "fixture.ticks", "--help"), ticksExpected, "watch fixture.ticks --help");
+    expectHelpText(await run(signal, "watch", "fixture.ticks", "--cursor", "--help"), ticksExpected, "watch fixture.ticks --cursor --help");
+    expectHelpText(await run(signal, "watch", "fixture.ticks", "--", "--help"), ticksExpected, "watch fixture.ticks -- --help");
+
+    const { description: echoesDesc } = entry(entries, "fixture.echoes");
+    const echoesExpected = [
+      `Usage: ${program} watch fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]`,
+      echoesDesc,
+      ["Flags:", ...RESUME_FLAGS_HELP].join("\n"),
+    ].join("\n\n");
+    expectHelpText(await run(signal, "watch", "fixture.echoes", "--help"), echoesExpected, "watch fixture.echoes --help");
+
+    const { description: brokenDesc } = entry(entries, "fixture.broken");
+    const brokenExpected = [
+      `Usage: ${program} watch fixture.broken [flags]`,
+      brokenDesc,
+      ["Flags:", ...RESUME_FLAGS_HELP].join("\n"),
+    ].join("\n\n");
+    expectHelpText(await run(signal, "watch", "fixture.broken", "--help"), brokenExpected, "watch fixture.broken --help");
   });
   check("--help after a shared prefix writes its command list to standard output", `${RULE}#commands`, async (signal) => {
     const entries = await listed(signal);
@@ -993,7 +1101,7 @@ function checkWatch(check: Define, command: readonly string[], sessions: Session
     });
   }
   check("watch failing before start with rate-limited and retryAfterSeconds writes retryAfterSeconds on standard error with exit code 8", EVENTS, async (signal) => {
-    const result = await run(signal, "watch", "fixture.guarded", "--kind", "rate-limited", "--retryAfterSeconds", "60");
+    const result = await run(signal, "watch", "fixture.guarded", "--kind", "rate-limited", "--retry-after-seconds", "60");
     expectEqual(result.code, 8, "exit code");
     expectEqual(result.stdout, "", "standard output");
     const parsed = parseJson(result.stderr);

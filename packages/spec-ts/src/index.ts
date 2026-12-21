@@ -13,6 +13,8 @@ import {
   CLI_GENERIC_COMMANDS,
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
+  CLI_RESUME_FLAG_DESCRIPTIONS,
+  CLI_START_MESSAGES,
   HTTP_CAPABILITY_STATE_SUFFIX,
   HTTP_CAPNP_MEDIA_TYPE,
   HTTP_STATUS,
@@ -91,6 +93,8 @@ export {
   CLI_GENERIC_COMMANDS,
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
+  CLI_RESUME_FLAG_DESCRIPTIONS,
+  CLI_START_MESSAGES,
   CLI_WATCH_EXIT_CODES,
   CORS_CREDENTIAL_HEADERS,
   CORS_EXPOSE_HEADERS,
@@ -597,31 +601,278 @@ export function cliFilterList(fields: readonly CliFilterField[]): string {
   return [FILTER_HELP.header, ...fields.map((each) => filled(FILTER_HELP.line, { field: each.field, value: value(each) }))].join("\n");
 }
 
+export type CliFlagCase = "exact" | "kebab" | "any";
+
+export const isCliFlagCase = (value: unknown): value is CliFlagCase => value === "exact" || value === "kebab" || value === "any";
+
+export function cliFlagCase(catalog: CatalogDocument, target: string): CliFlagCase {
+  const declared = ownMember(catalog.targets, target);
+  const settings = declared === undefined || !isJsonObject(declared.options) ? undefined : ownMember(declared.options, "cli");
+  const raw = isJsonObject(settings) ? ownMember(settings, "flagCase") : undefined;
+  return isCliFlagCase(raw) ? raw : "exact";
+}
+
+function kebabToCamel(kebab: string): string {
+  let out = "";
+  let upperNext = false;
+  for (let i = 0; i < kebab.length; i += 1) {
+    const ch = kebab[i] ?? "";
+    if (ch === "-") {
+      upperNext = true;
+    } else if (upperNext) {
+      const code = ch.charCodeAt(0);
+      out += code >= 97 && code <= 122 ? String.fromCharCode(code - 32) : ch;
+      upperNext = false;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/**
+ * Derive the canonical CLI flag name (without `--`) from a top-level input property name (spec/surfaces/cli.md#commands).
+ * Under `"exact"` (default), returns the property name verbatim. Under `"kebab"` or `"any"`, replaces `_` with `-`,
+ * inserts `-` between `[a-z0-9][A-Z]` and `[A-Z][A-Z][a-z]`, and lowercases ASCII uppercase letters.
+ */
+export function cliFlagName(property: string, flagCase: CliFlagCase = "exact"): string {
+  if (flagCase === "exact") return property;
+  let out = "";
+  for (let i = 0; i < property.length; i += 1) {
+    const code = property.charCodeAt(i);
+    if (code === 95) {
+      out += "-";
+      continue;
+    }
+    const isUpper = code >= 65 && code <= 90;
+    if (isUpper && i > 0) {
+      const prev = property.charCodeAt(i - 1);
+      const prevLowerOrDigit = (prev >= 97 && prev <= 122) || (prev >= 48 && prev <= 57);
+      const prevUpper = prev >= 65 && prev <= 90;
+      const next = i + 1 < property.length ? property.charCodeAt(i + 1) : 0;
+      const nextLower = next >= 97 && next <= 122;
+      if (prevLowerOrDigit || (prevUpper && nextLower)) out += "-";
+    }
+    out += isUpper ? String.fromCharCode(code + 32) : property[i];
+  }
+  return out;
+}
+
+/** All accepted CLI flag spellings (without `--`) for a property under `flagCase`, canonical first. */
+export function cliFlagSpellings(property: string, flagCase: CliFlagCase = "exact"): readonly string[] {
+  if (flagCase === "exact") return [property];
+  const canonical = cliFlagName(property, flagCase);
+  if (flagCase === "kebab") return [canonical];
+  const spellings: string[] = [canonical];
+  for (const candidate of [kebabToCamel(canonical), canonical.replaceAll("-", "_"), property]) {
+    if (!spellings.includes(candidate)) spellings.push(candidate);
+  }
+  return spellings;
+}
+
+/** Whether a derived CLI flag name (without `--`) is valid (`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`). */
+export const isCliFlagName = (name: string): boolean => CLI_WORD_ONLY.test(name);
+
+/**
+ * Rewrite accepted flag spellings to canonical kebab-case under `flagCase: "any"` and reject two spellings of the same
+ * non-repeated flag on one invocation.
+ */
+export function cliNormalizeFlagArgs(
+  args: readonly string[],
+  schema: JsonObject | undefined,
+  flagCase: CliFlagCase,
+  options?: { readonly event?: boolean | undefined },
+): { readonly args: readonly string[] } | { readonly error: string } {
+  if (flagCase !== "any" || schema === undefined || !isJsonObject(schema.properties)) return { args };
+  const properties = schema.properties;
+  const definitions = objectOrEmpty(schema.$defs);
+  const bySpelling = new Map<string, { readonly canonical: string; readonly takesValue: boolean; readonly repeated: boolean }>();
+  const valueFlags = new Set<string>(options?.event === true ? CLI_RESUME_FLAGS.map((name) => `--${name}`) : []);
+  for (const property of Object.keys(properties)) {
+    const declared = objectOrEmpty(properties[property]);
+    const resolved = cliResolve(declared, definitions);
+    const takesValue = resolved.type !== "boolean";
+    const repeated = cliRepeatedItems(resolved, definitions) !== undefined || cliFilterFields(property, declared, definitions) !== undefined;
+    const canonical = cliFlagName(property, flagCase);
+    for (const spelling of cliFlagSpellings(property, flagCase)) {
+      bySpelling.set(spelling, { canonical, takesValue, repeated });
+      if (takesValue) valueFlags.add(`--${spelling}`);
+    }
+  }
+  const seen = new Map<string, string>();
+  const out: string[] = [];
+  let consumeNext = false;
+  for (const arg of args) {
+    if (consumeNext) {
+      out.push(arg);
+      consumeNext = false;
+      continue;
+    }
+    if (!arg.startsWith("--") || arg === "--") {
+      out.push(arg);
+      continue;
+    }
+    const [given = "", inline] = arg.slice(2).split(/=(.*)/s, 2);
+    const entry = bySpelling.get(given);
+    if (entry === undefined) {
+      out.push(arg);
+      if (inline === undefined && valueFlags.has(arg)) consumeNext = true;
+      continue;
+    }
+    if (!entry.repeated) {
+      const first = seen.get(entry.canonical);
+      if (first !== undefined && first !== given) {
+        return { error: filled(CLI_START_MESSAGES.duplicateFlagSpelling, { flag: entry.canonical, first, second: given }) };
+      }
+      seen.set(entry.canonical, given);
+    }
+    out.push(inline === undefined ? `--${entry.canonical}` : `--${entry.canonical}=${inline}`);
+    if (inline === undefined && entry.takesValue) consumeNext = true;
+  }
+  return { args: out };
+}
+
+/**
+ * Validate CLI flag names for every capability and event in a target with the `cli` surface according to
+ * `options.cli.flagCase` (default `"exact"`).
+ */
+export function cliFlagErrors(catalog: CatalogDocument, target: string): readonly string[] {
+  const declared = ownMember(catalog.targets, target);
+  if (declared === undefined || !declared.surfaces.includes("cli")) return [];
+  const settings = isJsonObject(declared.options) ? ownMember(declared.options, "cli") : undefined;
+  const rawFlagCase = isJsonObject(settings) ? ownMember(settings, "flagCase") : undefined;
+  if (rawFlagCase !== undefined && !isCliFlagCase(rawFlagCase)) {
+    return [filled(CLI_START_MESSAGES.badFlagCase, { where: `target ${target}` })];
+  }
+  const flagCase: CliFlagCase = rawFlagCase ?? "exact";
+  const projected = targetCatalog(catalog, target);
+  const types = projected.$defs ?? {};
+  const errors: string[] = [];
+  const checkEntry = (id: string, input: JsonObject | undefined, isEvent: boolean): void => {
+    if (input === undefined) return;
+    const schema = cliInputSchema(input, types);
+    const properties = objectOrEmpty(schema.properties);
+    const seen = new Map<string, string>();
+    const seenSpelling = new Map<string, string>();
+    for (const property of Object.keys(properties).sort(byCodePoint)) {
+      if (flagCase === "exact") {
+        if (isEvent && isOneOf(CLI_RESUME_FLAGS, property)) {
+          errors.push(filled(CLI_START_MESSAGES.resumeProperty, { id, flag: property }));
+        }
+        continue;
+      }
+      const flag = cliFlagName(property, flagCase);
+      if (!isCliFlagName(flag)) {
+        errors.push(filled(CLI_START_MESSAGES.badFlagName, { id, property, flag }));
+        continue;
+      }
+      const previous = seen.get(flag);
+      if (previous !== undefined) {
+        errors.push(filled(CLI_START_MESSAGES.duplicateFlagName, { id, first: previous, second: property, flag }));
+      } else {
+        seen.set(flag, property);
+      }
+      const spellings = cliFlagSpellings(property, flagCase);
+      if (flagCase === "any") {
+        for (const spelling of spellings) {
+          const other = seenSpelling.get(spelling);
+          if (other !== undefined && other !== previous) {
+            errors.push(filled(CLI_START_MESSAGES.duplicateFlagName, { id, first: other, second: property, flag: spelling }));
+          } else if (other === undefined) {
+            seenSpelling.set(spelling, property);
+          }
+        }
+      }
+      if (spellings.some((spelling) => isOneOf(CLI_RESERVED_FLAGS, `--${spelling}`))) {
+        errors.push(`target ${target}: the input property ${property} of ${id} gives the CLI flag --${flag}, which is a reserved flag`);
+      }
+      if (isEvent && spellings.some((spelling) => isOneOf(CLI_RESUME_FLAGS, spelling))) {
+        errors.push(filled(CLI_START_MESSAGES.resumeProperty, { id, flag: property }));
+      }
+    }
+  };
+  for (const id of Object.keys(projected.capabilities).sort(byCodePoint)) {
+    checkEntry(id, ownMember(projected.capabilities, id)?.input, false);
+  }
+  const events = projected.events ?? {};
+  for (const id of Object.keys(events).sort(byCodePoint)) {
+    checkEntry(id, ownMember(events, id)?.input, true);
+  }
+  return errors;
+}
+
+interface CliFlagEntry {
+  readonly token: string;
+  readonly required: boolean;
+  readonly description?: string;
+  readonly hasDefault: boolean;
+  readonly defaultValue?: unknown;
+}
+
+function cliFlagDescription(declared: JsonObject, resolved: JsonObject): string | undefined {
+  if (typeof declared.description === "string" && declared.description.length > 0) return declared.description;
+  if (typeof resolved.description === "string" && resolved.description.length > 0) return resolved.description;
+  return undefined;
+}
+
+function cliFlagEntries(input: JsonObject | undefined, options?: { readonly event?: boolean | undefined; readonly flagCase?: CliFlagCase | undefined }): readonly CliFlagEntry[] {
+  const flagCase = options?.flagCase ?? "exact";
+  const entries: CliFlagEntry[] = [];
+  if (input !== undefined && isJsonObject(input.properties)) {
+    const properties = input.properties;
+    const definitions = objectOrEmpty(input.$defs);
+    const required = new Set(stringsOf(input.required));
+    const sorted = Object.keys(properties)
+      .map((property) => ({ property, flagName: cliFlagName(property, flagCase) }))
+      .sort((left, right) => byCodePoint(left.flagName, right.flagName) || byCodePoint(left.property, right.property));
+    const ordered = [
+      ...sorted.filter(({ property }) => required.has(property)),
+      ...sorted.filter(({ property }) => !required.has(property)),
+    ];
+    for (const { property: name, flagName } of ordered) {
+      const declared = objectOrEmpty(properties[name]);
+      const property = cliResolve(declared, definitions);
+      const items = cliRepeatedItems(property, definitions);
+      const value = cliStandardInput(declared, definitions) === "document" ? "document" : isAttachmentSchema(declared, definitions) ? "file" : flagValue(property);
+      const itemValue = items !== undefined && isAttachmentSchema(items, definitions) ? "file" : items !== undefined ? flagValue(items) : "";
+      const flag =
+        cliFilterFields(name, declared, definitions) !== undefined
+          ? `--${flagName} <filter>...`
+          : items !== undefined
+            ? `--${flagName} <${itemValue}>...`
+            : property.type === "boolean"
+              ? `--${flagName}`
+              : `--${flagName} <${value}>`;
+      const isRequired = required.has(name);
+      const description = cliFlagDescription(declared, property);
+      const hasOwnDefault = Object.hasOwn(declared, "default");
+      const hasResolvedDefault = !hasOwnDefault && Object.hasOwn(property, "default");
+      const hasDefault = hasOwnDefault || hasResolvedDefault;
+      const defaultValue = hasOwnDefault ? declared.default : hasResolvedDefault ? property.default : undefined;
+      entries.push({
+        token: isRequired ? flag : `[${flag}]`,
+        required: isRequired,
+        ...(description === undefined ? {} : { description }),
+        hasDefault,
+        ...(hasDefault ? { defaultValue } : {}),
+      });
+    }
+  }
+  if (options?.event === true) {
+    entries.push(
+      { token: "[--cursor <string>]", required: false, description: CLI_RESUME_FLAG_DESCRIPTIONS.cursor, hasDefault: false },
+      { token: "[--max-age-ms <integer>]", required: false, description: CLI_RESUME_FLAG_DESCRIPTIONS["max-age-ms"], hasDefault: false },
+    );
+  }
+  return entries;
+}
+
 /**
  * The flags of a command, as `usage` writes them (spec/surfaces/cli.md#commands): required flags first, each group in
- * code point order of the names. `input` is from `cliInputSchema`.
+ * code point order of their canonical CLI flag names. `input` is from `cliInputSchema`.
  */
-export function cliFlags(input: JsonObject): string[] {
-  const properties = objectOrEmpty(input.properties);
-  const definitions = objectOrEmpty(input.$defs);
-  const required = new Set(stringsOf(input.required));
-  const names = Object.keys(properties).sort(byCodePoint);
-  return [...names.filter((name) => required.has(name)), ...names.filter((name) => !required.has(name))].map((name) => {
-    const declared = objectOrEmpty(properties[name]);
-    const property = cliResolve(declared, definitions);
-    const items = cliRepeatedItems(property, definitions);
-    const value = cliStandardInput(declared, definitions) === "document" ? "document" : isAttachmentSchema(declared, definitions) ? "file" : flagValue(property);
-    const itemValue = items !== undefined && isAttachmentSchema(items, definitions) ? "file" : items !== undefined ? flagValue(items) : "";
-    const flag =
-      cliFilterFields(name, declared, definitions) !== undefined
-        ? `--${name} <filter>...`
-        : items !== undefined
-          ? `--${name} <${itemValue}>...`
-          : property.type === "boolean"
-            ? `--${name}`
-            : `--${name} <${value}>`;
-    return required.has(name) ? flag : `[${flag}]`;
-  });
+export function cliFlags(input: JsonObject, flagCase: CliFlagCase = "exact"): string[] {
+  return cliFlagEntries(input, { flagCase }).map((entry) => entry.token);
 }
 
 /** A property schema, or the type in `definitions` that its `$ref` refers to. */
@@ -670,28 +921,82 @@ function flagValue(property: JsonObject): string {
  * The `usage` of a capability in `list` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`, or
  * `undefined` when the capability has no input.
  */
-export function cliUsage(program: string, id: string, input: JsonObject | undefined): string {
+export function cliUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
   if (input !== undefined && input.properties === undefined) return `${program} call ${id} '<json>'`;
-  return [program, ...commandPath(id), ...(input === undefined ? [] : cliFlags(input))].join(" ");
+  return [program, ...commandPath(id), ...(input === undefined ? [] : cliFlags(input, flagCase))].join(" ");
 }
 
 /**
  * The `usage` of an event in `list` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or `undefined`
  * when the event has no input.
  */
-export function cliEventUsage(program: string, id: string, input: JsonObject | undefined): string {
+export function cliEventUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
   const resume = "[--cursor <string>] [--max-age-ms <integer>]";
   if (input !== undefined && input.properties === undefined) return `${program} watch ${id} '<json>' ${resume}`;
-  return [program, "watch", id, ...(input === undefined ? [] : cliFlags(input)), resume].join(" ");
+  return [program, "watch", id, ...(input === undefined ? [] : cliFlags(input, flagCase)), resume].join(" ");
 }
 
 /**
- * The help of a capability, an alias or an event (spec/surfaces/cli.md#commands), with the filter list when its flags
+ * The concise synopsis of a capability for `--help` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`,
+ * or `undefined` when the capability has no input.
+ */
+export function cliSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
+  if (input !== undefined && input.properties === undefined) return `${program} call ${id} '<json>'`;
+  const entries = cliFlagEntries(input, { flagCase });
+  const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
+  const hasOptional = entries.some((entry) => !entry.required);
+  return [program, ...commandPath(id), ...required, ...(hasOptional ? ["[flags]"] : [])].join(" ");
+}
+
+/**
+ * The concise synopsis of an event for `--help` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or
+ * `undefined` when the event has no input.
+ */
+export function cliEventSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
+  const resume = "[--cursor <string>] [--max-age-ms <integer>]";
+  if (input !== undefined && input.properties === undefined) return `${program} watch ${id} '<json>' ${resume}`;
+  const entries = cliFlagEntries(input, { event: true, flagCase });
+  const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
+  return [program, "watch", id, ...required, "[flags]"].join(" ");
+}
+
+function formatHelpSection(header: string, entries: readonly CliFlagEntry[]): string {
+  const lines: string[] = [header];
+  for (const entry of entries) {
+    lines.push(`  ${entry.token}`);
+    if (entry.description !== undefined && entry.hasDefault) {
+      lines.push(`      ${entry.description} (default: ${canonicalJson(entry.defaultValue)})`);
+    } else if (entry.description !== undefined) {
+      lines.push(`      ${entry.description}`);
+    } else if (entry.hasDefault) {
+      lines.push(`      Default: ${canonicalJson(entry.defaultValue)}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The help of a capability, an alias or an event (spec/surfaces/cli.md#commands): synopsis, description, `Arguments:`
+ * when an alias has positional arguments, `Flags:` when at least one flag exists, and the filter list when its flags
  * have a filter flag. `input` is the schema of its flags, from `cliInputSchema` or `cliAliasInput`.
  */
-export function cliHelp(usage: string, description: string, input?: JsonObject): string {
-  const filters = cliInputFilterFields(input);
-  return [`Usage: ${usage}`, "", description, ...(filters === undefined ? [] : ["", cliFilterList(filters)])].join("\n");
+export function cliHelp(
+  synopsis: string,
+  description: string,
+  input?: JsonObject,
+  options?: { readonly event?: boolean | undefined; readonly positional?: readonly string[] | undefined; readonly flagCase?: CliFlagCase | undefined },
+): string {
+  const positional = options?.positional ?? [];
+  const flagCase = options?.flagCase ?? "exact";
+  const flagSchema = input !== undefined && input.properties !== undefined ? withoutProperties(input, positional) : undefined;
+  const argEntries = cliPositionalEntries(input, positional, flagCase);
+  const entries = cliFlagEntries(flagSchema, { event: options?.event === true, flagCase });
+  const sections: string[] = [`Usage: ${synopsis}`, description];
+  if (argEntries.length > 0) sections.push(formatHelpSection("Arguments:", argEntries));
+  if (entries.length > 0) sections.push(formatHelpSection("Flags:", entries));
+  const filters = cliInputFilterFields(flagSchema);
+  if (filters !== undefined) sections.push(cliFilterList(filters));
+  return sections.join("\n\n");
 }
 
 /**
@@ -851,9 +1156,10 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
     errors.push(filled(ALIAS_MESSAGES.badDefault, { where }));
     return { aliases, default: undefined, errors };
   }
+  const flagCase = cliFlagCase(catalog, target);
   if (fallback === undefined) return { aliases, default: undefined, errors };
   if ((fallback.arguments ?? []).length > 0) errors.push(filled(ALIAS_MESSAGES.defaultArguments, { where, name: fallback.name }));
-  const flags = cliAliasFlagNames(projected, fallback);
+  const flags = cliAliasFlagNames(projected, fallback, flagCase);
   for (const reserved of CLI_RESERVED_FLAGS) {
     if (flags.includes(reserved.slice(2))) errors.push(filled(ALIAS_MESSAGES.defaultHasReservedFlag, { where, name: fallback.name, flag: reserved }));
   }
@@ -875,10 +1181,13 @@ export function cliAliasInput(catalog: CatalogDocument, alias: CliAlias): JsonOb
   return entry?.input === undefined ? undefined : cliAliasSchema(cliInputSchema(entry.input, catalog.$defs ?? {}), alias.input);
 }
 
-/** The names of the flags of an alias, without `--`: its input properties, and the cursor flags of an event. */
-export function cliAliasFlagNames(catalog: CatalogDocument, alias: CliAlias): readonly string[] {
+/** All accepted CLI flag spellings of an alias, without `--`: its input properties, and the cursor flags of an event. */
+export function cliAliasFlagNames(catalog: CatalogDocument, alias: CliAlias, flagCase: CliFlagCase = "exact"): readonly string[] {
   const properties = cliAliasInput(catalog, alias)?.properties;
-  return [...(isJsonObject(properties) ? Object.keys(properties) : []), ...(alias.kind === "event" ? CLI_RESUME_FLAGS : [])];
+  return [
+    ...(isJsonObject(properties) ? Object.keys(properties).flatMap((property) => cliFlagSpellings(property, flagCase)) : []),
+    ...(alias.kind === "event" ? CLI_RESUME_FLAGS : []),
+  ];
 }
 
 /**
@@ -902,29 +1211,69 @@ function withoutProperties(input: JsonObject, names: readonly string[]): JsonObj
  * `cliAliasInput`, or `undefined` when it has no input. The positional arguments come after the name, then the flags of
  * the other properties. The usage of an alias of an event ends with the cursor flags.
  */
-export function cliAliasUsage(program: string, alias: Pick<CliAlias, "name" | "kind" | "arguments">, input: JsonObject | undefined): string {
+export function cliAliasUsage(program: string, alias: Pick<CliAlias, "name" | "kind" | "arguments">, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
   const positional = alias.arguments ?? [];
   const flags =
-    input === undefined ? [] : input.properties === undefined ? ["'<json>'"] : [...cliPositionalUsage(input, positional), ...cliFlags(withoutProperties(input, positional))];
+    input === undefined ? [] : input.properties === undefined ? ["'<json>'"] : [...cliPositionalUsage(input, positional, flagCase), ...cliFlags(withoutProperties(input, positional), flagCase)];
   const resume = alias.kind === "event" ? ["[--cursor <string>] [--max-age-ms <integer>]"] : [];
   return [program, alias.name, ...flags, ...resume].join(" ");
 }
 
-function cliPositionalUsage(input: JsonObject, names: readonly string[]): string[] {
+/**
+ * The concise synopsis of an alias for `--help` and root help (spec/surfaces/cli.md#aliases).
+ */
+export function cliAliasSynopsis(program: string, alias: Pick<CliAlias, "name" | "kind" | "arguments">, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
+  if (input !== undefined && input.properties === undefined) {
+    const resume = alias.kind === "event" ? ["[--cursor <string>] [--max-age-ms <integer>]"] : [];
+    return [program, alias.name, "'<json>'", ...resume].join(" ");
+  }
+  const positional = alias.arguments ?? [];
+  const flagSchema = input === undefined ? undefined : withoutProperties(input, positional);
+  const entries = cliFlagEntries(flagSchema, { event: alias.kind === "event", flagCase });
+  const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
+  const hasOptional = entries.some((entry) => !entry.required);
+  return [
+    program,
+    alias.name,
+    ...(input === undefined ? [] : cliPositionalUsage(input, positional, flagCase)),
+    ...required,
+    ...(hasOptional ? ["[flags]"] : []),
+  ].join(" ");
+}
+
+function cliPositionalEntries(input: JsonObject | undefined, names: readonly string[], flagCase: CliFlagCase): readonly CliFlagEntry[] {
+  if (input === undefined || input.properties === undefined || names.length === 0) return [];
   const required = stringsOf(input.required);
-  return positionalProperties(input, names).map(({ name, property, items }) => {
+  return positionalProperties(input, names).map(({ name, declared, property, items }) => {
     const values = (items ?? property).enum;
-    const part = `<${isStringEnum(values) ? values.join("|") : name}>${items === undefined ? "" : "..."}`;
-    return required.includes(name) ? part : `[${part}]`;
+    const part = `<${isStringEnum(values) ? values.join("|") : cliFlagName(name, flagCase)}>${items === undefined ? "" : "..."}`;
+    const isRequired = required.includes(name);
+    const description = cliFlagDescription(declared, property);
+    const hasOwnDefault = Object.hasOwn(declared, "default");
+    const hasResolvedDefault = !hasOwnDefault && Object.hasOwn(property, "default");
+    const hasDefault = hasOwnDefault || hasResolvedDefault;
+    const defaultValue = hasOwnDefault ? declared.default : hasResolvedDefault ? property.default : undefined;
+    return {
+      token: isRequired ? part : `[${part}]`,
+      required: isRequired,
+      ...(description === undefined ? {} : { description }),
+      hasDefault,
+      ...(hasDefault ? { defaultValue } : {}),
+    };
   });
+}
+
+function cliPositionalUsage(input: JsonObject, names: readonly string[], flagCase: CliFlagCase): string[] {
+  return cliPositionalEntries(input, names, flagCase).map((entry) => entry.token);
 }
 
 function positionalProperties(input: JsonObject | undefined, names: readonly string[]) {
   const properties = objectOrEmpty(input?.properties);
   const definitions = objectOrEmpty(input?.$defs);
   return names.map((name) => {
-    const property = cliResolve(objectOrEmpty(properties[name]), definitions);
-    return { name, property, items: cliRepeatedItems(property, definitions) };
+    const declared = objectOrEmpty(properties[name]);
+    const property = cliResolve(declared, definitions);
+    return { name, declared, property, items: cliRepeatedItems(property, definitions) };
   });
 }
 
@@ -935,19 +1284,21 @@ export interface CliPosition {
 }
 
 /** The positional arguments of an alias. `input` is the input schema of the alias, from `cliAliasInput`. */
-export function cliPositions(alias: Pick<CliAlias, "arguments">, input: JsonObject | undefined): readonly CliPosition[] {
-  return positionalProperties(input, alias.arguments ?? []).map(({ name, items }) => ({ name, repeated: items !== undefined }));
+export function cliPositions(alias: Pick<CliAlias, "arguments">, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): readonly CliPosition[] {
+  return positionalProperties(input, alias.arguments ?? []).map(({ name, items }) => ({ name: cliFlagName(name, flagCase), repeated: items !== undefined }));
 }
 
 /**
- * The flags that take a value of the command of a capability or an event, or of an alias, with `--`: each property of
- * `input` that is not a boolean, and the cursor flags of an event. `input` is the input schema from `cliInputSchema`,
- * or from `cliAliasInput` for an alias.
+ * The flags that take a value of the command of a capability or an event, or of an alias, with `--`: all accepted
+ * spellings of each property of `input` that is not a boolean, and the cursor flags of an event. `input` is the input
+ * schema from `cliInputSchema`, or from `cliAliasInput` for an alias.
  */
-export function cliValueFlags(command: Pick<CliAlias, "kind">, input: JsonObject | undefined): readonly string[] {
+export function cliValueFlags(command: Pick<CliAlias, "kind">, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): readonly string[] {
   const properties = objectOrEmpty(input?.properties);
   const definitions = objectOrEmpty(input?.$defs);
-  const flags = Object.keys(properties).filter((name) => cliResolve(objectOrEmpty(properties[name]), definitions).type !== "boolean");
+  const flags = Object.keys(properties)
+    .filter((name) => cliResolve(objectOrEmpty(properties[name]), definitions).type !== "boolean")
+    .flatMap((name) => cliFlagSpellings(name, flagCase));
   return [...flags, ...(command.kind === "event" ? CLI_RESUME_FLAGS : [])].map((name) => `--${name}`);
 }
 

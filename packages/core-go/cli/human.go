@@ -115,6 +115,7 @@ type formattedKind int
 const (
 	formattedValue formattedKind = iota
 	formattedFailure
+	formattedFailureTag
 	formattedPayload
 )
 
@@ -140,6 +141,8 @@ func (f *CLIFormats) add(kind formattedKind, id string, fn func(value any, ui *C
 			switch kind {
 			case formattedFailure:
 				what = "the failures"
+			case formattedFailureTag:
+				what = "the failure"
 			case formattedPayload:
 				what = "the payload"
 			}
@@ -167,6 +170,16 @@ func FormatCapability[O any](f *CLIFormats, id string, fn func(O, *CLIUI) string
 
 func FormatFailure[F any](f *CLIFormats, id string, fn func(F, *CLIUI) string) *CLIFormats {
 	return f.add(formattedFailure, id, func(value any, ui *CLIUI) (string, bool) {
+		var decoded F
+		if err := acidcat.Decode(value, &decoded); err != nil {
+			return "", false
+		}
+		return fn(decoded, ui), true
+	})
+}
+
+func FormatFailureTag[F any](f *CLIFormats, tag string, fn func(F, *CLIUI) string) *CLIFormats {
+	return f.add(formattedFailureTag, tag, func(value any, ui *CLIUI) (string, bool) {
 		var decoded F
 		if err := acidcat.Decode(value, &decoded); err != nil {
 			return "", false
@@ -207,15 +220,19 @@ func (f *CLIFormats) EventRaw(id string, fn func(any, *CLIUI) string) *CLIFormat
 	})
 }
 
-func (f *CLIFormats) Problems(target string, capabilityIDs, eventIDs []string) []string {
+func (f *CLIFormats) Problems(target string, capabilityIDs, eventIDs []string, failureTags ...string) []string {
 	problems := append([]string(nil), f.problems...)
 	for _, entry := range f.entries {
 		var ids []string
 		var what string
-		if entry.kind == formattedPayload {
+		switch entry.kind {
+		case formattedPayload:
 			ids = eventIDs
 			what = "an event"
-		} else {
+		case formattedFailureTag:
+			ids = failureTags
+			what = "a failure"
+		default:
 			ids = capabilityIDs
 			what = "a capability"
 		}
@@ -235,7 +252,21 @@ func (f *CLIFormats) render(kind formattedKind, id string, value any, ui *CLIUI)
 			if out, ok := safeRender(entry.format, value, ui); ok {
 				return out
 			}
-			break
+			return Layout(value)
+		}
+	}
+	if kind == formattedFailure {
+		if obj, ok := value.(map[string]any); ok {
+			if tag, ok := obj["_tag"].(string); ok {
+				for _, entry := range f.entries {
+					if entry.kind == formattedFailureTag && entry.id == tag {
+						if out, ok := safeRender(entry.format, value, ui); ok {
+							return out
+						}
+						break
+					}
+				}
+			}
 		}
 	}
 	return Layout(value)

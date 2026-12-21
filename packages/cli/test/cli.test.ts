@@ -320,3 +320,37 @@ test("check --strict accepts valid JSON Schema 2020-12 keywords without warnings
   ];
   for (const prefix of expected) assert.ok(report.errors.some((error) => error.startsWith(prefix)), `missing "${prefix}" in ${JSON.stringify(report.errors)}`);
 });
+
+test("check validates options.cli.flagCase and derived CLI flag errors from spec-ts", () => {
+  const exact = {
+    acidcat: "0.1",
+    targets: { cli: { surfaces: ["cli"] } },
+    capabilities: {
+      "demo.flags": {
+        description: "Demo flags.",
+        audience: ["cli"],
+        input: { type: "object", properties: { bad_prop: { type: "string" } } },
+      },
+    },
+  };
+  assert.deepEqual(check(exact), { errors: [], warnings: [] });
+
+  const kebab = {
+    acidcat: "0.1",
+    targets: { cli: { surfaces: ["cli"], options: { cli: { flagCase: "kebab" } } } },
+    capabilities: {
+      "demo.flags": {
+        description: "Demo flags.",
+        audience: ["cli"],
+        input: { type: "object", properties: { _leading: { type: "string" }, fooBar: { type: "string" }, foo_bar: { type: "string" } } },
+      },
+    },
+  };
+  assert.deepEqual(check(kebab), {
+    errors: [
+      "The input property _leading of demo.flags gives the CLI flag ---leading, which is not a valid flag name.",
+      "The input properties fooBar and foo_bar of demo.flags both give the CLI flag --foo-bar.",
+    ],
+    warnings: [],
+  });
+});

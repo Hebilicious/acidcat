@@ -302,7 +302,7 @@ impl GuardKind {
 #[derive(Deserialize, JsonSchema)]
 struct GuardInput {
     kind: GuardKind,
-    #[serde(rename = "retryAfterSeconds", default)]
+    #[serde(rename = "retryAfterSeconds")]
     retry_after_seconds: Option<u64>,
 }
 
@@ -460,6 +460,7 @@ struct Pages {
     #[schemars(range(min = 1, max = 10))]
     limit: Option<i64>,
     cursor: Option<String>,
+    /// Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).
     #[serde(rename = "where")]
     filters: Option<Vec<Filter>>,
 }
@@ -559,17 +560,23 @@ enum Mode {
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct Flags {
     mode: Mode,
+    /// Number of items.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = 1048576))]
     count: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ratio: Option<f64>,
+    /// Display label.
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = false))]
     verbose: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     extra: Option<Map<String, Value>>,
+    /// Step numbers.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = []))]
     steps: Option<Vec<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tags: Option<Vec<String>>,
@@ -679,6 +686,7 @@ pub fn fixture_forwarded_to(
                 surfaces: vec!["cli".into()],
                 options: Some(json!({
                     "cli": {
+                        "flagCase": "any",
                         "preferredViews": { "fixture.format": ["source", "quoted"] },
                         "aliases": {
                             "check": { "capability": "fixture.check", "arguments": ["path"] },

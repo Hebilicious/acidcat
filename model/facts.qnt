@@ -275,11 +275,20 @@ module facts {
     { rejection: "not-utf8", status: 400, code: Code(-32700) },
   ]
 
-  pure val START_MESSAGES: { genericCommand: str, sharedPrefix: str, resumeProperty: str } = {
+  pure val START_MESSAGES: { genericCommand: str, sharedPrefix: str, resumeProperty: str, badFlagName: str, duplicateFlagName: str, badFlagCase: str, duplicateFlagSpelling: str } = {
     genericCommand: "The command {command} has the same name as a command of the command line.",
     sharedPrefix: "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.",
     resumeProperty: "The input of the event {id} has a property {flag}, which is a flag of watch.",
+    badFlagName: "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name.",
+    duplicateFlagName: "The input properties {first} and {second} of {id} both give the CLI flag --{flag}.",
+    badFlagCase: "{where}: options.cli.flagCase must be exact, kebab or any",
+    duplicateFlagSpelling: "The flag --{flag} was given with two spellings: --{first} and --{second}.",
   }
+
+  pure val CLI_RESUME_FLAG_DESCRIPTIONS: List[(str, str)] = [
+    ("cursor", "Resume after this cursor of an occurrence."),
+    ("max-age-ms", "Do not replay occurrences older than this number of milliseconds."),
+  ]
 
   pure val ALIAS_MESSAGES: List[(str, str)] = [
     ("settingsNotObject", "{where}: options.cli must be an object"),
@@ -430,7 +439,8 @@ module factsData {
     mcpServerCardVersionMaxLength: int,
     mcpEventErrors: List[(str, int)],
     mcpRejections: List[{ rejection: str, status: int, code: RpcCode }],
-    startMessages: { genericCommand: str, sharedPrefix: str, resumeProperty: str },
+    startMessages: { genericCommand: str, sharedPrefix: str, resumeProperty: str, badFlagName: str, duplicateFlagName: str, badFlagCase: str, duplicateFlagSpelling: str },
+    cliResumeFlagDescriptions: List[(str, str)],
     aliasMessages: List[(str, str)],
     filterMessages: List[(str, str)],
     filterHelp: { header: str, line: str },
@@ -539,6 +549,7 @@ module factsData {
     mcpEventErrors: MCP_EVENT_ERRORS,
     mcpRejections: MCP_REJECTIONS,
     startMessages: START_MESSAGES,
+    cliResumeFlagDescriptions: CLI_RESUME_FLAG_DESCRIPTIONS,
     aliasMessages: ALIAS_MESSAGES,
     filterMessages: FILTER_MESSAGES,
     filterHelp: FILTER_HELP,

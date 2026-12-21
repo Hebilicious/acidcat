@@ -225,7 +225,11 @@ const Pages = Schema.Struct({
   count: Schema.Number.annotate({ "x-mcp-header": "Count" }).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 100 })),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
   cursor: Schema.optionalKey(Schema.String),
-  where: Schema.optionalKey(Schema.Array(Schema.Union([filter("n", Position), filter("note", NullableNote), filter("parity", Parity), filter("tags", Tag)]))),
+  where: Schema.optionalKey(
+    Schema.Array(Schema.Union([filter("n", Position), filter("note", NullableNote), filter("parity", Parity), filter("tags", Tag)])).annotate({
+      description: "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
+    }),
+  ),
 });
 
 const Page = Schema.Struct({ items: Schema.Array(Numbered).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });
@@ -253,12 +257,12 @@ const page = ({ count, limit = 10, cursor, where }: typeof Pages.Type): typeof P
 
 const Flags = Schema.Struct({
   mode: Schema.Literals(["fast", "slow"]),
-  count: Schema.optionalKey(Schema.Int),
+  count: Schema.optionalKey(Schema.Int.annotate({ description: "Number of items.", default: 1048576 })),
   ratio: Schema.optionalKey(Schema.Finite),
-  label: Schema.optionalKey(Schema.String),
-  verbose: Schema.optionalKey(Schema.Boolean),
+  label: Schema.optionalKey(Schema.String.annotate({ description: "Display label." })),
+  verbose: Schema.optionalKey(Schema.Boolean.annotate({ default: false })),
   extra: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-  steps: Schema.optionalKey(Schema.Array(Schema.Int)),
+  steps: Schema.optionalKey(Schema.Array(Schema.Int).annotate({ description: "Step numbers.", default: [] })),
   tags: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
@@ -308,6 +312,7 @@ export const fixture = App.make({
       surfaces: ["cli"],
       options: {
         cli: {
+          flagCase: "any",
           preferredViews: { "fixture.format": ["source", "quoted"] },
           aliases: {
             check: { capability: "fixture.check", arguments: ["path"] },

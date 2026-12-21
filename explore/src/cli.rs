@@ -587,11 +587,19 @@ fn generate_capability_command(g: &mut Source) -> CliCommand {
                 &["unauthenticated", "forbidden", "rate-limited", "invalid"],
                 0.3,
             );
+            let retry_flag = pick(
+                g,
+                &[
+                    "--retry-after-seconds",
+                    "--retryAfterSeconds",
+                    "--retry_after_seconds",
+                ],
+            );
             push_flag(
                 g,
                 &mut flags,
                 0.45,
-                "--retry-after-seconds",
+                &retry_flag,
                 &["0", "42", "-1", "abc"],
                 0.3,
             );
@@ -842,16 +850,30 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                 push_flag(g, &mut flags, 0.4, "--cursor", &["0", "1", "5"], 0.0);
                 push_flag(g, &mut flags, 0.3, "--max-age-ms", &["100", "-5", "bad"], 0.0);
             } else if id == "fixture.guarded" {
-                json_arg = Some(pick(
+                push_flag(
+                    g,
+                    &mut flags,
+                    0.9,
+                    "--kind",
+                    &["unauthenticated", "forbidden", "rate-limited", "bad"],
+                    0.3,
+                );
+                let retry_flag = pick(
                     g,
                     &[
-                        "{\"kind\":\"unauthenticated\"}",
-                        "{\"kind\":\"forbidden\"}",
-                        "{\"kind\":\"rate-limited\",\"retryAfterSeconds\":42}",
-                        "{\"kind\":\"bad\"}",
-                        "{bad",
+                        "--retry-after-seconds",
+                        "--retryAfterSeconds",
+                        "--retry_after_seconds",
                     ],
-                ));
+                );
+                push_flag(
+                    g,
+                    &mut flags,
+                    0.45,
+                    &retry_flag,
+                    &["0", "42", "-1", "abc"],
+                    0.3,
+                );
             } else if id == "fixture.echoes" {
                 json_arg = Some(pick(g, &["{}", "{\"x\":1}", "{bad"]));
             }

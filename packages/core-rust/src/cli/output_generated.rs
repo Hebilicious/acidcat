@@ -54,6 +54,13 @@ pub(crate) const GENERIC_COMMAND_MESSAGE: &str =
 pub(crate) const SHARED_PREFIX_MESSAGE: &str = "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.";
 pub(crate) const RESUME_PROPERTY_MESSAGE: &str =
     "The input of the event {id} has a property {flag}, which is a flag of watch.";
+pub(crate) const BAD_FLAG_NAME_MESSAGE: &str = "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name.";
+pub(crate) const DUPLICATE_FLAG_NAME_MESSAGE: &str =
+    "The input properties {first} and {second} of {id} both give the CLI flag --{flag}.";
+pub(crate) const BAD_FLAG_CASE_MESSAGE: &str =
+    "{where}: options.cli.flagCase must be exact, kebab or any";
+pub(crate) const DUPLICATE_FLAG_SPELLING_MESSAGE: &str =
+    "The flag --{flag} was given with two spellings: --{first} and --{second}.";
 
 pub(crate) const HUMAN_FORM_NAME: &str = "the human form";
 pub(crate) const JSON_FORM_NAME: &str = "JSON";

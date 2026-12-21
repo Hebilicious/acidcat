@@ -397,9 +397,7 @@ fn power(status: &Status, ui: &CliUi) -> String {
 
 let formats = CliFormats::new()
     .capability(&status_get, power)
-    .failure(&status_get, |failure: &Offline, ui| match failure {
-        Offline::Offline {} => ui.error("offline"),
-    })
+    .failure_tag("Offline", |_: &OfflinePayload, ui| ui.error("offline"))
     .event(&status_changed, power);
 let output = CliOutput::new()
     .values(["--format", "-f"], [("text", OutputForm::Human), ("json", OutputForm::Json)])
@@ -409,7 +407,7 @@ cli_main(app, context, CliOptions::new("aircon", "1.0.0").output(output)).await;
 ```
 
 - Each method takes a bound definition, which keeps the value, failure or payload type. `untyped()` removes them.
-- `failure` takes one function for the whole failure enum.
+- `failure` takes one function for the whole failure enum of one capability; `failure_tag(tag, format)` registers a shared formatter for a failure tag across all capabilities in the target (per-capability `failure` takes precedence). Set `options.cli.flagCase` on the target to `"exact"` (default), `"kebab"`, or `"any"` to control CLI flag casing.
 - The value is decoded with `serde_json::from_value`, so its type must derive `Deserialize`. If decoding fails or the format panics, the command line writes the generic layout.
 - `CliUi` styles text with `bold`, `dim`, `ok` (green), `warn` (yellow) and `error` (red), and aligns columns with `table(header, rows)`.
 - Two formats for one value, or a format outside the target, stop the command line at start.
