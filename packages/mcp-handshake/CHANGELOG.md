@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.54.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.52.0...npm/v0.54.0) (2026-12-21)
+
 ## [0.53.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.52.0...npm/v0.53.0) (2026-12-21)
 
 ## [0.52.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.51.0...npm/v0.52.0) (2026-12-20)
