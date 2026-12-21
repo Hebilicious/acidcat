@@ -231,7 +231,7 @@ const pklExample = async (repository: string, language: CatalogLanguage, source:
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const jsonExample = async (repository: string, entries: readonly Entry[], header: boolean): Promise<CatalogExample> => {
-  const file = `${catalogDirectory}/aircon.acidcat.json`;
+  const file = "examples/aircon/acidcatgen/aircon.acidcat.json";
   const parsed: unknown = JSON.parse(await read(repository, file));
   if (!isRecord(parsed)) throw new Error(`${file} is not a JSON object.`);
   const fragment: Record<string, unknown> = {};

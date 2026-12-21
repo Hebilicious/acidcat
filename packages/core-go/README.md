@@ -104,10 +104,10 @@ func main() {
 When a catalog file owns the contract, generate the declarations and Go types with `acid-cat generate`:
 
 ```sh
-acid-cat generate catalog/aircon.acidcat.json --core go --out catalog/catalog_generated.go
+acid-cat generate go acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.go
 ```
 
-Import `catalog` and add only the handlers, availability sources and state sources. See [`examples/aircon/core-go`](../../examples/aircon/core-go).
+Import `acidcatgen` and add only the handlers, availability sources and state sources. See [`examples/aircon/core-go`](../../examples/aircon/core-go).
 
 ### Carried schemas and struct tags
 
@@ -173,7 +173,7 @@ On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `Z
 For typed RPC, generate the schema and its bindings at build time.
 
 ```sh
-acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings aircon.bindings.json
+acid-cat generate capnp aircon.acidcat.json --out aircon.capnp --bindings aircon.bindings.json
 ```
 
 Read or embed the generated bindings. Call `bindings, err := capnpapi.ParseBindings(data, "api")` and check the error.

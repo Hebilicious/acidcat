@@ -1,6 +1,6 @@
 # acid-cat-catalog (Pkl)
 
-The AcidCat catalog module for [Pkl](https://pkl-lang.org), published as the Pkl package `package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog`. The module checks the catalog rules while you write. Render the catalog to JSON with `pkl eval`, then put it in [canonical form](../../../spec/catalog.md#canonical-form) with `acid-cat format --write`.
+The AcidCat catalog module for [Pkl](https://pkl-lang.org), published as the Pkl package `package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog`. The module checks the catalog rules while you write. Render the catalog to JSON with `pkl eval`, then put it in [canonical form](../../../spec/catalog.md#canonical-form) with `acid-cat format write`.
 
 ## Output views
 
@@ -42,7 +42,7 @@ Render it and format it:
 
 ```sh
 pkl eval greenhouse.pkl --output-path greenhouse.acidcat.json
-acid-cat format --write greenhouse.acidcat.json
+acid-cat format write greenhouse.acidcat.json
 ```
 
 The full example, a greenhouse, is [`examples/greenhouse.pkl`](examples/greenhouse.pkl). It amends [`Catalog.pkl`](Catalog.pkl) by its path. Its canonical JSON is [`examples/greenhouse.acidcat.json`](examples/greenhouse.acidcat.json).

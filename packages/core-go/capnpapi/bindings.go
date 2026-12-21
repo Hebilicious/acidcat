@@ -69,7 +69,7 @@ func (l layout) size() capnp.ObjectSize {
 	return capnp.ObjectSize{DataSize: capnp.Size(l.Words) * 8, PointerCount: l.Pointers}
 }
 
-// ParseBindings selects one target from the build artifact written by acid-cat generate --capnp --bindings.
+// ParseBindings selects one target from the build artifact written by acid-cat generate capnp --bindings.
 func ParseBindings(data []byte, target string) (*Bindings, error) {
 	var file struct {
 		Services map[string]struct {

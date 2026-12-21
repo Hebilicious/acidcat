@@ -4,8 +4,8 @@ import { Context, Effect, Layer, Option, Ref, Stream, SubscriptionRef } from "ef
 
 import { App, Capability, Event, Session, Verdict } from "@acid-cat/core-effect";
 
-import * as catalog from "./catalog.generated.ts";
-import type { FanSpeed, Mode, Reading, Schedule, Status } from "./catalog.generated.ts";
+import * as catalog from "./acidcatgen/catalog.ts";
+import type { FanSpeed, Mode, Reading, Schedule, Status } from "./acidcatgen/catalog.ts";
 
 export class RequestAuth extends Context.Service<RequestAuth, { readonly role: string | undefined }>()("aircon/RequestAuth") {}
 

@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Hebilicious/acidcat/examples/aircon/core-go/catalog"
+	"github.com/Hebilicious/acidcat/examples/aircon/core-go/acidcatgen"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
@@ -27,13 +27,13 @@ import (
 )
 
 type changeSub struct {
-	ch      chan catalog.Status
+	ch      chan acidcatgen.Status
 	mu      sync.Mutex
 	skipped bool
 }
 
 type Unit struct {
-	status        *acidcat.Watch[catalog.Status]
+	status        *acidcat.Watch[acidcatgen.Status]
 	online        *acidcat.Watch[acidcat.Availability]
 	firmware      string
 	adminToken    string
@@ -43,18 +43,18 @@ type Unit struct {
 	role          string
 
 	mu       *sync.Mutex
-	schedule *catalog.Schedule
+	schedule *acidcatgen.Schedule
 	subs     map[*changeSub]struct{}
 	files    bool
 }
 
 func newUnit(files bool) *Unit {
-	sched := catalog.Schedule{Days: []catalog.Day{}, Hours: []int64{}}
+	sched := acidcatgen.Schedule{Days: []acidcatgen.Day{}, Hours: []int64{}}
 	return &Unit{
-		status: acidcat.NewWatch(catalog.Status{
+		status: acidcat.NewWatch(acidcatgen.Status{
 			Power:         false,
-			Mode:          catalog.ModeCool,
-			Fan:           catalog.FanSpeedAuto,
+			Mode:          acidcatgen.ModeCool,
+			Fan:           acidcatgen.FanSpeedAuto,
 			TargetCelsius: 22,
 			RoomCelsius:   25,
 		}),
@@ -90,7 +90,7 @@ func (u *Unit) setOnline(online bool) {
 }
 
 func (u *Unit) subscribeChanges() *changeSub {
-	sub := &changeSub{ch: make(chan catalog.Status, 256)}
+	sub := &changeSub{ch: make(chan acidcatgen.Status, 256)}
 	u.mu.Lock()
 	u.subs[sub] = struct{}{}
 	u.mu.Unlock()
@@ -109,9 +109,9 @@ func (u *Unit) subscriberCount() int {
 	return len(u.subs)
 }
 
-func (u *Unit) change(update func(*catalog.Status)) error {
+func (u *Unit) change(update func(*acidcatgen.Status)) error {
 	if !u.isOnline() {
-		return acidcat.Fail(catalog.Offline{})
+		return acidcat.Fail(acidcatgen.Offline{})
 	}
 	u.mu.Lock()
 	before := u.status.Get()
@@ -138,7 +138,7 @@ func (u *Unit) change(update func(*catalog.Status)) error {
 func writeStatusFile(u *Unit, path string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil || !u.files || os.WriteFile(path, data, 0o600) != nil {
-		return acidcat.Fail(catalog.WriteFailed{})
+		return acidcat.Fail(acidcatgen.WriteFailed{})
 	}
 	return nil
 }
@@ -148,7 +148,7 @@ func airconBindings() *capnpapi.Bindings {
 	if !ok {
 		panic("cannot determine aircon path")
 	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "catalog", "aircon.bindings.json"))
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "acidcatgen", "aircon.bindings.json"))
 	if err != nil {
 		panic(fmt.Sprintf("aircon bindings can be read: %v", err))
 	}
@@ -188,13 +188,13 @@ func requireAdmin(purpose string) acidcat.Guard[*Unit] {
 }
 
 func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
-	scopes := catalog.Scopes[*Unit]{Admin: requireAdmin("")}
+	scopes := acidcatgen.Scopes[*Unit]{Admin: requireAdmin("")}
 	return scopes.Apply(app).Guard("aircon.power.set", requireAdmin(" to change power")).
 		Skill(airconSkill()).
 		Capability(
-			catalog.AirconServerRun[*Unit]().
+			acidcatgen.AirconServerRun[*Unit]().
 				FinishAfterCancel().
-				Run(func(ctx context.Context, in catalog.AirconServerRunInput, call *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+				Run(func(ctx context.Context, in acidcatgen.AirconServerRunInput, call *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcat.NoOutput, error) {
 					opts := httpapi.DefaultOptions()
 					opts.Target = "api"
 					opts.Base = "/api"
@@ -272,8 +272,8 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 				}),
 		).
 		Capability(
-			catalog.AirconMcpServe[*Unit]().
-				Run(func(_ context.Context, in catalog.AirconMcpServeInput, call *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+			acidcatgen.AirconMcpServe[*Unit]().
+				Run(func(_ context.Context, in acidcatgen.AirconMcpServeInput, call *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcat.NoOutput, error) {
 					opts := mcp.NewStdioOptions("aircon", "0.1.0")
 					if in.TextOnly != nil {
 						opts.TextOnly = *in.TextOnly
@@ -285,23 +285,23 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 		)
 }
 
-func makeReadings() []catalog.Reading {
-	modes := []catalog.Mode{catalog.ModeCool, catalog.ModeHeat, catalog.ModeDry, catalog.ModeFan, catalog.ModeAuto}
-	fans := []catalog.FanSpeed{catalog.FanSpeedAuto, catalog.FanSpeedLow, catalog.FanSpeedMedium, catalog.FanSpeedHigh}
-	out := make([]catalog.Reading, 24)
+func makeReadings() []acidcatgen.Reading {
+	modes := []acidcatgen.Mode{acidcatgen.ModeCool, acidcatgen.ModeHeat, acidcatgen.ModeDry, acidcatgen.ModeFan, acidcatgen.ModeAuto}
+	fans := []acidcatgen.FanSpeed{acidcatgen.FanSpeedAuto, acidcatgen.FanSpeedLow, acidcatgen.FanSpeedMedium, acidcatgen.FanSpeedHigh}
+	out := make([]acidcatgen.Reading, 24)
 	for hour := range 24 {
-		alerts := []catalog.Alert{}
+		alerts := []acidcatgen.Alert{}
 		if hour%6 == 0 {
-			alerts = append(alerts, catalog.AlertFilter)
+			alerts = append(alerts, acidcatgen.AlertFilter)
 		}
 		if hour%4 == 0 {
-			alerts = append(alerts, catalog.AlertFrost)
+			alerts = append(alerts, acidcatgen.AlertFrost)
 		}
 		note := acidcat.Null[string]()
 		if hour%8 == 0 {
 			note = acidcat.Some("defrost")
 		}
-		out[hour] = catalog.Reading{
+		out[hour] = acidcatgen.Reading{
 			At:      fmt.Sprintf("2026-01-01T%02d:00:00Z", hour),
 			Celsius: 20 + float64(hour%6)/2,
 			Mode:    modes[hour%len(modes)],
@@ -313,19 +313,19 @@ func makeReadings() []catalog.Reading {
 	return out
 }
 
-func keepsReading(item catalog.AirconReadingsListInputWhereItem, r catalog.Reading) bool {
+func keepsReading(item acidcatgen.AirconReadingsListInputWhereItem, r acidcatgen.Reading) bool {
 	switch f := item.Filter.(type) {
-	case catalog.AirconReadingsListInputWhereItemAlerts:
+	case acidcatgen.AirconReadingsListInputWhereItemAlerts:
 		return acidcat.KeepsList(f.Op, f.Values, r.Alerts)
-	case catalog.AirconReadingsListInputWhereItemAt:
+	case acidcatgen.AirconReadingsListInputWhereItemAt:
 		return acidcat.Keeps(f.Op, f.Values, r.At)
-	case catalog.AirconReadingsListInputWhereItemCelsius:
+	case acidcatgen.AirconReadingsListInputWhereItemCelsius:
 		return acidcat.Keeps(f.Op, f.Values, r.Celsius)
-	case catalog.AirconReadingsListInputWhereItemFan:
+	case acidcatgen.AirconReadingsListInputWhereItemFan:
 		return acidcat.Keeps(f.Op, f.Values, r.Fan)
-	case catalog.AirconReadingsListInputWhereItemMode:
+	case acidcatgen.AirconReadingsListInputWhereItemMode:
 		return acidcat.Keeps(f.Op, f.Values, r.Mode)
-	case catalog.AirconReadingsListInputWhereItemNote:
+	case acidcatgen.AirconReadingsListInputWhereItemNote:
 		return acidcat.Keeps(f.Op, f.Values, r.Note)
 	default:
 		return false
@@ -336,7 +336,7 @@ func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
-func reportText(s catalog.Status) string {
+func reportText(s acidcatgen.Status) string {
 	power := "off"
 	if s.Power {
 		power = "on"
@@ -345,7 +345,7 @@ func reportText(s catalog.Status) string {
 		power, s.Mode, s.Fan, formatFloat(s.TargetCelsius), formatFloat(s.RoomCelsius))
 }
 
-func statusText(s catalog.Status, ui *cli.CLIUI) string {
+func statusText(s acidcatgen.Status, ui *cli.CLIUI) string {
 	power := "off"
 	if s.Power {
 		power = "on"
@@ -355,19 +355,19 @@ func statusText(s catalog.Status, ui *cli.CLIUI) string {
 }
 
 func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
-	statusGet := catalog.AirconStatusGet(func(u *Unit) *acidcat.Watcher[catalog.Status] {
+	statusGet := acidcatgen.AirconStatusGet(func(u *Unit) *acidcat.Watcher[acidcatgen.Status] {
 		return u.status.Subscribe()
-	}).Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (catalog.Status, error) {
+	}).Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcatgen.Status, error) {
 		if !call.Context().isOnline() {
-			return catalog.Status{}, call.Fail(catalog.Offline{})
+			return acidcatgen.Status{}, call.Fail(acidcatgen.Offline{})
 		}
 		return call.Context().status.Get(), nil
 	})
 
-	statusChanged := catalog.AirconStatusChanged[*Unit]().TrySubscribe(
-		func(_ context.Context, _ catalog.AirconStatusChangedInput, sub *acidcat.Subscription[*Unit]) (func(context.Context, func(acidcat.Emitted[catalog.Status]) error) error, error) {
+	statusChanged := acidcatgen.AirconStatusChanged[*Unit]().TrySubscribe(
+		func(_ context.Context, _ acidcatgen.AirconStatusChangedInput, sub *acidcat.Subscription[*Unit]) (func(context.Context, func(acidcat.Emitted[acidcatgen.Status]) error) error, error) {
 			chSub := sub.Context().subscribeChanges()
-			return func(ctx context.Context, emit func(acidcat.Emitted[catalog.Status]) error) error {
+			return func(ctx context.Context, emit func(acidcat.Emitted[acidcatgen.Status]) error) error {
 				defer sub.Context().unsubscribeChanges(chSub)
 				for {
 					select {
@@ -393,7 +393,7 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 
 	formats := cli.NewCLIFormats()
 	cli.FormatCapability(formats, "aircon.status.get", statusText)
-	cli.FormatFailureTag(formats, "Offline", func(f catalog.Offline, ui *cli.CLIUI) string {
+	cli.FormatFailureTag(formats, "Offline", func(f acidcatgen.Offline, ui *cli.CLIUI) string {
 		since := ""
 		if f.Since != nil {
 			since = " since " + *f.Since
@@ -411,11 +411,11 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 		Switch([]string{"--json"}, cli.OutputFormJSON).
 		Formats(formats)
 
-	app := catalog.Application[*Unit]().
+	app := acidcatgen.Application[*Unit]().
 		Capability(statusGet).
 		Capability(
-			catalog.AirconTemperatureCheck[*Unit]().Run(func(_ context.Context, in catalog.AirconTemperatureCheckInput, _ *acidcat.Call[*Unit, acidcat.NoFailure]) (catalog.AirconTemperatureCheckOutput, error) {
-				report := catalog.AirconTemperatureCheckOutput{Celsius: in.Celsius, Passed: in.Celsius >= 16 && in.Celsius <= 31}
+			acidcatgen.AirconTemperatureCheck[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconTemperatureCheckInput, _ *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcatgen.AirconTemperatureCheckOutput, error) {
+				report := acidcatgen.AirconTemperatureCheckOutput{Celsius: in.Celsius, Passed: in.Celsius >= 16 && in.Celsius <= 31}
 				if !report.Passed {
 					return verdict.Negative(report)
 				}
@@ -423,16 +423,16 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 			}),
 		).
 		Capability(
-			catalog.AirconStatusReport[*Unit]().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (catalog.AirconStatusReportOutput, error) {
+			acidcatgen.AirconStatusReport[*Unit]().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcatgen.AirconStatusReportOutput, error) {
 				if !call.Context().isOnline() {
-					return "", call.Fail(catalog.Offline{})
+					return "", call.Fail(acidcatgen.Offline{})
 				}
 				return reportText(call.Context().status.Get()), nil
 			}),
 		).
 		Capability(
-			catalog.AirconStatusRestore[*Unit]().Run(func(_ context.Context, in catalog.AirconStatusRestoreInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (acidcat.NoOutput, error) {
-				return acidcat.NoOutput{}, call.Context().change(func(s *catalog.Status) {
+			acidcatgen.AirconStatusRestore[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconStatusRestoreInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcat.NoOutput, error) {
+				return acidcat.NoOutput{}, call.Context().change(func(s *acidcatgen.Status) {
 					room := s.RoomCelsius
 					*s = in.Status
 					s.RoomCelsius = room
@@ -440,9 +440,9 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 			}),
 		).
 		Capability(
-			catalog.AirconReadingsList[*Unit]().Run(func(_ context.Context, in catalog.AirconReadingsListInput, _ *acidcat.Call[*Unit, acidcat.NoFailure]) (catalog.AirconReadingsListOutput, error) {
+			acidcatgen.AirconReadingsList[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconReadingsListInput, _ *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcatgen.AirconReadingsListOutput, error) {
 				all := makeReadings()
-				filtered := make([]catalog.Reading, 0, len(all))
+				filtered := make([]acidcatgen.Reading, 0, len(all))
 				for _, r := range all {
 					keep := true
 					for _, f := range in.Where {
@@ -474,32 +474,32 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 				if end > len(filtered) {
 					end = len(filtered)
 				}
-				items := append([]catalog.Reading{}, filtered[first:end]...)
+				items := append([]acidcatgen.Reading{}, filtered[first:end]...)
 				next := acidcat.Null[string]()
 				if first+limit < len(filtered) {
 					next = acidcat.Some(strconv.Itoa(first + limit))
 				}
-				return catalog.AirconReadingsListOutput{Items: items, NextCursor: next}, nil
+				return acidcatgen.AirconReadingsListOutput{Items: items, NextCursor: next}, nil
 			}),
 		).
 		Capability(
-			catalog.AirconDiagnosticsAttach[*Unit]().Run(func(ctx context.Context, in catalog.AirconDiagnosticsAttachInput, call *acidcat.Call[*Unit, catalog.FailureAttachmentUnavailableOrOffline]) (catalog.AirconDiagnosticsAttachOutput, error) {
+			acidcatgen.AirconDiagnosticsAttach[*Unit]().Run(func(ctx context.Context, in acidcatgen.AirconDiagnosticsAttachInput, call *acidcat.Call[*Unit, acidcatgen.FailureAttachmentUnavailableOrOffline]) (acidcatgen.AirconDiagnosticsAttachOutput, error) {
 				if !call.Context().isOnline() {
-					return catalog.AirconDiagnosticsAttachOutput{}, call.Fail(catalog.Offline{})
+					return acidcatgen.AirconDiagnosticsAttachOutput{}, call.Fail(acidcatgen.Offline{})
 				}
 				att, err := call.Attachments().Get(ctx, in.File)
 				if err != nil {
-					return catalog.AirconDiagnosticsAttachOutput{}, err
+					return acidcatgen.AirconDiagnosticsAttachOutput{}, err
 				}
 				if att == nil {
-					return catalog.AirconDiagnosticsAttachOutput{}, call.Fail(catalog.AttachmentUnavailable{})
+					return acidcatgen.AirconDiagnosticsAttachOutput{}, call.Fail(acidcatgen.AttachmentUnavailable{})
 				}
 				defer att.Body.Close()
 				raw, err := io.ReadAll(att.Body)
 				if err != nil {
-					return catalog.AirconDiagnosticsAttachOutput{}, err
+					return acidcatgen.AirconDiagnosticsAttachOutput{}, err
 				}
-				return catalog.AirconDiagnosticsAttachOutput{
+				return acidcatgen.AirconDiagnosticsAttachOutput{
 					Name:      att.Name,
 					MediaType: att.MediaType,
 					Size:      int64(len(raw)),
@@ -508,9 +508,9 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 			}),
 		).
 		Capability(
-			catalog.AirconDiagnosticsCapture[*Unit]().Run(func(ctx context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (catalog.AirconDiagnosticsCaptureOutput, error) {
+			acidcatgen.AirconDiagnosticsCapture[*Unit]().Run(func(ctx context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcatgen.AirconDiagnosticsCaptureOutput, error) {
 				if !call.Context().isOnline() {
-					return catalog.AirconDiagnosticsCaptureOutput{}, call.Fail(catalog.Offline{})
+					return acidcatgen.AirconDiagnosticsCaptureOutput{}, call.Fail(acidcatgen.Offline{})
 				}
 				raw := []byte(reportText(call.Context().status.Get()))
 				n := int64(len(raw))
@@ -521,50 +521,50 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 					Size:      &n,
 				})
 				if err != nil {
-					return catalog.AirconDiagnosticsCaptureOutput{}, err
+					return acidcatgen.AirconDiagnosticsCaptureOutput{}, err
 				}
-				return catalog.AirconDiagnosticsCaptureOutput{File: meta.Handle}, nil
+				return acidcatgen.AirconDiagnosticsCaptureOutput{File: meta.Handle}, nil
 			}),
 		).
 		Capability(
-			catalog.AirconPowerSet[*Unit]().Run(func(_ context.Context, in catalog.AirconPowerSetInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (acidcat.NoOutput, error) {
+			acidcatgen.AirconPowerSet[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconPowerSetInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcat.NoOutput, error) {
 				u := call.Context()
 				if u.hasAdminToken {
 					if u.powerLimit > 0 && int(u.powerChanges.Add(1)) > u.powerLimit {
 						return acidcat.NoOutput{}, acidcat.NewCallFailure(acidcat.KindRateLimited, "Power change rate limit exceeded.").WithRetryAfterSeconds(60)
 					}
 				}
-				return acidcat.NoOutput{}, u.change(func(s *catalog.Status) { s.Power = in.On })
+				return acidcat.NoOutput{}, u.change(func(s *acidcatgen.Status) { s.Power = in.On })
 			}),
 		).
 		Capability(
-			catalog.AirconModeSet[*Unit]().Run(func(_ context.Context, in catalog.AirconModeSetInput, call *acidcat.Call[*Unit, catalog.FailureOfflineOrPoweredOff]) (acidcat.NoOutput, error) {
+			acidcatgen.AirconModeSet[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconModeSetInput, call *acidcat.Call[*Unit, acidcatgen.FailureOfflineOrPoweredOff]) (acidcat.NoOutput, error) {
 				if !call.Context().status.Get().Power {
-					return acidcat.NoOutput{}, call.Fail(catalog.PoweredOff{})
+					return acidcat.NoOutput{}, call.Fail(acidcatgen.PoweredOff{})
 				}
-				return acidcat.NoOutput{}, call.Context().change(func(s *catalog.Status) { s.Mode = in.Mode })
+				return acidcat.NoOutput{}, call.Context().change(func(s *acidcatgen.Status) { s.Mode = in.Mode })
 			}),
 		).
 		Capability(
-			catalog.AirconTemperatureSet[*Unit]().Run(func(_ context.Context, in catalog.AirconTemperatureSetInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (acidcat.NoOutput, error) {
-				return acidcat.NoOutput{}, call.Context().change(func(s *catalog.Status) { s.TargetCelsius = in.Celsius })
+			acidcatgen.AirconTemperatureSet[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconTemperatureSetInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcat.NoOutput, error) {
+				return acidcat.NoOutput{}, call.Context().change(func(s *acidcatgen.Status) { s.TargetCelsius = in.Celsius })
 			}),
 		).
 		Capability(
-			catalog.AirconFanSet[*Unit]().Run(func(_ context.Context, in catalog.AirconFanSetInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (acidcat.NoOutput, error) {
-				return acidcat.NoOutput{}, call.Context().change(func(s *catalog.Status) { s.Fan = in.Speed })
+			acidcatgen.AirconFanSet[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconFanSetInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcat.NoOutput, error) {
+				return acidcat.NoOutput{}, call.Context().change(func(s *acidcatgen.Status) { s.Fan = in.Speed })
 			}),
 		).
 		Capability(
-			catalog.AirconScheduleSet[*Unit]().Run(func(_ context.Context, in catalog.AirconScheduleSetInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (catalog.Schedule, error) {
+			acidcatgen.AirconScheduleSet[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconScheduleSetInput, call *acidcat.Call[*Unit, acidcatgen.FailureOffline]) (acidcatgen.Schedule, error) {
 				if !call.Context().isOnline() {
-					return catalog.Schedule{}, call.Fail(catalog.Offline{})
+					return acidcatgen.Schedule{}, call.Fail(acidcatgen.Offline{})
 				}
 				hours := in.Hours
 				if hours == nil {
 					hours = []int64{7}
 				}
-				schedule := catalog.Schedule{Days: in.Days, Hours: hours}
+				schedule := acidcatgen.Schedule{Days: in.Days, Hours: hours}
 				call.Context().mu.Lock()
 				*call.Context().schedule = schedule
 				call.Context().mu.Unlock()
@@ -572,20 +572,20 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 			}),
 		).
 		Capability(
-			catalog.AirconStatusExport[*Unit]().Run(func(_ context.Context, in catalog.AirconStatusExportInput, call *acidcat.Call[*Unit, catalog.FailureOfflineOrWriteFailed]) (acidcat.NoOutput, error) {
+			acidcatgen.AirconStatusExport[*Unit]().Run(func(_ context.Context, in acidcatgen.AirconStatusExportInput, call *acidcat.Call[*Unit, acidcatgen.FailureOfflineOrWriteFailed]) (acidcat.NoOutput, error) {
 				if !call.Context().isOnline() {
-					return acidcat.NoOutput{}, call.Fail(catalog.Offline{})
+					return acidcat.NoOutput{}, call.Fail(acidcatgen.Offline{})
 				}
 				return acidcat.NoOutput{}, writeStatusFile(call.Context(), in.Path, call.Context().status.Get())
 			}),
 		).
 		Capability(
-			catalog.AirconFirmwareUpdate[*Unit]().
+			acidcatgen.AirconFirmwareUpdate[*Unit]().
 				Availability(func(u *Unit) *acidcat.Watcher[acidcat.Availability] {
 					return u.online.Subscribe()
 				}).
-				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, catalog.FailureOfflineOrUpToDate]) (acidcat.NoOutput, error) {
-					return acidcat.NoOutput{}, call.Fail(catalog.UpToDate{Version: call.Context().firmware})
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, acidcatgen.FailureOfflineOrUpToDate]) (acidcat.NoOutput, error) {
+					return acidcat.NoOutput{}, call.Fail(acidcatgen.UpToDate{Version: call.Context().firmware})
 				}),
 		).
 		Event(statusChanged)
@@ -602,15 +602,15 @@ func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
 }
 
 func buildForwarded(provider acidcat.Provider) *acidcat.Application[*Unit] {
-	app := catalog.Application[*Unit]().
+	app := acidcatgen.Application[*Unit]().
 		Capability(
-			catalog.AirconStatusExport[*Unit]().Run(func(ctx context.Context, in catalog.AirconStatusExportInput, call *acidcat.Call[*Unit, catalog.FailureOfflineOrWriteFailed]) (acidcat.NoOutput, error) {
+			acidcatgen.AirconStatusExport[*Unit]().Run(func(ctx context.Context, in acidcatgen.AirconStatusExportInput, call *acidcat.Call[*Unit, acidcatgen.FailureOfflineOrWriteFailed]) (acidcat.NoOutput, error) {
 				outcome := provider.Invoke(ctx, "aircon.status.get", map[string]any{})
 				switch outcome.Kind {
 				case acidcat.OutcomeValue:
 					return acidcat.NoOutput{}, writeStatusFile(call.Context(), in.Path, outcome.Value)
 				case acidcat.OutcomeFailure:
-					return acidcat.NoOutput{}, call.Fail(catalog.Offline{})
+					return acidcat.NoOutput{}, call.Fail(acidcatgen.Offline{})
 				case acidcat.OutcomeCallFailure:
 					return acidcat.NoOutput{}, call.FailCall(outcome.CallFailure.Kind, outcome.CallFailure.Message)
 				default:
@@ -619,7 +619,7 @@ func buildForwarded(provider acidcat.Provider) *acidcat.Application[*Unit] {
 			}),
 		)
 	built, err := addServing(app).
-		ForwardRest(catalog.Declarations[*Unit](), func(*Unit) acidcat.Provider { return provider }).
+		ForwardRest(acidcatgen.Declarations[*Unit](), func(*Unit) acidcat.Provider { return provider }).
 		Build()
 	if err != nil {
 		panic(fmt.Sprintf("the air conditioner does not conform: %v", err))

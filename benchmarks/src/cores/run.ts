@@ -122,7 +122,7 @@ function capnp(cwd: string) {
   writeFileSync(join(cwd, "seed.json"), canonical);
   const start = performance.now();
   execFileSync(process.execPath, [
-    join(root, "packages/cli/src/main.ts"), "generate", "seed.json", "--capnp",
+    join(root, "packages/cli/src/main.ts"), "generate", "capnp", "seed.json",
     "--out", "seed.capnp", "--bindings", "seed.bindings.json",
   ], { cwd });
   return {

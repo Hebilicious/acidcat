@@ -7,7 +7,7 @@ sidebar:
 tableOfContents: false
 ---
 
-<FileLink file="core-effect/aircon.ts" /> adds the handlers to the declarations of <FileLink file="core-effect/catalog.generated.ts" />, which `acid-cat generate --core effect` writes from the catalog as Effect schemas. Capabilities are Effect programs, and the unit is a service. <FileLink file="core-effect/output.ts" /> formats the human output of the command line.
+<FileLink file="core-effect/aircon.ts" /> adds the handlers to the declarations of <FileLink file="core-effect/acidcatgen/catalog.ts" />, which `acid-cat generate effect` writes from the catalog as Effect schemas. Capabilities are Effect programs, and the unit is a service. <FileLink file="core-effect/output.ts" /> formats the human output of the command line.
 
 Run it from `examples/aircon`:
 

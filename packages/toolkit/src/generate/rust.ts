@@ -318,7 +318,7 @@ ${calls.join("\n")}
   for (const [target, value] of Object.entries(scoped.targets)) {
     const { surfaces, description, options, ...extra } = value;
     const unknown = Object.keys(extra)[0];
-    if (unknown !== undefined) throw new GenerateError(`target ${target}: acid-cat generate --core rust cannot write the member ${unknown}`);
+    if (unknown !== undefined) throw new GenerateError(`target ${target}: acid-cat generate rust cannot write the member ${unknown}`);
     const members = [
       `surfaces: vec![${surfaces.map((surface) => `${rustString(surface)}.into()`).join(", ")}],`,
       `description: ${typeof description === "string" ? `Some(${rustString(description)}.into())` : "None"},`,

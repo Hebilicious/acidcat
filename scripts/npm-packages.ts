@@ -68,9 +68,9 @@ export const npmPackages = [
   { name: "@acid-cat/spec-ts", directory: "packages/spec-ts" },
   { name: "@acid-cat/mcp-handshake", directory: "packages/mcp-handshake" },
   { name: "@acid-cat/catalog", directory: "packages/catalog/typescript" },
-  { name: "@acid-cat/cli", directory: "packages/cli" },
   { name: "@acid-cat/core-effect", directory: "packages/core-effect" },
   { name: "@acid-cat/core-ts", directory: "packages/core-ts" },
+  { name: "@acid-cat/cli", directory: "packages/cli" },
 ] as const;
 
 export type NpmPackage = (typeof npmPackages)[number];

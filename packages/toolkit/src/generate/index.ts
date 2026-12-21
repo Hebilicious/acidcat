@@ -3,7 +3,7 @@ import type { CatalogDocument } from "@acid-cat/spec-ts";
 import { generateCapnp, parseCapnpLockfile } from "./capnp.ts";
 import type { CapnpCapabilityBinding, CapnpLockedEnum, CapnpLockedEnumerant, CapnpLockedField, CapnpLockedInterface, CapnpLockedMethod, CapnpLockedStruct, CapnpLockedType, CapnpLockfile, GenerateCapnpOptions, GenerateCapnpResult } from "./capnp.ts";
 import { generateEffect } from "./effect.ts";
-import { generateGo } from "./go.ts";
+import { generateGo, isGoPackageName } from "./go.ts";
 import type { GenerateGoOptions } from "./go.ts";
 import { GenerateError } from "./model.ts";
 import type { GenerateOptions } from "./model.ts";
@@ -12,7 +12,7 @@ import type { GenerateProtoOptions, GenerateProtoResult, ProtoLockedEnum, ProtoL
 import { generateRust } from "./rust.ts";
 import { generateTs } from "./ts.ts";
 
-export { generateCapnp, generateEffect, generateGo, generateProto, generateRust, generateTs, GenerateError, parseCapnpLockfile, parseProtoLockfile };
+export { generateCapnp, generateEffect, generateGo, generateProto, generateRust, generateTs, GenerateError, isGoPackageName, parseCapnpLockfile, parseProtoLockfile };
 export type {
   CapnpCapabilityBinding,
   CapnpLockedEnum,

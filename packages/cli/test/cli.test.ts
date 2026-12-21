@@ -7,9 +7,10 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { canonicalText } from "@acid-cat/catalog";
-
+import * as App from "@acid-cat/core-effect/App";
 import { isObject, isStringArray } from "@acid-cat/toolkit/conform-primitives";
 
+import { acidCatApp } from "../src/app.ts";
 import { check, targetCatalog, type Catalog } from "../src/index.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
@@ -72,8 +73,12 @@ test("target rejects a target name that only an object inherits, such as constru
   const fixture = fileURLToPath(new URL("./fixtures/bakery.acidcat.json", import.meta.url));
   const result = spawnSync(process.execPath, [main, "target", fixture, "constructor"], { encoding: "utf-8" });
   assert.equal(result.status, 1);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /there is no target constructor/);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), { _tag: "UnknownTarget", file: fixture, target: "constructor" });
+  const human = spawnSync(process.execPath, [main, "target", fixture, "constructor", "--output", "human"], { encoding: "utf-8" });
+  assert.equal(human.status, 1);
+  assert.equal(human.stderr, "");
+  assert.match(human.stdout, /there is no target constructor/);
 });
 
 test("a first -- is not an argument", () => {
@@ -81,7 +86,10 @@ test("a first -- is not an argument", () => {
   const fixture = fileURLToPath(new URL("./fixtures/bakery.acidcat.json", import.meta.url));
   const result = spawnSync(process.execPath, [main, "--", "check", fixture], { encoding: "utf-8" });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "The catalog conforms.\n");
+  assert.deepEqual(JSON.parse(result.stdout), { conforms: true, catalogs: [{ file: fixture, errors: [], warnings: [] }] });
+  const human = spawnSync(process.execPath, [main, "--", "check", fixture, "--output", "human"], { encoding: "utf-8" });
+  assert.equal(human.status, 0, human.stderr);
+  assert.equal(human.stdout, "The catalog conforms.\n");
 });
 
 test("a catalog that does not match the catalog schema gets an error with its path", () => {
@@ -108,7 +116,7 @@ test("a file in canonical form gets no warning, and a file that is not gets a wa
   assert.deepEqual(check(bakery, bakeryText), { errors: [], warnings: [] });
   const report = check(bakery, JSON.stringify(bakery));
   assert.deepEqual(report.errors, []);
-  assert.deepEqual(report.warnings, ["the file is not in canonical form: run `acid-cat format --write`"]);
+  assert.deepEqual(report.warnings, ["the file is not in canonical form: run `acid-cat format write`"]);
 });
 
 test("check with --output json writes the report of each catalog, also one that cannot be read, to standard output, and keeps the exit code", (t) => {
@@ -164,23 +172,27 @@ test("format prints canonical form on stdout without modifying the file, and rej
   const missing = join(folder, "missing.acidcat.json");
   const unreadable = runCli("format", missing);
   assert.equal(unreadable.status, 1);
-  assert.equal(unreadable.stdout, "");
-  assert.match(unreadable.stderr, /the file cannot be read/);
+  assert.equal(unreadable.stderr, "");
+  const unreadableFailure: unknown = JSON.parse(unreadable.stdout);
+  assert.ok(isObject(unreadableFailure) && unreadableFailure._tag === "UnreadableFile" && unreadableFailure.file === missing);
+  assert.match(String(unreadableFailure.reason), /the file cannot be read/);
 
   const badJson = join(folder, "broken.acidcat.json");
   writeFileSync(badJson, "{ not json", "utf-8");
   const invalid = runCli("format", badJson);
   assert.equal(invalid.status, 1);
-  assert.equal(invalid.stdout, "");
-  assert.match(invalid.stderr, /the file is not JSON/);
+  assert.equal(invalid.stderr, "");
+  const invalidFailure: unknown = JSON.parse(invalid.stdout);
+  assert.ok(isObject(invalidFailure) && invalidFailure._tag === "UnreadableFile" && invalidFailure.file === badJson);
+  assert.match(String(invalidFailure.reason), /the file is not JSON/);
 });
 
-test("format --write rewrites the file in place to canonical form and prints nothing", (t) => {
+test("format write rewrites the file in place to canonical form and prints nothing", (t) => {
   const folder = tempDir(t, "cli-format-write-");
   const file = join(folder, "compact.acidcat.json");
   writeFileSync(file, JSON.stringify(bakery), "utf-8");
 
-  const written = runCli("format", "--write", file);
+  const written = runCli("format", "write", file);
   assert.equal(written.status, 0, written.stderr);
   assert.equal(written.stdout, "");
   assert.equal(written.stderr, "");
@@ -201,8 +213,8 @@ test("target prints the canonical target catalog with only that target's capabil
 
   const unknown = runCli("target", fixture, "nonexistent");
   assert.equal(unknown.status, 1);
-  assert.equal(unknown.stdout, "");
-  assert.match(unknown.stderr, /there is no target nonexistent/);
+  assert.equal(unknown.stderr, "");
+  assert.deepEqual(JSON.parse(unknown.stdout), { _tag: "UnknownTarget", file: fixture, target: "nonexistent" });
 });
 
 test("check --strict fails on warnings in both human and JSON output while plain check succeeds", (t) => {
@@ -210,15 +222,17 @@ test("check --strict fails on warnings in both human and JSON output while plain
   const warned = join(folder, "warned.acidcat.json");
   writeFileSync(warned, JSON.stringify(bakery), "utf-8");
 
-  const humanLoose = runCli("check", warned);
+  const humanLoose = runCli("check", "--output", "human", warned);
   assert.equal(humanLoose.status, 0, humanLoose.stderr);
-  assert.equal(humanLoose.stdout, "The catalog conforms.\n");
-  assert.match(humanLoose.stderr, /warning: the file is not in canonical form/);
+  assert.equal(humanLoose.stderr, "");
+  assert.match(humanLoose.stdout, /warning: the file is not in canonical form/);
+  assert.match(humanLoose.stdout, /The catalog conforms\.\n$/);
 
-  const humanStrict = runCli("check", "--strict", warned);
+  const humanStrict = runCli("check", "--strict", "--output", "human", warned);
   assert.equal(humanStrict.status, 1);
-  assert.equal(humanStrict.stdout, "");
-  assert.match(humanStrict.stderr, /warning: the file is not in canonical form/);
+  assert.equal(humanStrict.stderr, "");
+  assert.match(humanStrict.stdout, /warning: the file is not in canonical form/);
+  assert.doesNotMatch(humanStrict.stdout, /The catalog conforms\./);
 
   const jsonLoose = runCli("check", "--output", "json", warned);
   assert.equal(jsonLoose.status, 0, jsonLoose.stderr);
@@ -237,20 +251,43 @@ test("check --strict fails on warnings in both human and JSON output while plain
   assert.deepEqual(strictReport.catalogs, looseReport.catalogs);
 });
 
-test("conform flag validation rejects invalid flag combinations and unknown flags", () => {
+test("conform flag validation rejects invalid flag combinations and unknown flags with exit code 3", () => {
   const cases: readonly (readonly [args: readonly string[], pattern: RegExp])[] = [
-    [["--webhook-principal", "a"], /--webhook-principal, --webhook-cert and --webhook-key/],
-    [["--webhook-max-ttl-ms", "5000"], /--webhook-\* options need --webhook-principal, --webhook-cert and --webhook-key/],
-    [["--poll-lease-mcp", "http://127.0.0.1:1/mcp"], /--poll-lease-mcp and --poll-lease-ms together/],
-    [["--capnp", "capnp://127.0.0.1:1", "--capnp-zstd", "--capnp-zstd-stream"], /--capnp-zstd or --capnp-zstd-stream/],
-    [["--capnp", "ws://127.0.0.1:1/capnp", "--capnp-zstd"], /TCP or Unix stream, not WebSocket/],
+    [["--webhook-principal", "a"], /--webhook-cert|--webhook-key/],
+    [["--webhook-max-ttl-ms", "5000"], /--webhook-principal|--webhook-cert|--webhook-key/],
+    [["--poll-lease-mcp", "http://127.0.0.1:1/mcp"], /--poll-lease-ms/],
+    [["--capnp-mode", "gate"], /--capnp/],
+    [["--capnp", "ws://127.0.0.1:1/capnp", "--capnp-compression", "zstd"], /invalid-input/],
+    [["--capnp", "capnp://127.0.0.1:1", "--capnp-compression", "bogus"], /zstd|zstd-stream/],
+    [[], /invalid-input/],
     [["--no-such-flag"], /--no-such-flag|Unrecognized|unknown/i],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli("conform", ...args);
-    assert.equal(result.status, 1, `expected exit 1 for ${args.join(" ")}, got ${result.status}`);
+    assert.equal(result.status, 3, `expected exit 3 for ${args.join(" ")}, got ${result.status} (stderr: ${result.stderr})`);
+    assert.equal(result.stdout, "", `expected empty stdout for ${args.join(" ")}`);
     assert.match(result.stderr, pattern, `unexpected stderr for ${args.join(" ")}: ${result.stderr}`);
   }
+});
+
+test("acid-cat catalog renders identically from acidCatApp, conforms strictly, and renders grouped flag-set help", () => {
+  const catalogPath = fileURLToPath(new URL("../acidcatgen/cli.acidcat.json", import.meta.url));
+  assert.equal(App.render(acidCatApp), readFileSync(catalogPath, "utf-8"));
+
+  const strict = runCli("check", "--strict", catalogPath);
+  assert.equal(strict.status, 0, strict.stderr);
+  assert.equal(strict.stderr, "");
+  assert.deepEqual(JSON.parse(strict.stdout), { conforms: true, catalogs: [{ file: catalogPath, errors: [], warnings: [] }] });
+
+  const help = runCli("conform", "--help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(help.stderr, "");
+  assert.match(help.stdout, /^Flags:\n/mu);
+  assert.match(help.stdout, /--capnp-bindings <string>/u);
+  assert.match(help.stdout, /^Cap'n Proto \(requires --capnp when set\):\n/mu);
+  assert.match(help.stdout, /^MCP \(HTTP\) \(requires --mcp when set\):\n/mu);
+  assert.match(help.stdout, /^Poll lease \(requires --poll-lease-mcp, --poll-lease-ms when set\):\n/mu);
+  assert.match(help.stdout, /^Webhook \(requires --webhook-cert, --webhook-key, --webhook-principal when set\):\n/mu);
 });
 
 test("check --strict accepts valid JSON Schema 2020-12 keywords without warnings and rejects malformed schema keywords as errors", (t) => {

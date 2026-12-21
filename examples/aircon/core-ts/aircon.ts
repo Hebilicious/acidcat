@@ -6,9 +6,9 @@ import { httpCapnpCodec, parseCapnpBindings } from "@acid-cat/core-ts/capnp";
 import { readSkill, serveUntilCancelled } from "@acid-cat/core-ts/node";
 import { serveCapnp } from "@acid-cat/core-ts/node-capnp";
 
-import airconBindingsJson from "../catalog/aircon.bindings.json" with { type: "json" };
-import * as catalog from "./catalog.generated.ts";
-import type { Status } from "./catalog.generated.ts";
+import airconBindingsJson from "../acidcatgen/aircon.bindings.json" with { type: "json" };
+import * as catalog from "./acidcatgen/catalog.ts";
+import type { Status } from "./acidcatgen/catalog.ts";
 import { statusChanged, statusGet, unitApp } from "./unit.ts";
 import type { Context } from "./unit.ts";
 

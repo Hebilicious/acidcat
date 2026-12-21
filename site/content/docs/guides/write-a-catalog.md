@@ -5,14 +5,14 @@ sidebar:
   order: 21
 ---
 
-The catalog is a JSON document, but you seldom write the JSON yourself. Write a **source**, and let a tool write the JSON. A source finds errors before it writes the file, shares types, and gives the same bytes each time.
+The canonical `*.acidcat.json` file is AcidCat's emitted intermediate representation (IR) and build-time contract. Always author a catalog in an expressive **source** (Pkl, TypeScript, Go, Rust, Python, or a core's code) so types stay DRY, reusable and statically checked, then emit `acidcatgen/*.acidcat.json`. Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable.
 
 ## Choose a source
 
 | Situation | Source | What writes the JSON |
 | --- | --- | --- |
 | One application with one core | The code of the application | The core: `renderCatalog(app, { toJsonSchema })` in core-ts, `App.render(app)` in core-effect, `app.render_catalog()` in core-rust, `app.RenderCatalog()` in core-go |
-| A catalog that several implementations share | A Pkl module, or a program with a catalog library | `pkl eval`, then `acid-cat format --write`; or the program |
+| A catalog that several implementations share | A Pkl module, or a program with a catalog library | `pkl eval`, then `acid-cat format write`; or the program |
 
 When no code writes the catalog, use Pkl. Pkl checks the catalog rules while you write.
 
@@ -187,7 +187,7 @@ Pkl writes JSON in its own key order. Render the module, then put it in canonica
 
 ```sh
 pkl eval greenhouse.pkl --output-path greenhouse.acidcat.json
-acid-cat format --write greenhouse.acidcat.json
+acid-cat format write greenhouse.acidcat.json
 ```
 
 </TabItem>
@@ -258,12 +258,12 @@ acid-cat check --strict aircon.acidcat.json
 The catalog libraries check the rules that need no schema validator. `acid-cat check` does the full check, and `--strict` also fails on warnings, such as a file that is not in canonical form.
 
 ::: tip
-Commit the source and the JSON together. Never change the JSON of a catalog that has a source: change the source, and write the JSON again. Add a step to your build that writes the JSON again and fails when it differs.
+Put AcidCat-generated files in an `acidcatgen/` directory (`*.acidcat.json` emitted from a source, generated core bindings, Cap'n Proto or Protobuf schemas and lockfiles) and add `**/acidcatgen/** linguist-generated=true` to `.gitattributes` so diffs separate generated files from hand-written source. Commit the source and the generated JSON together, change only the source, and check in the build that the JSON matches the source.
 :::
 
-## JSON by hand
+## Avoid hand-written JSON
 
-A JSON document is a catalog when it conforms, however it was written. If you write the JSON by hand, run `acid-cat check --strict` and `acid-cat format --write` after each change.
+Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable, for example negative JSON test inputs for `acid-cat check` or an environment with none of the catalog source tools. A JSON document is still a catalog when it conforms; if you must write JSON directly, run `acid-cat check --strict` and `acid-cat format write` after each change.
 
 ## Read more
 

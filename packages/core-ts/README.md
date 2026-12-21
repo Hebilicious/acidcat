@@ -210,14 +210,14 @@ To carry the schemas of a catalog file, generate the declarations from the file,
 When a catalog file is the source, for example a Pkl catalog that several programs share, let `acid-cat generate` write the declarations at build time:
 
 ```sh
-acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
+acid-cat generate ts acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts
 ```
 
 The generated module has a declaration for each capability and each event, with every member except the handler. Its schemas carry the JSON Schema of the file through `withJsonSchema`, and check each value with code in the module, so the program needs no schema library and no `toJsonSchema`. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. `declarations` lists all of them, for [`forwardRest`](#forward-to-a-provider). Spread each declaration, and add the handler, the state source and the availability:
 
 ```ts
 import { capabilitiesFor, defineApp, ok } from "@acid-cat/core-ts";
-import * as catalog from "./catalog.generated.ts";
+import * as catalog from "./acidcatgen/catalog.ts";
 
 const capability = capabilitiesFor<Context>();
 
@@ -730,7 +730,7 @@ Capabilities exchange large binary data out of band with opaque string handles w
 
 ## Cap'n Proto
 
-Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Use `createContext` to check the bearer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `startCall` to request a handle. Set `batchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Use `createContext` to check the bearer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `startCall` to request a handle. Set `batchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
 
 With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
 

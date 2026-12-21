@@ -80,7 +80,7 @@ test("each page has a Markdown version, and the content of the app lists each pa
   const tabs = await readFile(join(dist, "docs/quick-start/index.md"), "utf8");
   for (const language of ["**TypeScript**", "**Python**", "**Go**", "**Rust**", "**Pkl**"]) assert.ok(tabs.includes(language), `the Markdown of a page keeps the tab ${language}`);
   const catalog = await readFile(join(dist, "examples/catalog/index.md"), "utf8");
-  assert.ok(catalog.includes("`pkl eval aircon.pkl --output-path aircon.acidcat.json` `acid-cat format --write aircon.acidcat.json`"), "the Markdown of a table cell keeps each command apart");
+  assert.ok(catalog.includes("`pkl eval aircon.pkl --output-path aircon.acidcat.json` `acid-cat format write aircon.acidcat.json`"), "the Markdown of a table cell keeps each command apart");
   const llms = await readFile(join(dist, "llms.txt"), "utf8");
   assert.match(llms, /^# AcidCat/);
   const home = await readFile(new URL("../src/lib/agent/home.md", import.meta.url), "utf8");

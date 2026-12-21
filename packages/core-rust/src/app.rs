@@ -984,7 +984,7 @@ pub(crate) struct ServedEvent<C> {
 
 type OnDefect = Arc<dyn Fn(&str, &Defect) + Send + Sync>;
 
-/// The capabilities and events of a catalog with no work, for [`App::forward_rest`]. `acid-cat generate --core rust`
+/// The capabilities and events of a catalog with no work, for [`App::forward_rest`]. `acid-cat generate rust`
 /// writes them in the function `declarations`.
 pub struct Declarations<C> {
     capabilities: Vec<Capability<C>>,

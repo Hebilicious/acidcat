@@ -1,0 +1,359 @@
+amends "../catalog/pkl/Catalog.pkl"
+
+title = "AcidCat"
+description = "Check and format AcidCat catalogs, generate declarations and schemas, print the catalog of a target, and test implementations."
+
+targets {
+  ["cli"] {
+    surfaces { "cli" }
+    cli {
+      flagCase = "any"
+      aliases {
+        ["check"] { capability = "catalog.check"; arguments { "catalog" } }
+        ["format"] { capability = "catalog.format.print"; arguments { "catalog" } }
+        ["format write"] { capability = "catalog.format.write"; arguments { "catalog" } }
+        ["generate effect"] { capability = "catalog.code.generate"; input { core = "effect" }; arguments { "catalog" } }
+        ["generate ts"] { capability = "catalog.code.generate"; input { core = "ts" }; arguments { "catalog" } }
+        ["generate rust"] { capability = "catalog.code.generate"; input { core = "rust" }; arguments { "catalog" } }
+        ["generate go"] { capability = "catalog.code.generate"; input { core = "go" }; arguments { "catalog" } }
+        ["generate capnp"] { capability = "catalog.capnp.generate"; arguments { "catalog" } }
+        ["generate proto"] { capability = "catalog.proto.generate"; arguments { "catalog" } }
+        ["target"] { capability = "catalog.target"; arguments { "catalog"; "target" } }
+        ["conform"] { capability = "implementation.conform" }
+      }
+      flagSets {
+        ["implementation.conform"] {
+          ["mcp"] { primary = "url" }
+          ["capnp"] { primary = "address" }
+          ["pollLease"] {}
+          ["webhook"] {}
+        }
+      }
+    }
+  }
+}
+
+types {
+  ["CatalogReport"] {
+    type = "object"
+    required { "file"; "errors"; "warnings" }
+    properties {
+      file { type = "string" }
+      errors { type = "array"; items { type = "string" } }
+      warnings { type = "array"; items { type = "string" } }
+    }
+  }
+  ["ConformanceCheck"] {
+    type = "object"
+    required { "surface"; "name"; "rule"; "passed" }
+    properties {
+      surface { type = "string" }
+      name { type = "string" }
+      rule { type = "string" }
+      passed { type = "boolean" }
+      warning { type = "boolean" }
+      detail { type = "string" }
+    }
+  }
+  ["FileError"] {
+    type = "object"
+    required { "file"; "reason" }
+    properties {
+      file { type = "string" }
+      reason { type = "string" }
+    }
+  }
+  ["InvalidCatalog"] {
+    type = "object"
+    required { "file"; "errors" }
+    properties {
+      file { type = "string" }
+      errors { type = "array"; items { type = "string" } }
+    }
+  }
+  ["UnknownTarget"] {
+    type = "object"
+    required { "file"; "target" }
+    properties {
+      file { type = "string" }
+      target { type = "string" }
+    }
+  }
+}
+
+local catalogFiles = new Dynamic {
+  type = "array"
+  minItems = 1
+  items { type = "string"; minLength = 1 }
+  description = "A catalog file, such as aircon.acidcat.json."
+}
+
+local generateFailures = new Mapping {
+  ["UnreadableFile"] = module.ref("FileError")
+  ["UnwritableFile"] = module.ref("FileError")
+  ["InvalidCatalog"] = module.ref("InvalidCatalog")
+  ["GenerateFailed"] = module.ref("FileError")
+  ["StaleFile"] = module.ref("FileError")
+}
+
+capabilities {
+  ["catalog.check"] {
+    description = "Check that catalogs conform to the specification."
+    audience { "cli" }
+    readOnly = true
+    idempotent = true
+    input {
+      type = "object"
+      required { "catalog" }
+      properties {
+        catalog = catalogFiles
+        strict { type = "boolean"; ["default"] = false; description = "Fail on warnings too." }
+      }
+    }
+    output {
+      type = "object"
+      required { "conforms"; "catalogs" }
+      properties {
+        conforms { type = "boolean" }
+        catalogs { type = "array"; items = module.ref("CatalogReport") }
+      }
+    }
+  }
+
+  ["catalog.format.print"] {
+    description = "Print catalogs in canonical form."
+    audience { "cli" }
+    readOnly = true
+    idempotent = true
+    input {
+      type = "object"
+      required { "catalog" }
+      properties {
+        catalog = catalogFiles
+      }
+    }
+    output {
+      type = "string"
+      contentMediaType = "application/json"
+    }
+    failures {
+      ["UnreadableFile"] = module.ref("FileError")
+    }
+  }
+
+  ["catalog.format.write"] {
+    description = "Rewrite catalogs in canonical form."
+    audience { "cli" }
+    idempotent = true
+    input {
+      type = "object"
+      required { "catalog" }
+      properties {
+        catalog = catalogFiles
+      }
+    }
+    failures {
+      ["UnreadableFile"] = module.ref("FileError")
+      ["UnwritableFile"] = module.ref("FileError")
+    }
+  }
+
+  ["catalog.code.generate"] {
+    description = "Write declarations and types from a catalog for a core."
+    audience { "cli" }
+    idempotent = true
+    input {
+      type = "object"
+      required { "catalog"; "core"; "out" }
+      properties {
+        catalog { type = "string"; minLength = 1; description = "A catalog file." }
+        core { type = "string"; `enum` { "effect"; "ts"; "rust"; "go" }; description = "The core to generate declarations for." }
+        `out` { type = "string"; minLength = 1; description = "The output file path." }
+        target { type = "array"; items { type = "string"; minLength = 1 }; description = "Keep only the capabilities, events, targets and types of these targets." }
+        check { type = "boolean"; ["default"] = false; description = "Check the generated file without writing it." }
+      }
+    }
+    failures = generateFailures
+  }
+
+  ["catalog.capnp.generate"] {
+    description = "Write a Cap'n Proto schema, lockfile and optional bindings from a catalog."
+    audience { "cli" }
+    idempotent = true
+    input {
+      type = "object"
+      required { "catalog" }
+      properties {
+        catalog { type = "string"; minLength = 1; description = "A catalog file." }
+        `out` { type = "string"; minLength = 1; description = "Path to the generated .capnp schema." }
+        lock { type = "string"; minLength = 1; description = "Path to the Cap'n Proto ordinal lockfile (defaults to <out>.lock.json)." }
+        bindings { type = "string"; minLength = 1; description = "Write typed Cap'n Proto RPC codec bindings for all cores." }
+        acidcatImport { type = "string"; minLength = 1; description = "Cap'n Proto import path for schemas/acidcat.capnp instead of embedding shared protocol types." }
+        messagesOnly { type = "boolean"; ["default"] = false; description = "Emit only Cap'n Proto structs and enums with no RPC interface blocks." }
+        target { type = "array"; items { type = "string"; minLength = 1 }; description = "Keep only the capabilities, events, targets and types of these targets." }
+        check { type = "boolean"; ["default"] = false; description = "Check the generated files without writing them." }
+      }
+      allOf {
+        new {
+          not { required { "bindings"; "acidcatImport" } }
+        }
+        new {
+          not {
+            required { "messagesOnly"; "acidcatImport" }
+            properties {
+              messagesOnly { `const` = true }
+            }
+          }
+        }
+      }
+    }
+    failures = generateFailures
+  }
+
+  ["catalog.proto.generate"] {
+    description = "Write a Protobuf3 pure-message schema, lockfile and optional nanopb .options file from a catalog."
+    audience { "cli" }
+    idempotent = true
+    input {
+      type = "object"
+      required { "catalog" }
+      properties {
+        catalog { type = "string"; minLength = 1; description = "A catalog file." }
+        `out` { type = "string"; minLength = 1; description = "Path to the generated .proto schema." }
+        lock { type = "string"; minLength = 1; description = "Path to the Protobuf field-number lockfile (defaults to <out>.lock.json)." }
+        protoPackage { type = "string"; minLength = 1; description = "Protobuf package name (defaults to a lower_snake_case name derived from the catalog title)." }
+        nanopb { type = "boolean"; ["default"] = false; description = "Validate static nanopb bounds and emit a companion .options file." }
+        target { type = "array"; items { type = "string"; minLength = 1 }; description = "Keep only the capabilities, events, targets and types of these targets." }
+        check { type = "boolean"; ["default"] = false; description = "Check the generated files without writing them." }
+      }
+    }
+    failures = generateFailures
+  }
+
+  ["catalog.target"] {
+    description = "Print the catalog of one target."
+    audience { "cli" }
+    readOnly = true
+    idempotent = true
+    input {
+      type = "object"
+      required { "catalog"; "target" }
+      properties {
+        catalog { type = "string"; minLength = 1; description = "A catalog file." }
+        target { type = "string"; minLength = 1; description = "The name of a target in the catalog." }
+      }
+    }
+    output {
+      type = "string"
+      contentMediaType = "application/json"
+    }
+    failures {
+      ["UnreadableFile"] = module.ref("FileError")
+      ["InvalidCatalog"] = module.ref("InvalidCatalog")
+      ["UnknownTarget"] = module.ref("UnknownTarget")
+    }
+  }
+
+  ["implementation.conform"] {
+    description = "Test a running implementation of the conformance fixture through its surfaces."
+    audience { "cli" }
+    readOnly = true
+    input {
+      type = "object"
+      properties {
+        mcp {
+          type = "object"
+          title = "MCP (HTTP)"
+          required { "url" }
+          properties {
+            url { type = "string"; description = "The URL of the MCP server." }
+            handshake { type = "boolean"; ["default"] = false; description = "Check the initialize handshake of MCP revision 2025-11-25 through --mcp too." }
+          }
+        }
+        capnp {
+          type = "object"
+          title = "Cap'n Proto"
+          required { "address" }
+          properties {
+            address { type = "string"; description = "The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path)." }
+            mode { type = "string"; `enum` { "direct"; "gate" }; ["default"] = "direct"; description = "Cap'n Proto bootstrap mode." }
+            token { type = "string"; description = "Bearer token for Gate.authenticate when --capnp-mode gate." }
+            bufferLimit { type = "integer"; minimum = 1; description = "Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation." }
+            compression { type = "string"; `enum` { "zstd"; "zstd-stream" }; description = "Zstandard wire framing mode for TCP or Unix streams." }
+          }
+          not {
+            required { "address"; "compression" }
+            properties {
+              address { type = "string"; pattern = "^wss?://" }
+            }
+          }
+        }
+        capnpBindings { type = "string"; description = "Path to Cap'n Proto bindings JSON from acid-cat generate capnp --bindings." }
+        pollLease {
+          type = "object"
+          title = "Poll lease"
+          required { "mcp"; "ms" }
+          properties {
+            mcp { type = "string"; description = "The URL of an MCP server whose lease time is --poll-lease-ms." }
+            ms { type = "integer"; minimum = 1; description = "The lease time of the MCP server of --poll-lease-mcp, in milliseconds, shorter than the deadline." }
+          }
+        }
+        webhook {
+          type = "object"
+          title = "Webhook"
+          required { "principal"; "cert"; "key" }
+          properties {
+            principal { type = "string"; description = "Principal for Authorization: Bearer <principal> in webhook delivery tests through --mcp." }
+            cert { type = "string"; description = "PEM certificate file for the local HTTPS receiver of the webhook tests." }
+            key { type = "string"; description = "PEM private key file for --webhook-cert." }
+            otherPrincipal { type = "string"; description = "Second principal for Authorization: Bearer <principal> in webhook limit checks." }
+            maxTtlMs { type = "integer"; minimum = 1; ["default"] = 3600000; description = "Maximum lifetime of a webhook subscription in milliseconds." }
+            minTtlMs { type = "integer"; minimum = 1; description = "Minimum lifetime of a webhook subscription in milliseconds, shorter than the deadline." }
+            maxSubscriptions { type = "integer"; minimum = 1; description = "Maximum number of webhook subscriptions of one principal." }
+          }
+        }
+        mcpStdio { type = "string"; description = "The command that starts the MCP server through standard input and output." }
+        mcpOauth { type = "string"; description = "The URL of the protected MCP fixture with OAuth discovery." }
+        corsCredentials { type = "string"; description = "The base URL of the context fixtures with credentialed CORS." }
+        mcpTextOnly { type = "string"; description = "The URL of an MCP server mounted with textOnly enabled." }
+        mcpStdioTextOnly { type = "string"; description = "The command that starts the MCP stdio server with textOnly enabled." }
+        mcpHeartbeatMs { type = "integer"; minimum = 1; ["default"] = 15000; description = "The default heartbeat interval of the MCP server, in milliseconds." }
+        http { type = "string"; description = "The base URL of the HTTP API, before /capabilities." }
+        cli { type = "string"; description = "The command that starts the command line." }
+        webmcp { type = "string"; description = "The URL of a web page that serves the app target, run in Chromium through Playwright." }
+        stopServer { type = "string"; description = "The command that starts a fresh server for each server-stop check and stops gracefully on SIGTERM or SIGINT." }
+        pollBuffer { type = "integer"; minimum = 1; maximum = 97; description = "The number of occurrences that a poll lease keeps, from 1 to 97." }
+        maxBytes { type = "integer"; minimum = 1; ["default"] = 1048576; description = "The body limit of the remote surfaces, in bytes." }
+        allowedOrigin { type = "string"; description = "An origin that the remote surfaces allow for CORS preflight and response header checks." }
+        deadline { type = "integer"; minimum = 1; ["default"] = 30000; description = "The time, in milliseconds, that each check has to settle." }
+      }
+      anyOf {
+        new { required { "mcp" } }
+        new { required { "mcpOauth" } }
+        new { required { "corsCredentials" } }
+        new { required { "mcpStdio" } }
+        new { required { "mcpTextOnly" } }
+        new { required { "mcpStdioTextOnly" } }
+        new { required { "http" } }
+        new { required { "capnp" } }
+        new { required { "cli" } }
+        new { required { "webmcp" } }
+        new { required { "stopServer" } }
+        new { required { "pollLease" } }
+      }
+    }
+    output {
+      type = "object"
+      required { "passed"; "failed"; "warnings"; "checks" }
+      properties {
+        passed { type = "integer"; minimum = 0 }
+        failed { type = "integer"; minimum = 0 }
+        warnings { type = "integer"; minimum = 0 }
+        checks { type = "array"; items = module.ref("ConformanceCheck") }
+      }
+    }
+    failures {
+      ["UnreadableFile"] = module.ref("FileError")
+    }
+  }
+}

@@ -35,7 +35,7 @@ AcidCat lists those operations once, in a **catalog**, and serves that one catal
 | 🤖 MCP server | the tool `aircon.power.set` |
 | 🌐 WebMCP | a tool that a browser agent calls in your web page, as the signed-in user |
 | 🔌 HTTP | `POST /capabilities/aircon.power.set` |
-| ⚡ Cap'n Proto | `Session.startCall("aircon.power.set", …)` over binary RPC (or typed `ApiService.airconPowerSet(…)` from `acid-cat generate --capnp`) |
+| ⚡ Cap'n Proto | `Session.startCall("aircon.power.set", …)` over binary RPC (or typed `ApiService.airconPowerSet(…)` from `acid-cat generate capnp`) |
 | 🧩 Your language | a handle, for example `execute({ on: true })` in TypeScript, `session.invoke("aircon.power.set", input, &cancel)` in Rust, or `session.Invoke(ctx, "aircon.power.set", input)` in Go |
 
 ## 🌬️ Example
@@ -117,25 +117,26 @@ $ echo $?
 
 ## 🧱 The catalog file and the build
 
-The catalog file (`*.acidcat.json`) is the contract and build input for each program.
+The canonical catalog file (`*.acidcat.json`) is AcidCat's emitted intermediate representation (IR) and build-time contract. Every tool and generator reads it at build time.
 
-1. One owner writes the catalog file: a core's code, a [Pkl](packages/catalog/pkl) module, or a [catalog library](packages/catalog).
+1. Always author the catalog in one expressive source — a core's code, a [Pkl](packages/catalog/pkl) module, or a [catalog library](packages/catalog) in TypeScript, Python, Go or Rust — so types stay DRY, reusable and statically checked, then emit `acidcatgen/*.acidcat.json`. Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable (for example, negative JSON test inputs for `acid-cat check`).
 2. With one program in one language, handler types come from the core's declarations, as in the example above.
-3. Other programs generate their declarations and types from the catalog file at build time with `acid-cat generate`, and write only the handlers.
-4. The build fails when a program drifts from the catalog file: tests compare the rendered catalog byte for byte, and `acid-cat generate --check` catches stale generated files.
-5. The [generators](packages/cli/README.md#generate) share repeated schemas and keep each declaration name.
-6. No program reads the catalog file at run time.
+3. Other programs generate their declarations and types from `*.acidcat.json` at build time with `acid-cat generate <core>`, and write only the handlers.
+4. Put AcidCat-generated files in `acidcatgen/` (`*.acidcat.json` emitted from a source, generated core bindings, Cap'n Proto or Protobuf schemas and lockfiles) and add `**/acidcatgen/** linguist-generated=true` to `.gitattributes` so generated files stay separate from hand-written source.
+5. The build fails when a program drifts from the catalog file: tests compare the rendered catalog byte for byte, and `acid-cat generate <core> … --check` catches stale generated files.
+6. The [generators](packages/cli/README.md#generate) share repeated schemas and keep each declaration name.
+7. No program reads the catalog file at run time.
 
-In the [air conditioner example](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`, and the core-ts, core-effect, core-rust and core-go programs generate their declarations from it:
+In the [air conditioner example](examples/aircon/README.md#the-catalog), a Pkl module owns `acidcatgen/aircon.acidcat.json`, and the core-ts, core-effect, core-rust and core-go programs generate their declarations into `acidcatgen/`:
 
 ```sh
-acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
+acid-cat generate ts acidcatgen/aircon.acidcat.json --out core-ts/acidcatgen/catalog.ts
 ```
 
 The core-ts program spreads each generated declaration and adds its handler ([`core-ts/unit.ts`](examples/aircon/core-ts/unit.ts)):
 
 ```ts
-import * as catalog from "./catalog.generated.ts";
+import * as catalog from "./acidcatgen/catalog.ts";
 // …
 
 const capability = capabilitiesFor<Context>();
@@ -168,8 +169,8 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 - Failures are typed data declared by tag. Unexpected errors become `internal`, and handlers can return call failures such as `unavailable`, `unauthenticated` (HTTP 401), `forbidden` (HTTP 403) and `rate-limited` (HTTP 429, with optional `retryAfterSeconds` emitted as `Retry-After`) on mixed-visibility targets ([invocation](spec/invocation.md#call-failures), [HTTP](spec/surfaces/http.md#requests), [MCP](spec/surfaces/mcp.md#tools)).
 - Events stream occurrences over the CLI, MCP (push, poll and webhook delivery), HTTP (SSE and WebSockets), Cap'n Proto (`EventSink -> stream` with bounded ring-buffer truncation), TypeScript, Rust and Go ([events](spec/events.md), [WebSockets](spec/surfaces/http.md#websocket-events), [Cap'n Proto](spec/surfaces/capnp.md#events)).
 - The [HTTP surface](spec/surfaces/http.md#availability-and-state) serves capability state snapshots (`GET /capabilities/{id}/state`), a multiplexed SSE stream of live availability and state updates (`GET /capabilities/stream`), and optional [stateless binary Cap'n Proto payloads](spec/surfaces/http.md#binary-capn-proto-payloads) (`application/capnp`) on `POST /capabilities/{id}` across all four cores.
-- The [Cap'n Proto surface](spec/surfaces/capnp.md) serves binary RPC with optional packed framing over TCP+TLS 1.3 (ALPN `acidcat-capnp`, with single-port HTTP/2 + HTTP/1.1 + Cap'n Proto TLS ALPN multiplexing), Unix domain sockets, and WebSocket binary framing (`acidcat.capnp.v1`) across all four cores with Gate-authenticated typed calls and events, cancellable single RPCs, [compact typed occurrences](spec/surfaces/capnp.md#typed-occurrences) in batches of up to 128, 1-RTT promise pipelining, `ActiveCall` cancellation (`finishAfterCancel`), streaming attachments, and `acid-cat generate --capnp` typed schemas (including `--messages-only` for pure structs and enums without RPC interfaces) and [codec bindings](packages/cli/README.md#generate) with deterministic ordinal lockfiles ([schema](schemas/acidcat.capnp), [example](examples/aircon/README.md)).
-- `acid-cat generate --proto` writes pure-message `proto3` schemas with deterministic field-number lockfiles (`*.proto.lock.json`) and optional `--nanopb` static-bounds `.options` files for zero-`malloc` C/C++ microcontrollers ([CLI](packages/cli/README.md#generate)).
+- The [Cap'n Proto surface](spec/surfaces/capnp.md) serves binary RPC with optional packed framing over TCP+TLS 1.3 (ALPN `acidcat-capnp`, with single-port HTTP/2 + HTTP/1.1 + Cap'n Proto TLS ALPN multiplexing), Unix domain sockets, and WebSocket binary framing (`acidcat.capnp.v1`) across all four cores with Gate-authenticated typed calls and events, cancellable single RPCs, [compact typed occurrences](spec/surfaces/capnp.md#typed-occurrences) in batches of up to 128, 1-RTT promise pipelining, `ActiveCall` cancellation (`finishAfterCancel`), streaming attachments, and `acid-cat generate capnp` typed schemas (including `--messages-only` for pure structs and enums without RPC interfaces) and [codec bindings](packages/cli/README.md#generate) with deterministic ordinal lockfiles ([schema](schemas/acidcat.capnp), [example](examples/aircon/README.md)).
+- `acid-cat generate proto` writes pure-message `proto3` schemas with deterministic field-number lockfiles (`*.proto.lock.json`) and optional `--nanopb` static-bounds `.options` files for zero-`malloc` C/C++ microcontrollers ([CLI](packages/cli/README.md#generate)).
 - TCP and Unix sockets support optional [stateless or streaming Zstandard compression](spec/surfaces/capnp.md#zstandard-framing) in all four cores.
 - The [Go client](packages/core-go/README.md) decodes Cap'n Proto results with `InvokeInto` and event payloads with `SubscribeAs`.
 - MCP over HTTP supports [OAuth discovery](spec/surfaces/mcp.md#oauth-discovery) with catalog scopes.
@@ -233,7 +234,7 @@ The MCP server of the site, `https://acidcat.hebilicious.workers.dev/mcp`, also 
 - [x] Cores in TypeScript: `@acid-cat/core-ts` and `@acid-cat/core-effect`
 - [x] A core in Rust: `acid-cat-core`
 - [x] A core in Go: `packages/core-go`
-- [x] [Cap'n Proto surface](spec/surfaces/capnp.md) across `core-ts`, `core-effect`, `core-rust` and `core-go`, with `acid-cat generate --capnp` and `acid-cat conform --capnp`
+- [x] [Cap'n Proto surface](spec/surfaces/capnp.md) across `core-ts`, `core-effect`, `core-rust` and `core-go`, with `acid-cat generate capnp` and `acid-cat conform --capnp`
 - [ ] Cores in more languages
 - [x] Documentation site at [acidcat.hebilicious.workers.dev](https://acidcat.hebilicious.workers.dev) ([`site/`](site/README.md)), built with [vaporpress](vaporpress/README.md) and served to agents through AcidCat
 - [ ] Move vaporpress to a repository of its own

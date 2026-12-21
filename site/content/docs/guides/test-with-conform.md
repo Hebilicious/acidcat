@@ -56,7 +56,7 @@ Use `--cors-credentials <base> --allowed-origin <origin>`. Enable credentials on
    ```
 
    - `--mcp` and `--http` take the URL of a running server. For HTTP, give the base URL, before `/capabilities`. Pass `--capnp-bindings <file>` with `--http` to also check stateless binary `application/capnp` capability payloads.
-   - `--capnp` takes a Cap'n Proto endpoint (`capnp://`, `tcp://`, `unix://`, `ws://`, or `wss://`), with optional `--capnp-mode gate`, `--capnp-token <token>`, `--capnp-zstd` or `--capnp-zstd-stream`, and `--capnp-bindings <file>`.
+   - `--capnp` takes a Cap'n Proto endpoint (`capnp://`, `tcp://`, `unix://`, `ws://`, or `wss://`), with optional `--capnp-mode gate`, `--capnp-token <token>`, `--capnp-compression zstd` or `--capnp-compression zstd-stream`, and `--capnp-bindings <file>`.
    - Set `--capnp-buffer-limit` to the server buffer limit to test slow clients.
    - `--cli` and `--mcp-stdio` take a command. `conform` starts the program as a process.
    - `--webmcp` takes a page that serves the `app` target. `conform` opens it in Chromium with WebMCP enabled (`--enable-features=WebMCP`) and drives native `document.modelContext`.

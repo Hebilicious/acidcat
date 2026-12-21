@@ -7,7 +7,7 @@ sidebar:
 tableOfContents: false
 ---
 
-<FileLink file="core-ts/aircon.ts" /> adds the handlers to the declarations of <FileLink file="core-ts/catalog.generated.ts" />, which `acid-cat generate --core ts` writes from the catalog. It needs no schema library. <FileLink file="core-ts/cli.ts" /> is the program `aircon`: each of its commands comes from the catalog, also the server of `aircon serve` and the MCP server of `aircon mcp`. <FileLink file="core-ts/page.ts" /> serves the application in a web page.
+<FileLink file="core-ts/aircon.ts" /> adds the handlers to the declarations of <FileLink file="core-ts/acidcatgen/catalog.ts" />, which `acid-cat generate ts` writes from the catalog. It needs no schema library. <FileLink file="core-ts/cli.ts" /> is the program `aircon`: each of its commands comes from the catalog, also the server of `aircon serve` and the MCP server of `aircon mcp`. <FileLink file="core-ts/page.ts" /> serves the application in a web page.
 
 Run it from `examples/aircon`:
 

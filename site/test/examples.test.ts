@@ -209,7 +209,7 @@ test("the tree follows the keyboard pattern of a WAI-ARIA tree", async () => {
   assert.equal(await page.locator('[role="tree"] [tabindex="0"]').count(), 1);
   await page.locator('[role="treeitem"][data-path="core-ts/aircon.ts"]').focus();
   await page.keyboard.press("ArrowDown");
-  assert.equal(await focused(), "core-ts/catalog.generated.ts");
+  assert.equal(await focused(), "core-ts/cli.ts");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   assert.equal(await focused(), "core-ts/aircon.ts", "focus returns to the selected item");
@@ -220,13 +220,13 @@ test("the tree follows the keyboard pattern of a WAI-ARIA tree", async () => {
   await page.keyboard.press("ArrowDown");
   assert.equal(await focused(), "mcp-skills");
   await page.keyboard.press("Home");
-  assert.equal(await focused(), "apis");
+  assert.equal(await focused(), "acidcatgen");
   await page.keyboard.press("ArrowRight");
-  assert.equal(await page.locator('[role="treeitem"][data-path="apis"]').getAttribute("aria-expanded"), "true");
+  assert.equal(await page.locator('[role="treeitem"][data-path="acidcatgen"]').getAttribute("aria-expanded"), "true");
   await page.keyboard.press("ArrowRight");
-  assert.equal(await focused(), "apis/capnweb.ts");
+  assert.equal(await focused(), "acidcatgen/aircon.acidcat.json");
   await page.keyboard.press("Enter");
-  assert.equal(await page.locator('[role="treeitem"][data-path="apis/capnweb.ts"]').getAttribute("aria-selected"), "true");
+  assert.equal(await page.locator('[role="treeitem"][data-path="acidcatgen/aircon.acidcat.json"]').getAttribute("aria-selected"), "true");
   assert.equal(await page.locator('[role="tree"] [tabindex="0"]').count(), 1);
   await page.keyboard.press("End");
   assert.equal(await focused(), "tsconfig.json");

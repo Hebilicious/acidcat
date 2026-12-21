@@ -1,0 +1,911 @@
+{
+  "acidcat": "0.1",
+  "title": "AcidCat",
+  "description": "Check and format AcidCat catalogs, generate declarations and schemas, print the catalog of a target, and test implementations.",
+  "targets": {
+    "cli": {
+      "surfaces": [
+        "cli"
+      ],
+      "options": {
+        "cli": {
+          "aliases": {
+            "check": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.check"
+            },
+            "conform": {
+              "capability": "implementation.conform"
+            },
+            "format": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.format.print"
+            },
+            "format write": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.format.write"
+            },
+            "generate capnp": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.capnp.generate"
+            },
+            "generate effect": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.code.generate",
+              "input": {
+                "core": "effect"
+              }
+            },
+            "generate go": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.code.generate",
+              "input": {
+                "core": "go"
+              }
+            },
+            "generate proto": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.proto.generate"
+            },
+            "generate rust": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.code.generate",
+              "input": {
+                "core": "rust"
+              }
+            },
+            "generate ts": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.code.generate",
+              "input": {
+                "core": "ts"
+              }
+            },
+            "target": {
+              "arguments": [
+                "catalog",
+                "target"
+              ],
+              "capability": "catalog.target"
+            }
+          },
+          "flagCase": "any",
+          "flagSets": {
+            "implementation.conform": {
+              "capnp": {
+                "primary": "address"
+              },
+              "mcp": {
+                "primary": "url"
+              },
+              "pollLease": {},
+              "webhook": {}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "CatalogReport": {
+      "properties": {
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "file",
+        "errors",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "ConformanceCheck": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "surface": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "surface",
+        "name",
+        "rule",
+        "passed"
+      ],
+      "type": "object"
+    },
+    "FileError": {
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "InvalidCatalog": {
+      "properties": {
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "errors"
+      ],
+      "type": "object"
+    },
+    "UnknownTarget": {
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "target"
+      ],
+      "type": "object"
+    }
+  },
+  "capabilities": {
+    "catalog.capnp.generate": {
+      "description": "Write a Cap'n Proto schema, lockfile and optional bindings from a catalog.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "bindings",
+                "acidcatImport"
+              ]
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "messagesOnly": {
+                  "const": true
+                }
+              },
+              "required": [
+                "messagesOnly",
+                "acidcatImport"
+              ]
+            }
+          }
+        ],
+        "properties": {
+          "acidcatImport": {
+            "description": "Cap'n Proto import path for schemas/acidcat.capnp instead of embedding shared protocol types.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "bindings": {
+            "description": "Write typed Cap'n Proto RPC codec bindings for all cores.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "catalog": {
+            "description": "A catalog file.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "check": {
+            "default": false,
+            "description": "Check the generated files without writing them.",
+            "type": "boolean"
+          },
+          "lock": {
+            "description": "Path to the Cap'n Proto ordinal lockfile (defaults to <out>.lock.json).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "messagesOnly": {
+            "default": false,
+            "description": "Emit only Cap'n Proto structs and enums with no RPC interface blocks.",
+            "type": "boolean"
+          },
+          "out": {
+            "description": "Path to the generated .capnp schema.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Keep only the capabilities, events, targets and types of these targets.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "catalog"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "GenerateFailed": {
+          "$ref": "#/$defs/FileError"
+        },
+        "InvalidCatalog": {
+          "$ref": "#/$defs/InvalidCatalog"
+        },
+        "StaleFile": {
+          "$ref": "#/$defs/FileError"
+        },
+        "UnreadableFile": {
+          "$ref": "#/$defs/FileError"
+        },
+        "UnwritableFile": {
+          "$ref": "#/$defs/FileError"
+        }
+      },
+      "idempotent": true
+    },
+    "catalog.check": {
+      "description": "Check that catalogs conform to the specification.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "catalog": {
+            "description": "A catalog file, such as aircon.acidcat.json.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "strict": {
+            "default": false,
+            "description": "Fail on warnings too.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "catalog"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "catalogs": {
+            "items": {
+              "$ref": "#/$defs/CatalogReport"
+            },
+            "type": "array"
+          },
+          "conforms": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "conforms",
+          "catalogs"
+        ],
+        "type": "object"
+      },
+      "readOnly": true,
+      "idempotent": true
+    },
+    "catalog.code.generate": {
+      "description": "Write declarations and types from a catalog for a core.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "catalog": {
+            "description": "A catalog file.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "check": {
+            "default": false,
+            "description": "Check the generated file without writing it.",
+            "type": "boolean"
+          },
+          "core": {
+            "description": "The core to generate declarations for.",
+            "enum": [
+              "effect",
+              "ts",
+              "rust",
+              "go"
+            ],
+            "type": "string"
+          },
+          "out": {
+            "description": "The output file path.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Keep only the capabilities, events, targets and types of these targets.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "catalog",
+          "core",
+          "out"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "GenerateFailed": {
+          "$ref": "#/$defs/FileError"
+        },
+        "InvalidCatalog": {
+          "$ref": "#/$defs/InvalidCatalog"
+        },
+        "StaleFile": {
+          "$ref": "#/$defs/FileError"
+        },
+        "UnreadableFile": {
+          "$ref": "#/$defs/FileError"
+        },
+        "UnwritableFile": {
+          "$ref": "#/$defs/FileError"
+        }
+      },
+      "idempotent": true
+    },
+    "catalog.format.print": {
+      "description": "Print catalogs in canonical form.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "catalog": {
+            "description": "A catalog file, such as aircon.acidcat.json.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "catalog"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "contentMediaType": "application/json",
+        "type": "string"
+      },
+      "failures": {
+        "UnreadableFile": {
+          "$ref": "#/$defs/FileError"
+        }
+      },
+      "readOnly": true,
+      "idempotent": true
+    },
+    "catalog.format.write": {
+      "description": "Rewrite catalogs in canonical form.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "catalog": {
+            "description": "A catalog file, such as aircon.acidcat.json.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "catalog"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "UnreadableFile": {
+          "$ref": "#/$defs/FileError"
+        },
+        "UnwritableFile": {
+          "$ref": "#/$defs/FileError"
+        }
+      },
+      "idempotent": true
+    },
+    "catalog.proto.generate": {
+      "description": "Write a Protobuf3 pure-message schema, lockfile and optional nanopb .options file from a catalog.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "catalog": {
+            "description": "A catalog file.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "check": {
+            "default": false,
+            "description": "Check the generated files without writing them.",
+            "type": "boolean"
+          },
+          "lock": {
+            "description": "Path to the Protobuf field-number lockfile (defaults to <out>.lock.json).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "nanopb": {
+            "default": false,
+            "description": "Validate static nanopb bounds and emit a companion .options file.",
+            "type": "boolean"
+          },
+          "out": {
+            "description": "Path to the generated .proto schema.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "protoPackage": {
+            "description": "Protobuf package name (defaults to a lower_snake_case name derived from the catalog title).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Keep only the capabilities, events, targets and types of these targets.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "catalog"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "GenerateFailed": {
+          "$ref": "#/$defs/FileError"
+        },
+        "InvalidCatalog": {
+          "$ref": "#/$defs/InvalidCatalog"
+        },
+        "StaleFile": {
+          "$ref": "#/$defs/FileError"
+        },
+        "UnreadableFile": {
+          "$ref": "#/$defs/FileError"
+        },
+        "UnwritableFile": {
+          "$ref": "#/$defs/FileError"
+        }
+      },
+      "idempotent": true
+    },
+    "catalog.target": {
+      "description": "Print the catalog of one target.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "catalog": {
+            "description": "A catalog file.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "The name of a target in the catalog.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "catalog",
+          "target"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "contentMediaType": "application/json",
+        "type": "string"
+      },
+      "failures": {
+        "InvalidCatalog": {
+          "$ref": "#/$defs/InvalidCatalog"
+        },
+        "UnknownTarget": {
+          "$ref": "#/$defs/UnknownTarget"
+        },
+        "UnreadableFile": {
+          "$ref": "#/$defs/FileError"
+        }
+      },
+      "readOnly": true,
+      "idempotent": true
+    },
+    "implementation.conform": {
+      "description": "Test a running implementation of the conformance fixture through its surfaces.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "anyOf": [
+          {
+            "required": [
+              "mcp"
+            ]
+          },
+          {
+            "required": [
+              "mcpOauth"
+            ]
+          },
+          {
+            "required": [
+              "corsCredentials"
+            ]
+          },
+          {
+            "required": [
+              "mcpStdio"
+            ]
+          },
+          {
+            "required": [
+              "mcpTextOnly"
+            ]
+          },
+          {
+            "required": [
+              "mcpStdioTextOnly"
+            ]
+          },
+          {
+            "required": [
+              "http"
+            ]
+          },
+          {
+            "required": [
+              "capnp"
+            ]
+          },
+          {
+            "required": [
+              "cli"
+            ]
+          },
+          {
+            "required": [
+              "webmcp"
+            ]
+          },
+          {
+            "required": [
+              "stopServer"
+            ]
+          },
+          {
+            "required": [
+              "pollLease"
+            ]
+          }
+        ],
+        "properties": {
+          "allowedOrigin": {
+            "description": "An origin that the remote surfaces allow for CORS preflight and response header checks.",
+            "type": "string"
+          },
+          "capnp": {
+            "not": {
+              "properties": {
+                "address": {
+                  "pattern": "^wss?://",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "address",
+                "compression"
+              ]
+            },
+            "properties": {
+              "address": {
+                "description": "The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path).",
+                "type": "string"
+              },
+              "bufferLimit": {
+                "description": "Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "compression": {
+                "description": "Zstandard wire framing mode for TCP or Unix streams.",
+                "enum": [
+                  "zstd",
+                  "zstd-stream"
+                ],
+                "type": "string"
+              },
+              "mode": {
+                "default": "direct",
+                "description": "Cap'n Proto bootstrap mode.",
+                "enum": [
+                  "direct",
+                  "gate"
+                ],
+                "type": "string"
+              },
+              "token": {
+                "description": "Bearer token for Gate.authenticate when --capnp-mode gate.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "address"
+            ],
+            "title": "Cap'n Proto",
+            "type": "object"
+          },
+          "capnpBindings": {
+            "description": "Path to Cap'n Proto bindings JSON from acid-cat generate capnp --bindings.",
+            "type": "string"
+          },
+          "cli": {
+            "description": "The command that starts the command line.",
+            "type": "string"
+          },
+          "corsCredentials": {
+            "description": "The base URL of the context fixtures with credentialed CORS.",
+            "type": "string"
+          },
+          "deadline": {
+            "default": 30000,
+            "description": "The time, in milliseconds, that each check has to settle.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "http": {
+            "description": "The base URL of the HTTP API, before /capabilities.",
+            "type": "string"
+          },
+          "maxBytes": {
+            "default": 1048576,
+            "description": "The body limit of the remote surfaces, in bytes.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mcp": {
+            "properties": {
+              "handshake": {
+                "default": false,
+                "description": "Check the initialize handshake of MCP revision 2025-11-25 through --mcp too.",
+                "type": "boolean"
+              },
+              "url": {
+                "description": "The URL of the MCP server.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "title": "MCP (HTTP)",
+            "type": "object"
+          },
+          "mcpHeartbeatMs": {
+            "default": 15000,
+            "description": "The default heartbeat interval of the MCP server, in milliseconds.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mcpOauth": {
+            "description": "The URL of the protected MCP fixture with OAuth discovery.",
+            "type": "string"
+          },
+          "mcpStdio": {
+            "description": "The command that starts the MCP server through standard input and output.",
+            "type": "string"
+          },
+          "mcpStdioTextOnly": {
+            "description": "The command that starts the MCP stdio server with textOnly enabled.",
+            "type": "string"
+          },
+          "mcpTextOnly": {
+            "description": "The URL of an MCP server mounted with textOnly enabled.",
+            "type": "string"
+          },
+          "pollBuffer": {
+            "description": "The number of occurrences that a poll lease keeps, from 1 to 97.",
+            "maximum": 97,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pollLease": {
+            "properties": {
+              "mcp": {
+                "description": "The URL of an MCP server whose lease time is --poll-lease-ms.",
+                "type": "string"
+              },
+              "ms": {
+                "description": "The lease time of the MCP server of --poll-lease-mcp, in milliseconds, shorter than the deadline.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "mcp",
+              "ms"
+            ],
+            "title": "Poll lease",
+            "type": "object"
+          },
+          "stopServer": {
+            "description": "The command that starts a fresh server for each server-stop check and stops gracefully on SIGTERM or SIGINT.",
+            "type": "string"
+          },
+          "webhook": {
+            "properties": {
+              "cert": {
+                "description": "PEM certificate file for the local HTTPS receiver of the webhook tests.",
+                "type": "string"
+              },
+              "key": {
+                "description": "PEM private key file for --webhook-cert.",
+                "type": "string"
+              },
+              "maxSubscriptions": {
+                "description": "Maximum number of webhook subscriptions of one principal.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxTtlMs": {
+                "default": 3600000,
+                "description": "Maximum lifetime of a webhook subscription in milliseconds.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "minTtlMs": {
+                "description": "Minimum lifetime of a webhook subscription in milliseconds, shorter than the deadline.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "otherPrincipal": {
+                "description": "Second principal for Authorization: Bearer <principal> in webhook limit checks.",
+                "type": "string"
+              },
+              "principal": {
+                "description": "Principal for Authorization: Bearer <principal> in webhook delivery tests through --mcp.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "principal",
+              "cert",
+              "key"
+            ],
+            "title": "Webhook",
+            "type": "object"
+          },
+          "webmcp": {
+            "description": "The URL of a web page that serves the app target, run in Chromium through Playwright.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/$defs/ConformanceCheck"
+            },
+            "type": "array"
+          },
+          "failed": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passed": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warnings": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "passed",
+          "failed",
+          "warnings",
+          "checks"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "UnreadableFile": {
+          "$ref": "#/$defs/FileError"
+        }
+      },
+      "readOnly": true
+    }
+  }
+}

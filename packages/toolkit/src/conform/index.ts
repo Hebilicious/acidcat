@@ -60,7 +60,7 @@ export interface ConformPollLeaseOptions {
 export interface ConformOptions {
   readonly mcp?: ConformMcpOptions | undefined;
   readonly capnp?: ConformCapnpOptions | undefined;
-  /** JSON text of Cap'n Proto bindings from `acid-cat generate --capnp --bindings` to test Layer 2 typed calls and occurrences on Cap'n Proto and binary payloads on HTTP. */
+  /** JSON text of Cap'n Proto bindings from `acid-cat generate capnp --bindings` to test Layer 2 typed calls and occurrences on Cap'n Proto and binary payloads on HTTP. */
   readonly capnpBindings?: string | undefined;
   /**
    * An MCP server through HTTP whose lease time is `ms`, shorter than the deadline. conform tests there that a lease

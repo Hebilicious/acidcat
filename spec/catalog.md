@@ -29,7 +29,7 @@ A **catalog** is a JSON document. It tells what an application can do, which eve
 }
 ```
 
-The full example is [`examples/aircon/catalog/aircon.acidcat.json`](../examples/aircon/catalog/aircon.acidcat.json). Its source is [`examples/aircon/catalog/aircon.pkl`](../examples/aircon/catalog/aircon.pkl).
+The full example is [`examples/aircon/acidcatgen/aircon.acidcat.json`](../examples/aircon/acidcatgen/aircon.acidcat.json). Its source is [`examples/aircon/catalog/aircon.pkl`](../examples/aircon/catalog/aircon.pkl).
 
 ## Build time and run time
 
@@ -43,17 +43,19 @@ An implementation does not read the catalog at run time. It uses its own code. T
 
 ## Writing a catalog
 
-Only the JSON document is normative. The best way is to write a source, and to let a tool write the JSON document from it. The source is one of these:
+The canonical `*.acidcat.json` file is AcidCat's emitted intermediate representation (IR) and build-time contract. Only the JSON document is normative.
 
-- a [Pkl](https://pkl-lang.org) module that amends [`Catalog.pkl`](../packages/catalog/pkl/Catalog.pkl). `pkl eval` and `acid-cat format` write the JSON;
+Always author a catalog in an expressive source so types stay DRY, reusable and statically checked, then emit `acidcatgen/*.acidcat.json`:
+
+- a [Pkl](https://pkl-lang.org) module that amends [`Catalog.pkl`](../packages/catalog/pkl/Catalog.pkl). `pkl eval` and `acid-cat format write` emit the JSON;
 - a program that uses a [catalog library](../packages/catalog/README.md) for TypeScript, Python, Go or Rust;
 - the code of the application, when a core writes its catalog, for example `renderCatalog` of `@acid-cat/core-ts`.
 
-When no code writes the catalog, use Pkl. Pkl finds errors before it writes the JSON. In Pkl, shared types go in `types`, and `module.ref("Name")` refers to one.
+When no code writes the catalog, use Pkl. Pkl finds errors before it emits the JSON. In Pkl, shared types go in `types`, and `module.ref("Name")` refers to one.
 
-You can also write the JSON document by hand. A JSON document is a catalog when it conforms, however it was written. Then run `acid-cat check` after each change, and `acid-cat format --write` to keep the canonical form.
+Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable (for example, negative JSON test inputs for `acid-cat check`, or an environment with none of the catalog source tools). The JSON document is long and has rules that a text editor does not check: canonical form, references and the catalog of each target. A JSON document is still a catalog when it conforms; if you must write JSON directly, run `acid-cat check --strict` and `acid-cat format write` after each change.
 
-A source is better than JSON by hand because the JSON document is long, and it has rules that a text editor does not check: canonical form, references, the catalog of each target. A source finds these errors, shares types, and gives the same bytes each time. When a source writes the JSON, commit the two together, change only the source, and check in the build that the JSON is the output of the source.
+When a source emits the JSON, commit the source and the emitted JSON together, change only the source, and check in the build that the JSON matches the source. Put AcidCat-generated files in an `acidcatgen/` directory: `*.acidcat.json` emitted from a source, generated core bindings (`acidcatgen/catalog.ts`, `src/acidcatgen/mod.rs`, `acidcatgen/catalog.go`), and generated Cap'n Proto or Protobuf schemas and lockfiles. Add `**/acidcatgen/** linguist-generated=true` to `.gitattributes` so diffs keep generated files separate from hand-written source.
 
 ## Document
 

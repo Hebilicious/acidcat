@@ -97,7 +97,7 @@ export function check(document: unknown, text?: string): Report {
   const errors = ruleErrors(catalog);
   const warnings = [...accessWarnings(catalog), ...unknownMembers(catalog)];
   if (text !== undefined && text !== canonicalText(catalog)) {
-    warnings.push("the file is not in canonical form: run `acid-cat format --write`");
+    warnings.push("the file is not in canonical form: run `acid-cat format write`");
   }
   return { errors, warnings };
 }

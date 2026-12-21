@@ -16,7 +16,7 @@ import { httpClient } from "@acid-cat/core-ts";
 import { httpCapnpCodec, parseCapnpBindings } from "@acid-cat/core-ts/capnp";
 import { connectCapnp } from "@acid-cat/core-ts/node-capnp";
 
-import airconBindingsJson from "../catalog/aircon.bindings.json" with { type: "json" };
+import airconBindingsJson from "../acidcatgen/aircon.bindings.json" with { type: "json" };
 import { selfSignedCertificate } from "../../../test-support/tls-server.ts";
 import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";

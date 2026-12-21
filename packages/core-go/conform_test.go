@@ -272,13 +272,13 @@ func TestConformCapnp(t *testing.T) {
 		{
 			name:       "zstd",
 			serverArgs: []string{"serve-capnp", "--buffer-limit", "4", "--zstd"},
-			extraFlags: []string{"--capnp-zstd"},
+			extraFlags: []string{"--capnp-compression", "zstd"},
 			minimum:    21,
 		},
 		{
 			name:       "zstd-stream",
 			serverArgs: []string{"serve-capnp", "--buffer-limit", "4", "--zstd-stream"},
-			extraFlags: []string{"--capnp-zstd-stream"},
+			extraFlags: []string{"--capnp-compression", "zstd-stream"},
 			minimum:    21,
 		},
 	}
