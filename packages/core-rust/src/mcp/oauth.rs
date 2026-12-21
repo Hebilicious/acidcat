@@ -88,7 +88,12 @@ impl Discovery {
             for (id, operation) in catalog[section].as_object().into_iter().flatten() {
                 let mut names = HashSet::new();
                 if !collect(&operation["access"], &mut names) && !names.is_empty() {
-                    scopes.insert(id.clone(), ordered(&names).join(" "));
+                    let key = if section == "capabilities" {
+                        super::tool_name(id)
+                    } else {
+                        id.clone()
+                    };
+                    scopes.insert(key, ordered(&names).join(" "));
                 }
                 used.extend(names);
             }

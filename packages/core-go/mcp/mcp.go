@@ -232,6 +232,21 @@ func toolInputSchema(capObj map[string]any, defs map[string]map[string]any) map[
 	return map[string]any{"type": "object"}
 }
 
+func toolName(id string) string {
+	return strings.ReplaceAll(id, ".", "_")
+}
+
+func capabilityIDByToolName[C any](session *acidcat.Session[C], name string) (string, bool) {
+	if strings.Contains(name, ".") || !strings.Contains(name, "_") {
+		return "", false
+	}
+	id := strings.ReplaceAll(name, "_", ".")
+	if _, ok := session.Availability(id); !ok {
+		return "", false
+	}
+	return id, true
+}
+
 func listTools[C any](session *acidcat.Session[C], textOnly bool) []any {
 	catalog := session.Catalog()
 	defs := defsOf(catalog)
@@ -247,7 +262,7 @@ func listTools[C any](session *acidcat.Session[C], textOnly bool) []any {
 			continue
 		}
 		tool := map[string]any{
-			"name":        id,
+			"name":        toolName(id),
 			"description": capObj["description"],
 			"inputSchema": toolInputSchema(capObj, defs),
 		}
@@ -281,12 +296,16 @@ func inputSchemaFor[C any](session *acidcat.Session[C], method string, params ma
 	catalog := session.Catalog()
 	defs := defsOf(catalog)
 	if method == "tools/call" {
-		avail, ok := session.Availability(name)
+		id, ok := capabilityIDByToolName(session, name)
+		if !ok {
+			return nil
+		}
+		avail, ok := session.Availability(id)
 		if !ok || !avail.Available {
 			return nil
 		}
 		caps, _ := catalog["capabilities"].(map[string]any)
-		capObj, ok := caps[name].(map[string]any)
+		capObj, ok := caps[id].(map[string]any)
 		if !ok {
 			return nil
 		}
@@ -358,7 +377,11 @@ func toolResult(outcome acidcat.Outcome, hasOutputSchema bool) map[string]any {
 
 func callTool[C any](ctx context.Context, session *acidcat.Session[C], params map[string]any, textOnly bool) (map[string]any, *rpcError) {
 	name, _ := params["name"].(string)
-	avail, ok := session.Availability(name)
+	id, ok := capabilityIDByToolName(session, name)
+	if !ok {
+		return nil, newRPCError(codeUnknownTool, fmt.Sprintf("Tool '%s' not found", name))
+	}
+	avail, ok := session.Availability(id)
 	if !ok || !avail.Available {
 		return nil, newRPCError(codeUnknownTool, fmt.Sprintf("Tool '%s' not found", name))
 	}
@@ -366,8 +389,8 @@ func callTool[C any](ctx context.Context, session *acidcat.Session[C], params ma
 	if args, exists := params["arguments"]; exists {
 		input = args
 	}
-	outcome := session.Invoke(ctx, name, input)
-	return toolResult(outcome, !textOnly && hasObjectOutput(session, name)), nil
+	outcome := session.Invoke(ctx, id, input)
+	return toolResult(outcome, !textOnly && hasObjectOutput(session, id)), nil
 }
 
 func servesEvents[C any](session *acidcat.Session[C]) bool {

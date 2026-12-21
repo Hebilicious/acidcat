@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { bundle, encodeMcpHeaderValue, KEEPALIVE_MS, MCP_CORS_ALLOW_METHODS, MCP_CORS_DEFAULT_ALLOW_HEADERS, MCP_EVENT_ERRORS, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
+import { bundle, encodeMcpHeaderValue, isMcpToolName, KEEPALIVE_MS, MCP_CORS_ALLOW_METHODS, MCP_CORS_DEFAULT_ALLOW_HEADERS, MCP_EVENT_ERRORS, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpCapabilityId, mcpNameParam, mcpParamHeaders, mcpToolName, targetCatalog } from "@acid-cat/spec-ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Transport } from "@modelcontextprotocol/client";
 
@@ -102,8 +102,8 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
 
   const callWithArguments = async (signal: AbortSignal, name: string, args: string) => memberOf(await httpChannel(url).callTool(name, args, signal), "result");
   await checks.run(WHOLE_NUMBER_CHECK, WHOLE_NUMBER_RULE, async (signal) => {
-    expectEqual(memberOf(await callWithArguments(signal, "fixture.pages", WHOLE_DECIMAL_PAGES), "structuredContent"), WHOLE_NUMBER_PAGE, "structuredContent with decimals");
-    const fraction = await callWithArguments(signal, "fixture.pages", FRACTION_PAGES);
+    expectEqual(memberOf(await callWithArguments(signal, "fixture_pages", WHOLE_DECIMAL_PAGES), "structuredContent"), WHOLE_NUMBER_PAGE, "structuredContent with decimals");
+    const fraction = await callWithArguments(signal, "fixture_pages", FRACTION_PAGES);
     expect(memberOf(fraction, "isError") === true, `2.5 must give an error result, got ${JSON.stringify(fraction)}`);
   });
 
@@ -197,7 +197,12 @@ const mcpCatalog = targetCatalog(fixture, "mcp");
 
 function inputSchemaOf(method: string, name: unknown): JsonObject | undefined {
   if (typeof name !== "string") return undefined;
-  const entries = method === "tools/call" ? mcpCatalog.capabilities : method.startsWith("events/") ? (mcpCatalog.events ?? {}) : {};
+  if (method === "tools/call") {
+    const id = mcpCapabilityId(mcpCatalog.capabilities, name);
+    const input = id === undefined ? undefined : mcpCatalog.capabilities[id]?.input;
+    return input === undefined ? undefined : bundle(input, mcpCatalog.$defs ?? {});
+  }
+  const entries = method.startsWith("events/") ? (mcpCatalog.events ?? {}) : {};
   const input = Object.hasOwn(entries, name) ? entries[name]?.input : undefined;
   return input === undefined ? undefined : bundle(input, mcpCatalog.$defs ?? {});
 }
@@ -239,16 +244,16 @@ async function checkHeaders(checks: Checks, url: string): Promise<void> {
     expect(code !== MCP_HEADER_MISMATCH, `${what} must not be a header mismatch`);
   };
   const named = (method: string, name: string, headers: Record<string, string> = {}) => ({ "Mcp-Method": method, "Mcp-Name": name, ...headers });
-  const echo = { name: "fixture.echo", arguments: { text: "x" } };
+  const echo = { name: "fixture_echo", arguments: { text: "x" } };
   const ticks = { name: "fixture.ticks", arguments: { count: 1, key: "k" } };
 
   await checks.run("a request whose Mcp-Method header is not its method gets 400 and HeaderMismatch", `${RULE}#http`, async (signal) => {
-    await rejected(await send(signal, "tools/call", echo, named("tools/list", "fixture.echo")), "tools/call with Mcp-Method: tools/list");
+    await rejected(await send(signal, "tools/call", echo, named("tools/list", "fixture_echo")), "tools/call with Mcp-Method: tools/list");
     await rejected(await send(signal, "events/stream", ticks, named("events/poll", "fixture.ticks", { "Mcp-Param-Key": "k" })), "events/stream with Mcp-Method: events/poll");
   });
   await checks.run("tools/call and events/stream with no Mcp-Name header, or another name, get 400 and HeaderMismatch", `${RULE}#http`, async (signal) => {
     await rejected(await send(signal, "tools/call", echo, { "Mcp-Method": "tools/call" }), "tools/call with no Mcp-Name");
-    await rejected(await send(signal, "tools/call", echo, named("tools/call", "fixture.refuse")), "tools/call with another Mcp-Name");
+    await rejected(await send(signal, "tools/call", echo, named("tools/call", "fixture_refuse")), "tools/call with another Mcp-Name");
     await rejected(await send(signal, "events/stream", ticks, { "Mcp-Method": "events/stream", "Mcp-Param-Key": "k" }), "events/stream with no Mcp-Name");
     await rejected(await send(signal, "events/stream", ticks, named("events/stream", "fixture.watch", { "Mcp-Param-Key": "k" })), "events/stream with another Mcp-Name");
   });
@@ -258,11 +263,11 @@ async function checkHeaders(checks: Checks, url: string): Promise<void> {
   });
   await checks.run("an Mcp-Name header in the base64 form is decoded before the comparison", `${RULE}#http`, async (signal) => {
     const base64 = (text: string) => `=?base64?${Buffer.from(text).toString("base64")}?=`;
-    await accepted(await send(signal, "tools/call", echo, named("tools/call", base64("fixture.echo"))), "tools/call with Mcp-Name in the base64 form");
+    await accepted(await send(signal, "tools/call", echo, named("tools/call", base64("fixture_echo"))), "tools/call with Mcp-Name in the base64 form");
     await accepted(await send(signal, "events/stream", ticks, named("events/stream", base64("fixture.ticks"), { "Mcp-Param-Key": "k" })), "events/stream with Mcp-Name in the base64 form");
   });
   for (const { kind, method, name, args, absent, header, value, other, base64 } of [
-    { kind: "a tool", method: "tools/call", name: "fixture.switch.set", args: { on: true }, absent: {}, header: "Mcp-Param-On", value: "true", other: "false", base64: "=?base64?dHJ1ZQ==?=" },
+    { kind: "a tool", method: "tools/call", name: "fixture_switch_set", args: { on: true }, absent: {}, header: "Mcp-Param-On", value: "true", other: "false", base64: "=?base64?dHJ1ZQ==?=" },
     { kind: "an event", method: "events/stream", name: "fixture.ticks", args: { count: 1, key: "k" }, absent: { count: 1 }, header: "Mcp-Param-Key", value: "k", other: "j", base64: "=?base64?aw==?=" },
   ]) {
     await checks.run(`the Mcp-Param header of an annotated argument of ${kind} must agree with the argument, and is not expected for an absent argument`, `${RULE}#http`, async (signal) => {
@@ -275,16 +280,16 @@ async function checkHeaders(checks: Checks, url: string): Promise<void> {
     });
   }
   await checks.run("the Mcp-Param header of an annotated integer argument must agree with its decimal text", `${RULE}#headers`, async (signal) => {
-    const pages = { name: "fixture.pages", arguments: { count: 2 } };
-    await accepted(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "2" })), "tools/call with Mcp-Param-Count: 2");
-    await accepted(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "=?base64?Mg==?=" })), "tools/call with Mcp-Param-Count in the base64 form");
-    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "3" })), "tools/call with mismatched Mcp-Param-Count: 3");
-    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "2.5" })), "tools/call with non-integer Mcp-Param-Count: 2.5");
-    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "two" })), "tools/call with non-numeric Mcp-Param-Count: two");
-    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages")), "tools/call with missing Mcp-Param-Count");
-    const fractional = { name: "fixture.pages", arguments: { count: 2.5 } };
-    await rejected(await send(signal, "tools/call", fractional, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "2.5" })), "tools/call with non-integer count argument and Mcp-Param-Count: 2.5");
-    await rejected(await send(signal, "tools/call", fractional, named("tools/call", "fixture.pages")), "tools/call with non-integer count argument and no Mcp-Param-Count");
+    const pages = { name: "fixture_pages", arguments: { count: 2 } };
+    await accepted(await send(signal, "tools/call", pages, named("tools/call", "fixture_pages", { "Mcp-Param-Count": "2" })), "tools/call with Mcp-Param-Count: 2");
+    await accepted(await send(signal, "tools/call", pages, named("tools/call", "fixture_pages", { "Mcp-Param-Count": "=?base64?Mg==?=" })), "tools/call with Mcp-Param-Count in the base64 form");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture_pages", { "Mcp-Param-Count": "3" })), "tools/call with mismatched Mcp-Param-Count: 3");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture_pages", { "Mcp-Param-Count": "2.5" })), "tools/call with non-integer Mcp-Param-Count: 2.5");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture_pages", { "Mcp-Param-Count": "two" })), "tools/call with non-numeric Mcp-Param-Count: two");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture_pages")), "tools/call with missing Mcp-Param-Count");
+    const fractional = { name: "fixture_pages", arguments: { count: 2.5 } };
+    await rejected(await send(signal, "tools/call", fractional, named("tools/call", "fixture_pages", { "Mcp-Param-Count": "2.5" })), "tools/call with non-integer count argument and Mcp-Param-Count: 2.5");
+    await rejected(await send(signal, "tools/call", fractional, named("tools/call", "fixture_pages")), "tools/call with non-integer count argument and no Mcp-Param-Count");
   });
   await checks.run("a header value in the base64 form keeps a leading U+FEFF", `${RULE}#headers`, async (signal) => {
     const header = { "Mcp-Param-Key": "=?base64?77u/aw==?=" };
@@ -340,80 +345,84 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
 
   await checks.run("tools/list gives each available capability of the target", `${RULE}#tools`, async (signal) => {
     const { tools } = await mcp.listTools(undefined, { signal });
-    expectEqual(sorted(tools.map((tool) => tool.name)), idsOf("mcp"), "tools");
+    const names = tools.map((tool) => tool.name);
+    expectEqual(sorted(names), sorted(idsOf("mcp").map(mcpToolName)), "tools");
+    for (const name of names) {
+      expect(isMcpToolName(name), `tool name ${JSON.stringify(name)} must match ^[a-zA-Z0-9_-]{1,64}$`);
+    }
   });
 
   await checks.run("tools have their hints and output schemas", `${RULE}#tools`, async (signal) => {
     const { tools } = await mcp.listTools(undefined, { signal });
-    expectToolHints(tools, "mcp");
-    const echo = tools.find((tool) => tool.name === "fixture.echo");
-    const refuse = tools.find((tool) => tool.name === "fixture.refuse");
-    const inspect = tools.find((tool) => tool.name === "fixture.attachment.inspect");
-    expect(echo?.outputSchema?.type === "object", "fixture.echo must have an object outputSchema");
-    expect(refuse?.outputSchema === undefined, "fixture.refuse has no object output, so it must have no outputSchema");
+    expectToolHints(tools, "mcp", { toolName: mcpToolName });
+    const echo = tools.find((tool) => tool.name === "fixture_echo");
+    const refuse = tools.find((tool) => tool.name === "fixture_refuse");
+    const inspect = tools.find((tool) => tool.name === "fixture_attachment_inspect");
+    expect(echo?.outputSchema?.type === "object", "fixture_echo must have an object outputSchema");
+    expect(refuse?.outputSchema === undefined, "fixture_refuse has no object output, so it must have no outputSchema");
     expect(echo?.inputSchema.type === "object", "an inputSchema must be an object");
     expectEqual(memberOf(memberOf(memberOf(inspect?.inputSchema, "properties"), "file"), "format"), "acidcat-attachment", "attachment format in tools/list");
   });
 
   await checks.run("a CLI-only input property is absent and rejected on MCP", "spec/catalog.md#input-property-audience", async (signal) => {
     const { tools } = await mcp.listTools(undefined, { signal });
-    const note = tools.find((tool) => tool.name === "fixture.note");
+    const note = tools.find((tool) => tool.name === "fixture_note");
     expectEqual(Object.keys(note?.inputSchema.properties ?? {}), ["text"], "note input properties");
-    expectEqual((await call(signal, "fixture.note", { text: "hi" })).structuredContent, { text: "hi" }, "shared field");
-    const hidden = await call(signal, "fixture.note", { text: "hi", loud: false });
+    expectEqual((await call(signal, "fixture_note", { text: "hi" })).structuredContent, { text: "hi" }, "shared field");
+    const hidden = await call(signal, "fixture_note", { text: "hi", loud: false });
     expectEqual(memberOf(textOf(hidden), "kind"), "invalid-input", "hidden field");
   });
 
   await checks.run("a verdict preserves the validated report in both content forms", `${RULE}#tools`, async (signal) => {
     for (const { report, negative } of checkCases) {
-      const result = await call(signal, "fixture.check", { path: report.path });
+      const result = await call(signal, "fixture_check", { path: report.path });
       expectEqual(result.isError ?? false, negative, "isError");
       expectEqual(result.structuredContent, report, "report");
       expectEqual(textOf(result), report, "JSON text");
     }
-    const invalid = await call(signal, "fixture.check", { path: "invalid" });
+    const invalid = await call(signal, "fixture_check", { path: "invalid" });
     expectEqual(memberOf(textOf(invalid), "kind"), "internal", "invalid report");
     expectEqual(invalid.structuredContent, undefined, "no invalid report");
   });
 
   await checks.run("a value is a tool result with structured content", `${RULE}#tools`, async (signal) => {
-    const result = await call(signal, "fixture.echo", { text: "hello" });
+    const result = await call(signal, "fixture_echo", { text: "hello" });
     expect(result.isError !== true, "a value must not be an error result");
     expectEqual(result.structuredContent, { text: "hello" }, "structuredContent");
     expectEqual(textOf(result), { text: "hello" }, "text content");
   });
 
   await checks.run("output views keep the entire tool result", `${RULE}#tools`, async (signal) => {
-    const result = await call(signal, "fixture.format", { text: "\t" });
+    const result = await call(signal, "fixture_format", { text: "\t" });
     const report = { changed: ["-"], text: "  " };
     expectEqual(result.structuredContent, report, "structuredContent");
     expectEqual(textOf(result), report, "text content");
   });
   await checks.run("a page output answers one page with its next cursor", "spec/extensions/pagination.md", async (signal) => {
-    const result = await call(signal, "fixture.pages", { count: 25 });
+    const result = await call(signal, "fixture_pages", { count: 25 });
     expectEqual(result.structuredContent, { items: pageItems(1, 10), nextCursor: "10" }, "structuredContent");
   });
 
   await checks.run("a page output with filters answers one page of the items that match", "spec/extensions/filters.md", async (signal) => {
-    const result = await call(signal, "fixture.pages", { count: 25, where: EVEN_FILTER });
+    const result = await call(signal, "fixture_pages", { count: 25, where: EVEN_FILTER });
     expectEqual(result.structuredContent, { items: pageItems(1, 20, isEven), nextCursor: "20" }, "structuredContent");
-    const tagged = await call(signal, "fixture.pages", { count: 25, where: TAGS_FILTER });
+    const tagged = await call(signal, "fixture_pages", { count: 25, where: TAGS_FILTER });
     expectEqual(tagged.structuredContent, { items: pageItems(1, 21, isThreeOrFive), nextCursor: "21" }, "structuredContent with list filter");
-    const noted = await call(signal, "fixture.pages", { count: 25, where: NOTE_FILTER });
+    const noted = await call(signal, "fixture_pages", { count: 25, where: NOTE_FILTER });
     expectEqual(noted.structuredContent, { items: pageItems(1, 25, isFour), nextCursor: null }, "structuredContent with nullable scalar filter");
-    const unnoted = await call(signal, "fixture.pages", { count: 25, where: NULL_NOTE_FILTER });
+    const unnoted = await call(signal, "fixture_pages", { count: 25, where: NULL_NOTE_FILTER });
     expectEqual(unnoted.structuredContent, { items: pageItems(1, 13, (n) => !isFour(n)), nextCursor: "13" }, "structuredContent with null filter");
   });
 
   await checks.run("a failure is an error result with ok: false", `${RULE}#tools`, async (signal) => {
-    const result = await call(signal, "fixture.refuse", {});
+    const result = await call(signal, "fixture_refuse", {});
     expect(result.isError === true, "a failure must be an error result");
     const body = textOf(result);
     expect(memberOf(body, "ok") === false && memberOf(memberOf(body, "error"), "_tag") === "Refused", `expected { ok: false, error: { _tag: "Refused" } }, got ${JSON.stringify(body)}`);
   });
 
   await checks.run("a defect is an internal call failure with no internal details", `${RULE}#tools`, async (signal) => {
-    const result = await call(signal, "fixture.crash", {});
+    const result = await call(signal, "fixture_crash", {});
     const body = textOf(result);
     expect(isObject(body), `expected an object, got ${JSON.stringify(body)}`);
     expect(result.isError === true && body.kind === "internal" && !("ok" in body), `expected { kind: "internal" }, got ${JSON.stringify(body)}`);
@@ -422,13 +431,13 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
   });
 
   await checks.run("an input that does not agree with its schema is invalid-input", `${RULE}#tools`, async (signal) => {
-    const result = await call(signal, "fixture.echo", { text: 1 });
+    const result = await call(signal, "fixture_echo", { text: 1 });
     expectEqual(memberOf(textOf(result), "kind"), "invalid-input", "kind");
   });
 
   for (const kind of ["unauthenticated", "forbidden", "rate-limited"] as const) {
     await checks.run(`a ${kind} capability call is an error tool result with kind ${kind}`, `${RULE}#tools`, async (signal) => {
-      const result = await call(signal, "fixture.guard", { kind });
+      const result = await call(signal, "fixture_guard", { kind });
       const body = textOf(result);
       expect(isObject(body), `expected an object, got ${JSON.stringify(body)}`);
       expect(result.isError === true && body.kind === kind && !("ok" in body) && typeof body.message === "string", `expected { kind: "${kind}", message }, got ${JSON.stringify(body)}`);
@@ -436,7 +445,7 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
   }
 
   await checks.run("a rate-limited capability call with retryAfterSeconds includes retryAfterSeconds in the tool result", `${RULE}#tools`, async (signal) => {
-    const result = await call(signal, "fixture.guard", { kind: "rate-limited", retryAfterSeconds: 60 });
+    const result = await call(signal, "fixture_guard", { kind: "rate-limited", retryAfterSeconds: 60 });
     const body = textOf(result);
     expect(isObject(body), `expected an object, got ${JSON.stringify(body)}`);
     expect(result.isError === true && body.kind === "rate-limited" && body.retryAfterSeconds === 60, `expected retryAfterSeconds: 60, got ${JSON.stringify(body)}`);
@@ -444,18 +453,26 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
 
   await checks.run("input is validated before a capability starts", "spec/invocation.md#call-failures", async (signal) => {
     const readStarts = async () => {
-      const response = await call(signal, "fixture.starts", {});
+      const response = await call(signal, "fixture_starts", {});
       return startsOf(response.structuredContent ?? textOf(response));
     };
     const before = await readStarts();
-    const invalid = await call(signal, "fixture.echo", { text: 0 });
+    const invalid = await call(signal, "fixture_echo", { text: 0 });
     expect(invalid.isError === true, "invalid input must be an error result");
     expectEqual(memberOf(textOf(invalid), "kind"), "invalid-input", "kind");
     expectEqual((await readStarts()).echo, before.echo, "fixture.echo start count after invalid input");
   });
 
   await checks.run("a capability outside the target is an unknown tool", `${RULE}#tools`, async (signal) => {
-    const error = await call(signal, "fixture.hidden", {}).then(
+    const error = await call(signal, "fixture_hidden", {}).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(memberOf(error, "code") === -32602, `expected the JSON-RPC error -32602, got ${JSON.stringify(error)}`);
+  });
+
+  await checks.run("a dotted capability id is rejected as an unknown tool", `${RULE}#tools`, async (signal) => {
+    const error = await call(signal, "fixture.echo", { text: "hello" }).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -463,23 +480,23 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
   });
 
   await checks.run("an unavailable capability is not listed", `${RULE}#tools`, async (signal) => {
-    await call(signal, "fixture.switch.set", { on: false });
+    await call(signal, "fixture_switch_set", { on: false });
     try {
       const { tools } = await mcp.listTools(undefined, { signal });
-      expect(!tools.some((tool) => tool.name === "fixture.toggle"), "fixture.toggle must not be listed while it is unavailable");
+      expect(!tools.some((tool) => tool.name === "fixture_toggle"), "fixture_toggle must not be listed while it is unavailable");
     } finally {
-      await call(AbortSignal.timeout(checks.deadline), "fixture.switch.set", { on: true });
+      await call(AbortSignal.timeout(checks.deadline), "fixture_switch_set", { on: true });
     }
   });
 }
 
 export async function checkMcpAttachments(checks: Checks, channel: Channel): Promise<void> {
   await checks.run("tools/call passes attachment handles and resources/read serves attachment:// URIs", `${RULE}#attachments`, async (signal) => {
-    const produced = await channel.request("tools/call", { name: "fixture.attachment.produce", arguments: { text: "mcp-attachment-data", mediaType: "text/plain" } }, signal);
+    const produced = await channel.request("tools/call", { name: "fixture_attachment_produce", arguments: { text: "mcp-attachment-data", mediaType: "text/plain" } }, signal);
     const handle = memberOf(memberOf(memberOf(produced, "result"), "structuredContent"), "file");
     expect(typeof handle === "string" && handle.length >= 1, `expected attachment handle, got ${JSON.stringify(produced)}`);
 
-    const inspected = await channel.request("tools/call", { name: "fixture.attachment.inspect", arguments: { file: handle } }, signal);
+    const inspected = await channel.request("tools/call", { name: "fixture_attachment_inspect", arguments: { file: handle } }, signal);
     expectEqual(memberOf(memberOf(memberOf(inspected, "result"), "structuredContent"), "size"), 19, "inspected attachment size");
 
     const readText = await channel.request("resources/read", { uri: `attachment://${handle}` }, signal);
@@ -488,7 +505,7 @@ export async function checkMcpAttachments(checks: Checks, channel: Channel): Pro
     expectEqual(memberOf(contents[0], "text"), "mcp-attachment-data", "attachment:// text content");
     expectEqual(memberOf(contents[0], "mimeType"), "text/plain", "attachment:// mimeType");
 
-    const producedBin = await channel.request("tools/call", { name: "fixture.attachment.produce", arguments: { text: "bin!", mediaType: "application/octet-stream" } }, signal);
+    const producedBin = await channel.request("tools/call", { name: "fixture_attachment_produce", arguments: { text: "bin!", mediaType: "application/octet-stream" } }, signal);
     const binHandle = memberOf(memberOf(memberOf(producedBin, "result"), "structuredContent"), "file");
     expect(typeof binHandle === "string", `expected binary attachment handle, got ${JSON.stringify(producedBin)}`);
     const readBlob = await channel.request("resources/read", { uri: `attachment://${binHandle}` }, signal);
@@ -499,7 +516,7 @@ export async function checkMcpAttachments(checks: Checks, channel: Channel): Pro
     const missingRes = await channel.request("resources/read", { uri: "attachment://missing-handle" }, signal);
     expectEqual(memberOf(memberOf(missingRes, "error"), "code"), -32602, "missing attachment:// error code");
 
-    const missingTool = await channel.request("tools/call", { name: "fixture.attachment.inspect", arguments: { file: "missing-handle" } }, signal);
+    const missingTool = await channel.request("tools/call", { name: "fixture_attachment_inspect", arguments: { file: "missing-handle" } }, signal);
     expectEqual(memberOf(memberOf(missingTool, "result"), "isError"), true, "unknown handle isError");
   });
 }
@@ -736,7 +753,7 @@ export function eventRequests(channel: Channel) {
     expect(isObject(error), `expected a JSON-RPC error, got ${JSON.stringify(message)}`);
     return error;
   };
-  const tool = async (name: string, args: JsonObject, signal: AbortSignal) => memberOf(await resultOf("tools/call", { name, arguments: args }, signal), "structuredContent");
+  const tool = async (id: string, args: JsonObject, signal: AbortSignal) => memberOf(await resultOf("tools/call", { name: mcpToolName(id), arguments: args }, signal), "structuredContent");
   const watching = async (signal: AbortSignal) => {
     const keys = memberOf(await tool("fixture.watching", {}, signal), "keys");
     expect(isStringArray(keys), `fixture.watching must give a list of keys, got ${JSON.stringify(keys)}`);
@@ -1020,7 +1037,7 @@ export async function checkMcpOAuth(url: string, deadline: number, stop?: AbortS
   });
   await checks.run("a 401 advertises the resource metadata and only the requested tool's catalog scope", rule, async (signal) => {
     for (const method of ["tools/list", "tools/call"]) {
-      const params = method === "tools/list" ? {} : { name: "fixture.context", arguments: {} };
+      const params = method === "tools/list" ? {} : { name: "fixture_context", arguments: {} };
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, ...mcpRequestHeaders(method, params) },

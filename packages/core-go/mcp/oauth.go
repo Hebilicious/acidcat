@@ -88,7 +88,11 @@ func newDiscovery(o OAuth, catalog map[string]any) *discovery {
 				used[name] = true
 			}
 			if !alternatives {
-				d.scopes[id] = strings.Join(ordered(names), " ")
+				key := id
+				if member == "capabilities" {
+					key = toolName(id)
+				}
+				d.scopes[key] = strings.Join(ordered(names), " ")
 			}
 		}
 	}

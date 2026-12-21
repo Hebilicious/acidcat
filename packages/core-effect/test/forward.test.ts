@@ -65,11 +65,11 @@ describe("a handler that ends with a call failure", () => {
     assert.deepEqual(run.stderr.map(parse), [{ kind: "unavailable", message: "The pump is starting." }]);
 
     const mcp = Mcp.toWebHandler(pump, Layer.empty, { name: "pump", version: "0.0.0", allowedOrigins: [], target: "cli" });
-    const params = { name: "pump.start", arguments: {}, _meta: META };
+    const params = { name: "pump_start", arguments: {}, _meta: META };
     const answer = await mcp(
       new Request("https://pump.example/mcp", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "pump.start" },
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "pump_start" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
       }),
     );
@@ -210,7 +210,7 @@ describe("a forwarded declaration", () => {
             Effect.provide(stdio),
             Effect.forkChild({ startImmediately: true }),
           );
-          yield* Queue.offer(stdin, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture.echo", arguments: { text: "hi" }, _meta: META } }));
+          yield* Queue.offer(stdin, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture_echo", arguments: { text: "hi" }, _meta: META } }));
           const line = yield* Queue.take(stdout);
           yield* Queue.end(stdin);
           yield* Fiber.join(served);

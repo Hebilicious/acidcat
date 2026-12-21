@@ -81,7 +81,7 @@ describe("a handler that ends with a call failure", () => {
     assert.deepEqual(run.stderr.map(parse), [{ kind: "unavailable", message: "The pump is starting." }]);
 
     const mcp = mcpHandler(pump, { name: "pump", version: "0.0.0", allowedOrigins: [], target: "cli", context: {}, toJsonSchema });
-    const params = { name: "pump.start", arguments: {}, _meta: META };
+    const params = { name: "pump_start", arguments: {}, _meta: META };
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
     const answer = await mcp(new Request("https://pump.example/mcp", { method: "POST", headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", ...mcpHeaders("tools/call", params) }, body }));
     assert.partialDeepStrictEqual(await answer.json(), { result: { isError: true, content: [{ type: "text", text: JSON.stringify({ kind: "unavailable", message: "The pump is starting." }) }] } });
@@ -206,7 +206,7 @@ describe("a forwarded declaration", () => {
     assert.deepEqual([run.code, run.stdout], [0, [JSON.stringify({ text: "HI" })]]);
     await cli(app, ["call", "fixture.refuse", '{"x":42}']);
     assert.deepEqual(inputs.at(-1), {});
-    assert.partialDeepStrictEqual(await mcpStdioCall(app, "fixture.echo", { text: "hi" }), { id: 1, result: { structuredContent: { text: "HI" } } });
+    assert.partialDeepStrictEqual(await mcpStdioCall(app, "fixture_echo", { text: "hi" }), { id: 1, result: { structuredContent: { text: "HI" } } });
   });
 });
 

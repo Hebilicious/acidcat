@@ -1,4 +1,4 @@
-import { accessScopes, MCP_OAUTH_PATH } from "@acid-cat/spec-ts";
+import { accessScopes, MCP_OAUTH_PATH, mcpToolName } from "@acid-cat/spec-ts";
 import type { Access, McpServerCardSettings } from "@acid-cat/spec-ts";
 
 export interface McpOAuth {
@@ -37,12 +37,15 @@ export function mcpOAuth(
   const base = `Bearer resource_metadata="${url.origin}${path}"`;
   const used = new Set<string>();
   const challenges = new Map<string, string>();
-  for (const operation of [...app.capabilities, ...app.events ?? []]) {
+  for (const [operation, wireName] of [
+    ...app.capabilities.map((op) => [op, mcpToolName(op.id)] as const),
+    ...(app.events ?? []).map((op) => [op, op.id] as const),
+  ]) {
     if (!operation.audience.includes(options.target ?? "mcp") || operation.access === undefined) continue;
     const names = new Set(accessScopes(operation.access));
     for (const name of names) used.add(name);
     const scopes = app.scopes?.filter((name) => names.has(name)) ?? [];
-    if (scopes.length > 0 && !hasAlternatives(operation.access)) challenges.set(operation.id, `${base}, scope="${scopes.join(" ")}"`);
+    if (scopes.length > 0 && !hasAlternatives(operation.access)) challenges.set(wireName, `${base}, scope="${scopes.join(" ")}"`);
   }
   const supported = app.scopes?.filter((name) => used.has(name)) ?? [];
   if (supported.some((name) => !/^[A-Za-z0-9._:-]+$/u.test(name))) throw new TypeError("Invalid OAuth scope.");

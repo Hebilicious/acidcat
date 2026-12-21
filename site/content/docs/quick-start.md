@@ -567,7 +567,7 @@ Run `go build -o mcp ./cmd/mcp`, then give the command `./mcp` to your MCP clien
 </TabItem>
 </EcosystemTabs>
 
-The client starts the server as a process. The server has one tool, `aircon.power.set`, with the annotations `destructiveHint: true` and `idempotentHint: true`.
+The client starts the server as a process. The server has one tool, `aircon_power_set`, with the annotations `destructiveHint: true` and `idempotentHint: true`.
 
 ::: caution
 Standard output carries only MCP messages. Never write to standard output from a capability that this server serves.

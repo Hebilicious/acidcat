@@ -38,7 +38,7 @@ test("serveStdio tells each change of the tools, also when the availability chan
       }
     });
     const set = (id: number, on: boolean) =>
-      send({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "fixture.switch.set", arguments: { on } } });
+      send({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "fixture_switch_set", arguments: { on } } });
     yield* set(2, false);
     yield* until(1, 1);
     yield* set(3, true);

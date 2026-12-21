@@ -8,6 +8,6 @@ metadata:
 
 # Fixture guide
 
-Call `fixture.echo` to get the text that you give back as it is.
+Call `fixture_echo` to get the text that you give back as it is.
 
 See [notes](references/notes.txt) for the other tools.

@@ -194,7 +194,7 @@ async function checkMcpRequestContext(
     });
 
   const callContext = async (signal: AbortSignal): Promise<ContextCounts> => {
-    const message = await channel.request("tools/call", { name: "fixture.context", arguments: {} }, signal);
+    const message = await channel.request("tools/call", { name: "fixture_context", arguments: {} }, signal);
     const structured = memberOf(memberOf(message, "result"), "structuredContent");
     return readContextCounts(structured, caller, "mcp");
   };
@@ -204,7 +204,7 @@ async function checkMcpRequestContext(
     expectEqual(first.acquired - first.released, 1, "active contexts during first tool call");
 
     await expectRefusal(
-      await postUnauth("tools/call", { name: "fixture.context", arguments: {} }, signal),
+      await postUnauth("tools/call", { name: "fixture_context", arguments: {} }, signal),
       "unauthenticated MCP tool call",
     );
 

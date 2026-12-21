@@ -153,18 +153,18 @@ export function stdioChannel(server: ReturnType<typeof startRaw>): Channel {
 }
 
 async function checkChanges(checks: Checks, mcp: Client, changes: { readonly count: number }): Promise<void> {
-  const set = (on: boolean, signal: AbortSignal) => mcp.callTool({ name: "fixture.switch.set", arguments: { on } }, { signal });
-  const listsToggle = async (signal: AbortSignal) => (await mcp.listTools(undefined, { signal })).tools.some((tool) => tool.name === "fixture.toggle");
+  const set = (on: boolean, signal: AbortSignal) => mcp.callTool({ name: "fixture_switch_set", arguments: { on } }, { signal });
+  const listsToggle = async (signal: AbortSignal) => (await mcp.listTools(undefined, { signal })).tools.some((tool) => tool.name === "fixture_toggle");
   await checks.run("notifications/tools/list_changed comes when a capability becomes unavailable or available", RULE, async (signal) => {
     try {
       const before = changes.count;
       await set(false, signal);
       await until("notifications/tools/list_changed comes", async () => changes.count, (count) => count > before, signal);
-      expect(!(await listsToggle(signal)), "fixture.toggle must not be listed while it is unavailable");
+      expect(!(await listsToggle(signal)), "fixture_toggle must not be listed while it is unavailable");
       const off = changes.count;
       await set(true, signal);
       await until("notifications/tools/list_changed comes again", async () => changes.count, (count) => count > off, signal);
-      expect(await listsToggle(signal), "fixture.toggle must be listed when it is available again");
+      expect(await listsToggle(signal), "fixture_toggle must be listed when it is available again");
     } finally {
       await set(true, AbortSignal.timeout(checks.deadline));
     }
@@ -261,7 +261,7 @@ async function checkLines(command: readonly string[], options: { readonly deadli
         signal,
       );
       expectEqual(parseError["id"], null, "the id of the error");
-      const echo = await server.request("tools/call", { name: "fixture.echo", arguments: { text: "after" } });
+      const echo = await server.request("tools/call", { name: "fixture_echo", arguments: { text: "after" } });
       expectEqual(memberOf(memberOf(echo, "result"), "structuredContent"), { text: "after" }, "structuredContent after the error");
     }),
   );
@@ -272,8 +272,8 @@ async function checkLines(command: readonly string[], options: { readonly deadli
     withServer(async (server) => {
       await handshake(server);
       await server.request("tools/list");
-      await server.request("tools/call", { name: "fixture.crash", arguments: {} });
-      await server.request("tools/call", { name: "fixture.echo", arguments: { text: "last" } });
+      await server.request("tools/call", { name: "fixture_crash", arguments: {} });
+      await server.request("tools/call", { name: "fixture_echo", arguments: { text: "last" } });
       const other = server.messages.findIndex((message) => memberOf(message, "jsonrpc") !== "2.0");
       expect(other === -1, `standard output must have only JSON-RPC messages, got the line ${JSON.stringify(server.lines[other])}`);
     }),
@@ -285,9 +285,9 @@ async function checkLines(command: readonly string[], options: { readonly deadli
     withServer(async (server, signal, session) => {
       await handshake(server);
       const key = randomUUID();
-      server.write(JSON.stringify({ jsonrpc: "2.0", id: "conform-hold", method: "tools/call", params: { name: "fixture.hold", arguments: { key } } }));
+      server.write(JSON.stringify({ jsonrpc: "2.0", id: "conform-hold", method: "tools/call", params: { name: "fixture_hold", arguments: { key } } }));
       const held = async () => {
-        const response = await server.request("tools/call", { name: "fixture.held", arguments: {} });
+        const response = await server.request("tools/call", { name: "fixture_held", arguments: {} });
         return memberOf(memberOf(memberOf(response, "result"), "structuredContent"), "keys");
       };
       await until("fixture.held gives the key of the call", held, (keys) => Array.isArray(keys) && keys.includes(key), signal);

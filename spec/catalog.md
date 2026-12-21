@@ -182,13 +182,13 @@ An **event** is a kind of thing that happens in the application, and that client
 
 ## Ids
 
-An id has two or more segments, with a dot between them. Each segment matches `[a-z][a-z0-9]*(-[a-z0-9]+)*`. An id has a maximum of 128 characters.
+An id has two or more segments, with a dot between them. Each segment matches `[a-z][a-z0-9]*(-[a-z0-9]+)*`. An id has a maximum of 128 characters. A capability whose audience includes a target with the `mcp` surface has a stricter maximum of 64 characters ([MCP tools](surfaces/mcp.md#tools)).
 
 The first segment is the **namespace** of the capability or the event.
 
 Capabilities and events share one set of ids. An id MUST NOT be both the id of a capability and the id of an event.
 
-Each surface makes its names from the id. For example, `aircon.power.set` becomes the command `aircon power set` and the HTTP route `POST /capabilities/aircon.power.set`.
+Each surface makes its names from the id. For example, `aircon.power.set` becomes the command `aircon power set`, the MCP tool `aircon_power_set`, and the HTTP route `POST /capabilities/aircon.power.set`.
 
 ## Failures
 

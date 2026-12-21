@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { accessScopes, inputPropertyAudienceErrors, isAccess, isOutputViews, viewErrors, bundle, cliAliases, cliFlagErrors, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
+import { accessScopes, inputPropertyAudienceErrors, isAccess, isOutputViews, viewErrors, bundle, cliAliases, cliFlagErrors, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, mcpToolNameErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument as Catalog, CatalogEvent } from "@acid-cat/spec-ts";
 import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
@@ -133,7 +133,7 @@ function ruleErrors(catalog: Catalog): string[] {
       }
     }
   }
-  errors.push(...viewErrors(catalog));
+  errors.push(...viewErrors(catalog), ...mcpToolNameErrors(catalog));
   for (const [name, target] of Object.entries(catalog.targets)) errors.push(...cliFlagErrors(catalog, name), ...cliAliases(catalog, name).errors, ...mcpOptionsErrors(name, target));
   return errors;
 }

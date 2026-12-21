@@ -3,7 +3,7 @@ import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { readMcpAttachmentResource } from "@acid-cat/shared-ts/mcp-attachments";
 import { mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import type { McpSkills } from "@acid-cat/shared-ts/skills";
-import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, mcpToolResult, parseAttachmentUri } from "@acid-cat/spec-ts";
+import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, mcpCapabilityId, mcpToolResult, parseAttachmentUri } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
@@ -94,7 +94,8 @@ export function runMcpStdio<Context>(app: App<Context>, options: McpStdioOptions
 export async function runMcpStdio<Context>(app: App<Context> | Application, options: McpStdioOptions<Context> | McpStdioSettings, io: McpStdioIo = processStdio()): Promise<void> {
   if (isApplication(app)) return app.use((served, context) => runMcpStdio(served, { ...options, context }, io));
   if (!("context" in options)) throw new TypeError("Give the option context.");
-  const skills = skillsOrThrow(app, options.target ?? "mcp");
+  const target = options.target ?? "mcp";
+  const skills = skillsOrThrow(app, target);
   const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
   const attachmentOwner = crypto.randomUUID();
   const session = createSession(app, {
@@ -363,17 +364,18 @@ class StdioServer {
 
   async #call(id: Id | null, params: JsonObject, complete: (result: JsonObject) => void): Promise<void> {
     const name = typeof params["name"] === "string" ? params["name"] : "";
-    const handle = this.#session.handles.get(name);
-    if (handle === undefined || !handle.availability.getSnapshot().available) {
+    const capabilityId = mcpCapabilityId(this.#session.catalog.capabilities, name);
+    const handle = capabilityId === undefined ? undefined : this.#session.handles.get(capabilityId);
+    if (capabilityId === undefined || handle === undefined || !handle.availability.getSnapshot().available) {
       return this.#error(id, MCP_UNKNOWN_TOOL, `Tool '${name}' not found`);
     }
     const controller = new AbortController();
     if (id !== null) this.#calls.set(id, controller);
     try {
-      const outcome = await this.#session.invoke(name, params["arguments"] ?? {}, { signal: controller.signal });
+      const outcome = await this.#session.invoke(capabilityId, params["arguments"] ?? {}, { signal: controller.signal });
       // The server does not answer a cancelled request.
       if (controller.signal.aborted) return;
-      complete({ ...mcpToolResult(outcome, !this.#options.textOnly && hasObjectOutput(this.#session, name)) });
+      complete({ ...mcpToolResult(outcome, !this.#options.textOnly && hasObjectOutput(this.#session, capabilityId)) });
     } finally {
       if (id !== null && this.#calls.get(id) === controller) this.#calls.delete(id);
     }

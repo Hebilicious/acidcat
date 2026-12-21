@@ -92,20 +92,20 @@ test("the MCP surface serves one tool for each capability, on the same unit", as
   const surface = await connect("/capabilities/mcp");
   const { tools } = await surface.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
-    "aircon.diagnostics.attach",
-    "aircon.diagnostics.capture",
-    "aircon.fan.set",
-    "aircon.mode.set",
-    "aircon.power.set",
-    "aircon.readings.list",
-    "aircon.schedule.set",
-    "aircon.status.get",
-    "aircon.temperature.check",
-    "aircon.temperature.set",
+    "aircon_diagnostics_attach",
+    "aircon_diagnostics_capture",
+    "aircon_fan_set",
+    "aircon_mode_set",
+    "aircon_power_set",
+    "aircon_readings_list",
+    "aircon_schedule_set",
+    "aircon_status_get",
+    "aircon_temperature_check",
+    "aircon_temperature_set",
   ]);
-  const status = await surface.callTool({ name: "aircon.status.get", arguments: {} });
+  const status = await surface.callTool({ name: "aircon_status_get", arguments: {} });
   assert.deepEqual(status.structuredContent, { power: true, mode: "heat", fan: "high", targetCelsius: 24, roomCelsius: 25 });
-  const captured = await surface.callTool({ name: "aircon.diagnostics.capture", arguments: {} });
+  const captured = await surface.callTool({ name: "aircon_diagnostics_capture", arguments: {} });
   const file = z.object({ file: z.string() }).parse(captured.structuredContent).file;
   const resource = await surface.readResource({ uri: `attachment://${file}` });
   const content = resource.contents[0];
@@ -118,17 +118,17 @@ test("the MCP surface serves one tool for each capability, on the same unit", as
 test("the MCP surface gives the x-mcp-header annotation of aircon.power.set, and rejects a call whose Mcp-Param-On header does not agree with on", async () => {
   const client = await connect("/capabilities/mcp");
   const { tools } = await client.listTools();
-  const inputSchema = z.object({ properties: z.object({ on: z.looseObject({ "x-mcp-header": z.string() }) }) }).parse(tools.find((tool) => tool.name === "aircon.power.set")?.inputSchema);
+  const inputSchema = z.object({ properties: z.object({ on: z.looseObject({ "x-mcp-header": z.string() }) }) }).parse(tools.find((tool) => tool.name === "aircon_power_set")?.inputSchema);
   assert.equal(inputSchema.properties.on["x-mcp-header"], "On");
-  const mirrored = await client.callTool({ name: "aircon.power.set", arguments: { on: true } });
+  const mirrored = await client.callTool({ name: "aircon_power_set", arguments: { on: true } });
   assert.equal(mirrored.isError ?? false, false);
   await client.close();
 
   const call = (headers: Record<string, string>) =>
     fetch(`${served.url}/capabilities/mcp`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "aircon.power.set", ...headers },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "aircon.power.set", arguments: { on: false }, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } } }),
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "aircon_power_set", ...headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "aircon_power_set", arguments: { on: false }, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } } }),
     });
   for (const headers of [{}, { "Mcp-Param-On": "true" }]) {
     const rejected = await call(headers);
@@ -144,10 +144,10 @@ test("the text-only MCP surface lists no outputSchema, and gives each value only
   const surface = await connect("/capabilities/mcp");
   const textOnly = await connect("/capabilities/mcp-text");
   const outputSchemas = async (client: Client) => (await client.listTools()).tools.flatMap((tool) => (tool.outputSchema === undefined ? [] : [tool.name]));
-  assert.ok((await outputSchemas(surface)).includes("aircon.status.get"));
+  assert.ok((await outputSchemas(surface)).includes("aircon_status_get"));
   assert.deepEqual(await outputSchemas(textOnly), []);
-  const status = await surface.callTool({ name: "aircon.status.get", arguments: {} });
-  const text = await textOnly.callTool({ name: "aircon.status.get", arguments: {} });
+  const status = await surface.callTool({ name: "aircon_status_get", arguments: {} });
+  const text = await textOnly.callTool({ name: "aircon_status_get", arguments: {} });
   assert.equal("structuredContent" in text, false);
   const [part, ...others] = text.content;
   assert.ok(part?.type === "text" && others.length === 0);
@@ -166,11 +166,11 @@ test("the MCP surface serves revision 2026-07-28 only, and the wrapped surface s
   await client.connect(new StreamableHTTPClientTransport(new URL(`${served.url}/capabilities/mcp-legacy`)));
   assert.equal(client.getNegotiatedProtocolVersion(), "2025-11-25");
   const { tools } = await client.listTools();
-  assert.ok(tools.some((tool) => tool.name === "aircon.status.get"));
-  const status = await client.callTool({ name: "aircon.status.get", arguments: {} });
+  assert.ok(tools.some((tool) => tool.name === "aircon_status_get"));
+  const status = await client.callTool({ name: "aircon_status_get", arguments: {} });
   assert.equal(status.isError ?? false, false);
   assert.equal(typeof status.structuredContent, "object");
-  const powered = await client.callTool({ name: "aircon.power.set", arguments: { on: true } });
+  const powered = await client.callTool({ name: "aircon_power_set", arguments: { on: true } });
   assert.equal(powered.isError ?? false, false, "the wrapper mirrors the argument on into the header Mcp-Param-On");
   await client.close();
 
@@ -364,13 +364,13 @@ test("the MCP surface supports mixed-visibility per-capability auth and rate-lim
   try {
     const listed = await callMcp("tools/list", {});
     assert.equal(listed.status, 200);
-    const status = await callMcp("tools/call", { name: "aircon.status.get", arguments: {} });
+    const status = await callMcp("tools/call", { name: "aircon_status_get", arguments: {} });
     assert.equal(status.status, 200);
     assert.equal(ToolCallResponse.parse(await status.json()).result.isError, undefined);
 
     const admin = { Authorization: "Bearer admin-secret" };
     await assertMcpAccess(callMcp);
-    const captured = await callMcp("tools/call", { name: "aircon.diagnostics.capture", arguments: {} }, admin);
+    const captured = await callMcp("tools/call", { name: "aircon_diagnostics_capture", arguments: {} }, admin);
     const { file } = z.object({ result: z.object({ structuredContent: z.object({ file: z.string() }) }) }).parse(await captured.json()).result.structuredContent;
     const params = { uri: `attachment://${file}` };
     assert.partialDeepStrictEqual(await (await callMcp("resources/read", params)).json(), { error: { code: -32602 } });
@@ -379,7 +379,7 @@ test("the MCP surface supports mixed-visibility per-capability auth and rate-lim
     const callPower = (token?: string) =>
       callMcp(
         "tools/call",
-        { name: "aircon.power.set", arguments: { on: true } },
+        { name: "aircon_power_set", arguments: { on: true } },
         { "Mcp-Param-On": "true", ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }) },
       );
 

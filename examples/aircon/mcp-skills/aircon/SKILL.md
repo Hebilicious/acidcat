@@ -5,10 +5,10 @@ description: Control the air conditioner with the aircon tools of its MCP server
 
 # Air conditioner
 
-1. Call `aircon.status.get` first. It gives the power, the mode, the fan speed, the target temperature and the room temperature.
-2. If the unit is off and the user wants to change the mode, call `aircon.power.set` with `on: true` first. `aircon.mode.set` fails with `PoweredOff` when the unit is off.
-3. Change only what the user asks for: `aircon.mode.set`, `aircon.fan.set` or `aircon.temperature.set`.
-4. Call `aircon.status.get` again, and tell the user the new status.
+1. Call `aircon_status_get` first. It gives the power, the mode, the fan speed, the target temperature and the room temperature.
+2. If the unit is off and the user wants to change the mode, call `aircon_power_set` with `on: true` first. `aircon_mode_set` fails with `PoweredOff` when the unit is off.
+3. Change only what the user asks for: `aircon_mode_set`, `aircon_fan_set` or `aircon_temperature_set`.
+4. Call `aircon_status_get` again, and tell the user the new status.
 
 Each tool fails with `Offline` when the unit does not answer. Then tell the user, and do not try again at once.
 

@@ -680,8 +680,9 @@ async fn invoke_mcp(
     id: &str,
     input: &Value,
 ) -> Result<Value, String> {
+    let tool = acid_cat_core::mcp::tool_name(id);
     let resp = client
-        .request(mcp_post(url, "tools/call", id, input)?)
+        .request(mcp_post(url, "tools/call", &tool, input)?)
         .await
         .map_err(|err| format!("mcp request {id}: {err}"))?;
     let bytes = resp

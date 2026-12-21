@@ -440,7 +440,7 @@ func TestMCPOnResponseDecoratesHeaders(t *testing.T) {
 		"id":      1,
 		"method":  "tools/call",
 		"params": map[string]any{
-			"name":      "bookmark.advance",
+			"name":      "bookmark_advance",
 			"arguments": map[string]any{},
 			"_meta":     map[string]any{protocolVerKey: ProtocolVersion},
 		},
@@ -450,7 +450,7 @@ func TestMCPOnResponseDecoratesHeaders(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("MCP-Protocol-Version", ProtocolVersion)
 	req.Header.Set("Mcp-Method", "tools/call")
-	req.Header.Set("Mcp-Name", "bookmark.advance")
+	req.Header.Set("Mcp-Name", "bookmark_advance")
 	req.Header.Set("x-d1-bookmark", "m1")
 	req.Header.Set("X-Request-Id", "req-mcp-go")
 	rec := httptest.NewRecorder()
@@ -476,7 +476,7 @@ func TestMCPOnResponseDecoratesHeaders(t *testing.T) {
 		"jsonrpc": "2.0",
 		"id":      2,
 		"method":  "tools/call",
-		"params":  map[string]any{"name": "bookmark.advance", "arguments": map[string]any{}},
+		"params":  map[string]any{"name": "bookmark_advance", "arguments": map[string]any{}},
 	})
 	hsReq := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", bytes.NewReader(hsBody))
 	hsReq.Header.Set("Origin", origin)

@@ -141,6 +141,12 @@ export const MCP_SUBSCRIPTION_ID = "io.modelcontextprotocol/subscriptionId";
 
 export const MCP_UNKNOWN_TOOL = -32602;
 
+export const MCP_TOOL_NAME_PATTERN = "^[a-zA-Z0-9_-]{1,64}$";
+
+export const MCP_TOOL_NAME_MAX_LENGTH = 64;
+
+export const MCP_TOOL_NAME_TOO_LONG = "{id}: the MCP tool name {name} must have at most {maxLength} characters";
+
 export const MCP_HEADER_MISMATCH = -32020;
 
 export const MCP_NAMED_METHODS = ["tools/call", "events/stream", "events/poll", "events/subscribe", "events/unsubscribe"] as const;
