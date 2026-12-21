@@ -40,20 +40,14 @@ module cliAliasNames {
 
   pure def spaces(name: Text): int = name.foldl(0, (count, c) => if (c == " ") count + 1 else count)
 
-  pure def beforeSpace(name: Text): Text =
-    name.foldl({ word: [], done: false }, (state, c) =>
-      if (state.done or c == " ") { word: state.word, done: true } else { word: state.word.append(c), done: false }
-    ).word
-
   val acceptedAliasNamesAreSafe = {
-    val leading = beforeSpace(name)
     match checked {
       | Rejected(_) => true
       | Accepted(_) => and {
         name[0] != " ",
         name[name.length() - 1] != " ",
         spaces(name) <= (if (startsWithDoubleDash(name)) 0 else 1),
-        not(PROGRAM_FLAGS.includes(leading)),
+        not(PROGRAM_FLAGS.includes(name)),
         name != pathOf(ID),
       }
     }

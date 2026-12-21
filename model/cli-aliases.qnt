@@ -55,13 +55,9 @@ module cliAliases {
     if (startsWithDoubleDash(name)) isWord(withoutDashes(name))
     else wordsOf(name).length() <= 2 and wordsOf(name).foldl(true, (valid, word) => valid and isWord(word))
 
-  pure def leadingWord(name: Text): Text = if (startsWithDoubleDash(name)) name else wordsOf(name)[0]
-
   pure def pathOf(id: Text): Text = id.foldl([], (path, c) => path.append(if (c == ".") " " else c))
 
   pure def startsWithXDash(name: Text): bool = name.length() >= 2 and name[0] == "x" and name[1] == "-"
-
-  pure def isReserved(name: Text): bool = PROGRAM_FLAGS.includes(name)
 
   pure def entryOf(entries: List[Entry], id: Text): List[Entry] = entries.select(entry => entry.inTarget and entry.id == id)
 
@@ -127,9 +123,8 @@ module cliAliases {
 
   pure def checkAlias(capabilities: List[Entry], events: List[Entry], name: Text, value: AliasValue): Checked = {
     val paths = capabilities.select(entry => entry.inTarget).foldl([], (found, entry) => found.append(pathOf(entry.id)))
-    val leading = leadingWord(name)
     if (not(isAliasName(name))) Rejected(problem("badName", name, []))
-    else if (isReserved(leading)) Rejected(problem("reservedName", name, []))
+    else if (PROGRAM_FLAGS.includes(name)) Rejected(problem("reservedName", name, []))
     else if (paths.includes(name)) Rejected(problem("commandPath", name, []))
     else match value {
       | NotObject => Rejected(problem("badTarget", name, []))
@@ -290,7 +285,6 @@ module cliAliases {
     assert(not(isAliasName([" ", "a"]))),
     assert(not(isAliasName(["a", " "]))),
     assert(not(isAliasName(["-", "-", "a", " ", "b"]))),
-    assert(leadingWord(["i", "n", " ", "a"]) == ["i", "n"]),
     assert(pathOf(READ) == ["p", "r", "o", "b", "e", " ", "r", "e", "a", "d"]),
   }
 

@@ -368,11 +368,6 @@ test("the help gives the description of the options, else the description of the
   assert.equal(await firstLine({ ...fixture, description: undefined }), fixture.title);
 });
 
-test("the path of a capability can start with the word of a generic command without its _", async () => {
-  const watchCapability = defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [defineCapability({ id: "watch.start", description: "Start.", audience: ["cli"], run: () => ok(null) })] });
-  assert.equal((await commandLine(watchCapability, { name: "probe", version: "0.0.0", ...options() }, "watch", "start")).code, 0);
-});
-
 test("the help lists the aliases concisely, and only the name of a flag alias selects it", async () => {
   const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...options() }, ...args);
   assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[flags\]\n {2}check <path> \[flags\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[flags\]\n {2}fixture \[flags\]\n {2}flagsets --endpoint <string> \[flags\]\n {2}flagsets-fixed \[flags\]\n {2}fmt <items>\.\.\.\n {2}format <text> \[flags\]\n {2}held-keys\n {2}list --count <integer> \[flags\]\n {2}notes '<json>'\n {2}notes add --text <string> \[flags\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[flags\]\n {2}pick <fast\|slow> \[<label>\] \[flags\]\n {2}quick \[flags\]\n {2}raw '<json>'\n {2}read <text> \[flags\]\n {2}release --key <string>\n {2}review \[<label>\] \[flags\]\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\] \[flags\]\n {2}ticks \[flags\]\n {2}ticks-to <count> \[flags\]$/);

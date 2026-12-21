@@ -261,7 +261,7 @@ const usageErrorsOnStderr = (isSharedPrefix: (commandPath: readonly string[]) =>
 
 /**
  * `effect/cli` shows the help of a command that only contains other commands when it runs with no subcommand, as if the
- * help was asked for. Below the root, that run is a usage error: `_watch` with no event id, or a shared prefix alone.
+ * help was asked for.
  */
 function parentUsageError(commandPath: readonly string[]): { readonly message: string; readonly code: number } | undefined {
   const words = commandPath.slice(1);
