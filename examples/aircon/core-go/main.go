@@ -33,13 +33,14 @@ type changeSub struct {
 }
 
 type Unit struct {
-	status       *acidcat.Watch[catalog.Status]
-	online       *acidcat.Watch[acidcat.Availability]
-	firmware     string
-	adminToken   string
-	powerLimit   int
-	powerChanges *atomic.Int64
-	role         string
+	status        *acidcat.Watch[catalog.Status]
+	online        *acidcat.Watch[acidcat.Availability]
+	firmware      string
+	adminToken    string
+	hasAdminToken bool
+	powerLimit    int
+	powerChanges  *atomic.Int64
+	role          string
 
 	mu       *sync.Mutex
 	schedule *catalog.Schedule
@@ -67,9 +68,10 @@ func newUnit(files bool) *Unit {
 	}
 }
 
-func (u *Unit) withRequest(adminToken string, powerLimit int, role string) *Unit {
+func (u *Unit) withRequest(adminToken string, hasAdminToken bool, powerLimit int, role string) *Unit {
 	copied := *u
 	copied.adminToken = adminToken
+	copied.hasAdminToken = hasAdminToken
 	copied.powerLimit = powerLimit
 	copied.role = role
 	return &copied
@@ -172,7 +174,7 @@ func airconSkill() acidcat.Skill {
 
 func requireAdmin(purpose string) acidcat.Guard[*Unit] {
 	return func(u *Unit) *acidcat.CallFailure {
-		if u.adminToken == "" {
+		if !u.hasAdminToken {
 			return nil
 		}
 		if u.role == "" {
@@ -199,17 +201,24 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					opts.Attachments = &httpapi.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
 					opts.CapnpBindings = airconBindings()
 					var apiSurf *httpapi.Surface[*Unit]
-					adminToken := os.Getenv("AIRCON_ADMIN_TOKEN")
+					adminToken, hasAdminToken := os.LookupEnv("AIRCON_ADMIN_TOKEN")
 					powerLimit, _ := strconv.Atoi(os.Getenv("AIRCON_POWER_LIMIT"))
+					if in.Admin != nil {
+						adminToken = in.Admin.Token
+						hasAdminToken = true
+						if in.Admin.PowerLimit != nil {
+							powerLimit = int(*in.Admin.PowerLimit)
+						}
+					}
 					baseUnit := call.Context()
-					if adminToken != "" {
+					if hasAdminToken {
 						apiSurf = httpapi.WithRequestContext(call.Application(), func(r *http.Request) (*Unit, *remote.Refusal) {
 							auth := r.Header.Get("Authorization")
 							role := ""
 							if strings.HasPrefix(auth, "Bearer ") {
 								role = strings.TrimPrefix(auth, "Bearer ")
 							}
-							return baseUnit.withRequest(adminToken, powerLimit, role), nil
+							return baseUnit.withRequest(adminToken, true, powerLimit, role), nil
 						}, opts).AttachmentOwnerFromContext(func(u *Unit) string {
 							if u.role == u.adminToken {
 								return "admin"
@@ -240,7 +249,7 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 							Target:      "api",
 							Attachments: &capnpapi.AttachmentsOptions{Store: opts.Attachments.Store},
 							Authenticate: func(_ context.Context, auth capnpapi.AuthRequest) (*Unit, *capnpapi.AuthRefusal, error) {
-								return baseUnit.withRequest(adminToken, powerLimit, auth.BearerToken), nil, nil
+								return baseUnit.withRequest(adminToken, hasAdminToken, powerLimit, auth.BearerToken), nil, nil
 							},
 						})
 						var err error
@@ -520,7 +529,7 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 		Capability(
 			catalog.AirconPowerSet[*Unit]().Run(func(_ context.Context, in catalog.AirconPowerSetInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (acidcat.NoOutput, error) {
 				u := call.Context()
-				if u.adminToken != "" {
+				if u.hasAdminToken {
 					if u.powerLimit > 0 && int(u.powerChanges.Add(1)) > u.powerLimit {
 						return acidcat.NoOutput{}, acidcat.NewCallFailure(acidcat.KindRateLimited, "Power change rate limit exceeded.").WithRetryAfterSeconds(60)
 					}

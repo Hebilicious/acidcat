@@ -45,6 +45,14 @@ targets {
         ["page"] { capability = "fixture.document"; arguments { "text" } }
         ["read"] { capability = "fixture.read"; arguments { "text" } }
         ["pages"] { capability = "fixture.pages" }
+        ["flagsets"] { capability = "fixture.flagsets" }
+        ["flagsets-fixed"] { capability = "fixture.flagsets"; input { label = "fixed"; note = "fixed"; endpoint { address = "tcp://fixed" } } }
+      }
+      flagSets {
+        ["fixture.flagsets"] {
+          ["endpoint"] { primary = "address" }
+          ["webhook"] {}
+        }
       }
       default = "quick"
     }
@@ -121,6 +129,34 @@ local reading = new Dynamic {
   properties {
     text { type = "string"; contentMediaType = "text/plain" }
     data { type = "object" }
+  }
+}
+
+local flagsets = new Dynamic {
+  type = "object"
+  required { "endpoint" }
+  properties {
+    label { type = "string"; description = "Display label." }
+    note { type = "string"; contentMediaType = "text/plain"; description = "Plain-text note." }
+    endpoint {
+      type = "object"
+      title = "Endpoint"
+      required { "address" }
+      properties {
+        address { type = "string"; description = "Target endpoint address." }
+        mode { type = "string"; `enum` { "direct"; "gate" }; description = "Connection mode."; ["default"] = "direct" }
+      }
+    }
+    webhook {
+      type = "object"
+      required { "cert"; "key" }
+      properties {
+        cert { type = "string"; contentMediaType = "text/plain"; description = "Client certificate path." }
+        key { type = "string"; description = "Client key path." }
+        minTtlMs { type = "integer"; description = "Minimum lease duration in milliseconds." }
+        tags { type = "array"; items { type = "string" }; description = "Webhook tags." }
+      }
+    }
   }
 }
 
@@ -263,6 +299,12 @@ capabilities {
     audience { "cli" }
     input = flags
     output = flags
+  }
+  ["fixture.flagsets"] {
+    description = "Return the input. The endpoint and webhook properties are command-line flag sets."
+    audience { "cli" }
+    input = flagsets
+    output = flagsets
   }
   ["fixture.note"] {
     description = "Return the input. The input schema is a $ref with a description beside it."

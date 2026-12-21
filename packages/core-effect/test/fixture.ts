@@ -265,6 +265,22 @@ const Flags = Schema.Struct({
   steps: Schema.optionalKey(Schema.Array(Schema.Int).annotate({ description: "Step numbers.", default: [] })),
   tags: Schema.optionalKey(Schema.Array(Schema.String)),
 });
+const Flagsets = Schema.Struct({
+  label: Schema.optionalKey(Schema.String.annotate({ description: "Display label." })),
+  note: Schema.optionalKey(Schema.String.annotate({ contentMediaType: "text/plain", description: "Plain-text note." })),
+  endpoint: Schema.Struct({
+    address: Schema.String.annotate({ description: "Target endpoint address." }),
+    mode: Schema.optionalKey(Schema.Literals(["direct", "gate"]).annotate({ description: "Connection mode.", default: "direct" })),
+  }).annotate({ title: "Endpoint" }),
+  webhook: Schema.optionalKey(
+    Schema.Struct({
+      cert: Schema.String.annotate({ contentMediaType: "text/plain", description: "Client certificate path." }),
+      key: Schema.String.annotate({ description: "Client key path." }),
+      minTtlMs: Schema.optionalKey(Schema.Int.annotate({ description: "Minimum lease duration in milliseconds." })),
+      tags: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: "Webhook tags." })),
+    }),
+  ),
+});
 
 const Note = Schema.Struct({ text: Schema.String, loud: Schema.optionalKey(Schema.Boolean) }).annotate({ identifier: "Note" });
 const AttachmentHandle = Schema.String.annotate({ format: "acidcat-attachment" }).check(Schema.isMinLength(1), Schema.isMaxLength(128));
@@ -341,6 +357,14 @@ export const fixture = App.make({
             page: { capability: "fixture.document", arguments: ["text"] },
             read: { capability: "fixture.read", arguments: ["text"] },
             pages: { capability: "fixture.pages" },
+            flagsets: { capability: "fixture.flagsets" },
+            "flagsets-fixed": { capability: "fixture.flagsets", input: { label: "fixed", note: "fixed", endpoint: { address: "tcp://fixed" } } },
+          },
+          flagSets: {
+            "fixture.flagsets": {
+              endpoint: { primary: "address" },
+              webhook: {},
+            },
           },
           default: "quick",
         },
@@ -444,6 +468,14 @@ export const fixture = App.make({
       audience: ["cli"],
       input: Flags,
       output: Flags,
+      run: (input) => Effect.succeed(input),
+    }),
+    Capability.make({
+      id: "fixture.flagsets",
+      description: "Return the input. The endpoint and webhook properties are command-line flag sets.",
+      audience: ["cli"],
+      input: Flagsets,
+      output: Flagsets,
       run: (input) => Effect.succeed(input),
     }),
     Capability.make({

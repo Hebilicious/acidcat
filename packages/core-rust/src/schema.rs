@@ -87,8 +87,33 @@ fn without_null(property: &mut Value) {
             .filter(|each| **each != json!({ "type": "null" }))
             .cloned()
             .collect();
-        if rest.len() == 1 && object.len() == 1 {
-            *property = rest[0].clone();
+        if rest.len() == 1 {
+            if object.len() == 1 {
+                *property = rest[0].clone();
+            } else if let Some(inner) = rest[0].as_object()
+                && object.keys().all(|key| {
+                    key == "anyOf"
+                        || key.starts_with("x-")
+                        || matches!(
+                            key.as_str(),
+                            "title"
+                                | "description"
+                                | "default"
+                                | "examples"
+                                | "deprecated"
+                                | "readOnly"
+                                | "writeOnly"
+                                | "$comment"
+                        )
+                })
+            {
+                object.remove("anyOf");
+                for (key, value) in inner {
+                    object.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            } else {
+                object.insert("anyOf".into(), Value::Array(rest));
+            }
         } else {
             object.insert("anyOf".into(), Value::Array(rest));
         }

@@ -147,6 +147,7 @@ Open a session for one target with `session := acidcat.OpenSession(app, "app", c
 - `cli.RunCLIProcess(app, ctx, options, args)` returns the exit code and restores the prior `SIGINT` behavior when no interrupt happened.
 - `cli.RunCLI(app, ctx, options, args, io)` runs in memory for tests.
 - Add aliases with `app.CLIAliases("cli", cli.NewCLIAliases().Alias(...).AliasWith(...).AliasArguments(...).AliasDefault(...))`.
+- Flatten top-level object properties into command-line flags with `options.cli.flagSets` on the `cli` target ([flag sets](../../spec/surfaces/cli.md#flag-sets)). Each flag set renders its own `--help` section, checks required child flags before reading standard input, and reconstructs the nested object.
 - Declare output views on a capability with `.Views(map[string]acidcat.OutputView{"source": {Select: "/text", ContentMediaType: "text/plain"}})`. Set `options.cli.preferredViews` on the target to try views in order for each capability. Use `list` to see the choices, `--view source` to print the text, or `--json` to print the full value.
 - Enable human output with `cli.NewCLIOutput().DefaultForm(cli.OutputDefaultAuto).Values(...).Switch(...).Formats(formats)`. Register formatters with `cli.FormatCapability`, `cli.FormatFailure`, `cli.FormatFailureTag` (shared across capabilities by failure tag, with per-capability `FormatFailure` taking precedence) and `cli.FormatEvent`. Set `options.cli.flagCase` on the target to `"exact"` (default), `"kebab"`, or `"any"` to control CLI flag casing.
 

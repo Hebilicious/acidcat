@@ -79,7 +79,7 @@ fn the_help_lists_the_aliases() {
     let (_, help) = fixture_cli(&["--help"]);
     assert!(
         help.ends_with(
-            "\nAliases:\n  --hello\n  broken-ticks [flags]\n  check <path> [flags]\n  echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]\n  fixed-note [flags]\n  fixture [flags]\n  fmt <items>...\n  format <text> [flags]\n  held-keys\n  notes '<json>'\n  notes add --text <string> [flags]\n  notes loud --text <string>\n  page <text>\n  pages --count <integer> [flags]\n  pick <fast|slow> [<label>] [flags]\n  quick [flags]\n  raw '<json>'\n  read <text> [flags]\n  release --key <string>\n  review [<label>] [flags]\n  review record <text>\n  say --text <string>\n  shout hello\n  steps [<steps>...] [flags]\n  ticks [flags]\n  ticks-to <count> [flags]\n"
+            "\nAliases:\n  --hello\n  broken-ticks [flags]\n  check <path> [flags]\n  echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]\n  fixed-note [flags]\n  fixture [flags]\n  flagsets --endpoint <string> [flags]\n  flagsets-fixed [flags]\n  fmt <items>...\n  format <text> [flags]\n  held-keys\n  notes '<json>'\n  notes add --text <string> [flags]\n  notes loud --text <string>\n  page <text>\n  pages --count <integer> [flags]\n  pick <fast|slow> [<label>] [flags]\n  quick [flags]\n  raw '<json>'\n  read <text> [flags]\n  release --key <string>\n  review [<label>] [flags]\n  review record <text>\n  say --text <string>\n  shout hello\n  steps [<steps>...] [flags]\n  ticks [flags]\n  ticks-to <count> [flags]\n"
         ),
         "{help}"
     );

@@ -52,6 +52,19 @@
                 "mode": "slow"
               }
             },
+            "flagsets": {
+              "capability": "fixture.flagsets"
+            },
+            "flagsets-fixed": {
+              "capability": "fixture.flagsets",
+              "input": {
+                "endpoint": {
+                  "address": "tcp://fixed"
+                },
+                "label": "fixed",
+                "note": "fixed"
+              }
+            },
             "fmt": {
               "arguments": [
                 "items"
@@ -161,6 +174,14 @@
           },
           "default": "quick",
           "flagCase": "any",
+          "flagSets": {
+            "fixture.flagsets": {
+              "endpoint": {
+                "primary": "address"
+              },
+              "webhook": {}
+            }
+          },
           "preferredViews": {
             "fixture.format": [
               "source",
@@ -557,6 +578,148 @@
         },
         "required": [
           "mode"
+        ],
+        "type": "object"
+      }
+    },
+    "fixture.flagsets": {
+      "description": "Return the input. The endpoint and webhook properties are command-line flag sets.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "endpoint": {
+            "properties": {
+              "address": {
+                "description": "Target endpoint address.",
+                "type": "string"
+              },
+              "mode": {
+                "default": "direct",
+                "description": "Connection mode.",
+                "enum": [
+                  "direct",
+                  "gate"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "address"
+            ],
+            "title": "Endpoint",
+            "type": "object"
+          },
+          "label": {
+            "description": "Display label.",
+            "type": "string"
+          },
+          "note": {
+            "contentMediaType": "text/plain",
+            "description": "Plain-text note.",
+            "type": "string"
+          },
+          "webhook": {
+            "properties": {
+              "cert": {
+                "contentMediaType": "text/plain",
+                "description": "Client certificate path.",
+                "type": "string"
+              },
+              "key": {
+                "description": "Client key path.",
+                "type": "string"
+              },
+              "minTtlMs": {
+                "description": "Minimum lease duration in milliseconds.",
+                "type": "integer"
+              },
+              "tags": {
+                "description": "Webhook tags.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "cert",
+              "key"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "endpoint": {
+            "properties": {
+              "address": {
+                "description": "Target endpoint address.",
+                "type": "string"
+              },
+              "mode": {
+                "default": "direct",
+                "description": "Connection mode.",
+                "enum": [
+                  "direct",
+                  "gate"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "address"
+            ],
+            "title": "Endpoint",
+            "type": "object"
+          },
+          "label": {
+            "description": "Display label.",
+            "type": "string"
+          },
+          "note": {
+            "contentMediaType": "text/plain",
+            "description": "Plain-text note.",
+            "type": "string"
+          },
+          "webhook": {
+            "properties": {
+              "cert": {
+                "contentMediaType": "text/plain",
+                "description": "Client certificate path.",
+                "type": "string"
+              },
+              "key": {
+                "description": "Client key path.",
+                "type": "string"
+              },
+              "minTtlMs": {
+                "description": "Minimum lease duration in milliseconds.",
+                "type": "integer"
+              },
+              "tags": {
+                "description": "Webhook tags.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "cert",
+              "key"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "endpoint"
         ],
         "type": "object"
       }

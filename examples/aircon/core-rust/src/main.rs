@@ -169,110 +169,124 @@ fn serving(app: App<Unit>) -> App<Unit> {
         .capability(
             catalog::aircon_server_run::<Unit>()
                 .finish_after_cancel()
-                .run(|AirconServerRunInput { capnp, port }, call| async move {
-                    let store = Arc::new(MemoryAttachmentStore::new());
-                    let options = HttpOptions {
-                        target: "api".into(),
-                        base: "/api".into(),
-                        attachments: Some(HttpAttachments::new(store.clone())),
-                        capnp_bindings: Some(
-                            capnp::Bindings::parse(
-                                include_str!("../../catalog/aircon.bindings.json"),
-                                "api",
+                .run(
+                    |AirconServerRunInput { admin, capnp, port }, call| async move {
+                        let store = Arc::new(MemoryAttachmentStore::new());
+                        let options = HttpOptions {
+                            target: "api".into(),
+                            base: "/api".into(),
+                            attachments: Some(HttpAttachments::new(store.clone())),
+                            capnp_bindings: Some(
+                                capnp::Bindings::parse(
+                                    include_str!("../../catalog/aircon.bindings.json"),
+                                    "api",
+                                )
+                                .expect("valid aircon bindings"),
+                            ),
+                            ..HttpOptions::default()
+                        };
+                        let admin_token = admin
+                            .as_ref()
+                            .map(|a| a.token.clone())
+                            .or_else(|| std::env::var("AIRCON_ADMIN_TOKEN").ok());
+                        let power_limit = admin
+                            .as_ref()
+                            .and_then(|a| a.power_limit)
+                            .and_then(|v| usize::try_from(v).ok())
+                            .or_else(|| {
+                                std::env::var("AIRCON_POWER_LIMIT")
+                                    .ok()
+                                    .and_then(|v| v.parse::<usize>().ok())
+                            });
+                        let base_unit = call.context_arc();
+                        let for_request = move |role| {
+                            base_unit.for_request(admin_token.clone(), power_limit, role)
+                        };
+                        let api = {
+                            let for_request = for_request.clone();
+                            HttpSurface::with_request_context(
+                                call.application(),
+                                move |parts| {
+                                    let role = parts
+                                        .headers
+                                        .get("authorization")
+                                        .and_then(|v| v.to_str().ok())
+                                        .and_then(|v| v.strip_prefix("Bearer "))
+                                        .map(str::to_owned);
+                                    std::future::ready(Ok(for_request(role)))
+                                },
+                                options,
                             )
-                            .expect("valid aircon bindings"),
-                        ),
-                        ..HttpOptions::default()
-                    };
-                    let admin_token = std::env::var("AIRCON_ADMIN_TOKEN").ok();
-                    let power_limit = std::env::var("AIRCON_POWER_LIMIT")
-                        .ok()
-                        .and_then(|v| v.parse::<usize>().ok());
-                    let base_unit = call.context_arc();
-                    let for_request =
-                        move |role| base_unit.for_request(admin_token.clone(), power_limit, role);
-                    let api = {
-                        let for_request = for_request.clone();
-                        HttpSurface::with_request_context(
-                            call.application(),
-                            move |parts| {
-                                let role = parts
-                                    .headers
-                                    .get("authorization")
-                                    .and_then(|v| v.to_str().ok())
-                                    .and_then(|v| v.strip_prefix("Bearer "))
-                                    .map(str::to_owned);
-                                std::future::ready(Ok(for_request(role)))
-                            },
-                            options,
-                        )
-                    }
-                    .attachment_owner_from_context(|unit| {
-                        (unit.admin_token.is_some() && unit.admin_token == unit.role)
-                            .then(|| "admin".to_owned())
-                    })
-                    .on_response(|parts, status, _ctx, headers| {
-                        if let Some(id) = parts.headers.get("x-request-id") {
-                            headers.insert(HeaderName::from_static("x-request-id"), id.clone());
                         }
-                        if status == acid_cat_core::remote::StatusCode::UNAUTHORIZED {
-                            headers.insert(
-                                HeaderName::from_static("www-authenticate"),
-                                acid_cat_core::remote::HeaderValue::from_static(
-                                    "Bearer realm=\"aircon\"",
-                                ),
-                            );
-                        }
-                    });
-                    let listen = match std::env::var_os("AIRCON_SOCKET") {
-                        Some(socket) => Listen::UnixSocket(socket.into()),
-                        None => Listen::Address(
-                            ([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into(),
-                        ),
-                    };
-                    let routes = vec![("/api".into(), Arc::new(api) as _)];
-                    let rpc = if let Some(port) = capnp {
-                        let server = capnp::Server::new(
-                            call.application(),
-                            capnp::ServerOptions {
-                                authenticate: Some(Arc::new(move |auth| {
-                                    let role = (!auth.bearer_token.is_empty())
-                                        .then_some(auth.bearer_token);
-                                    Box::pin(std::future::ready(Ok(Arc::new(for_request(role)))))
-                                })),
-                                attachments: Some(capnp::AttachmentsOptions {
-                                    store: Some(store),
-                                    ..Default::default()
-                                }),
-                                ..Default::default()
-                            },
-                        );
-                        Some(
-                            capnp::serve(
-                                server,
-                                capnp::ServeOptions {
-                                    address: format!("127.0.0.1:{port}"),
+                        .attachment_owner_from_context(|unit| {
+                            (unit.admin_token.is_some() && unit.admin_token == unit.role)
+                                .then(|| "admin".to_owned())
+                        })
+                        .on_response(|parts, status, _ctx, headers| {
+                            if let Some(id) = parts.headers.get("x-request-id") {
+                                headers.insert(HeaderName::from_static("x-request-id"), id.clone());
+                            }
+                            if status == acid_cat_core::remote::StatusCode::UNAUTHORIZED {
+                                headers.insert(
+                                    HeaderName::from_static("www-authenticate"),
+                                    acid_cat_core::remote::HeaderValue::from_static(
+                                        "Bearer realm=\"aircon\"",
+                                    ),
+                                );
+                            }
+                        });
+                        let listen = match std::env::var_os("AIRCON_SOCKET") {
+                            Some(socket) => Listen::UnixSocket(socket.into()),
+                            None => Listen::Address(
+                                ([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into(),
+                            ),
+                        };
+                        let routes = vec![("/api".into(), Arc::new(api) as _)];
+                        let rpc = if let Some(port) = capnp {
+                            let server = capnp::Server::new(
+                                call.application(),
+                                capnp::ServerOptions {
+                                    authenticate: Some(Arc::new(move |auth| {
+                                        let role = (!auth.bearer_token.is_empty())
+                                            .then_some(auth.bearer_token);
+                                        Box::pin(std::future::ready(Ok(Arc::new(for_request(
+                                            role,
+                                        )))))
+                                    })),
+                                    attachments: Some(capnp::AttachmentsOptions {
+                                        store: Some(store),
+                                        ..Default::default()
+                                    }),
                                     ..Default::default()
                                 },
+                            );
+                            Some(
+                                capnp::serve(
+                                    server,
+                                    capnp::ServeOptions {
+                                        address: format!("127.0.0.1:{port}"),
+                                        ..Default::default()
+                                    },
+                                )
+                                .await?,
                             )
-                            .await?,
-                        )
-                    } else {
-                        None
-                    };
-                    let result =
-                        serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
-                            eprintln!("{url}/api");
-                            if let Some(rpc) = &rpc {
-                                eprintln!("capnp://{}", rpc.address);
-                            }
-                        })
-                        .await;
-                    if let Some(rpc) = rpc {
-                        rpc.close().await;
-                    }
-                    result
-                }),
+                        } else {
+                            None
+                        };
+                        let result =
+                            serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
+                                eprintln!("{url}/api");
+                                if let Some(rpc) = &rpc {
+                                    eprintln!("capnp://{}", rpc.address);
+                                }
+                            })
+                            .await;
+                        if let Some(rpc) = rpc {
+                            rpc.close().await;
+                        }
+                        result
+                    },
+                ),
         )
         .capability(catalog::aircon_mcp_serve::<Unit>().run(
             |AirconMcpServeInput { text_only }, call| async move {

@@ -517,6 +517,11 @@ targets: {
         "fan high": cliAlias(fanSet, { speed: "high" }),
         export: cliAliasArguments(statusExport, ["path"]),
       },
+      flagSets: {
+        "aircon.server.run": {
+          admin: { primary: "token" },
+        },
+      },
     },
   },
 },
@@ -532,6 +537,10 @@ node cli.ts export status.json  # same as: node cli.ts aircon status export --pa
 #### Named output views
 
 Give the capability a `views` map, for example `views: { source: { select: "/text", contentMediaType: "text/plain" } }`. The JSON Pointer `/text` selects the `text` property of the validated result. A text view writes the string as it is. An `application/json` view writes the selected value as JSON.
+
+#### Flag sets
+
+Set `cli: { flagSets: { "aircon.server.run": { admin: { primary: "token" } } } }` (or `options.cli.flagSets`) on the `cli` target to flatten top-level object properties into command-line flags as [flag sets](../../spec/surfaces/cli.md#flag-sets) define. Each flag set renders its own `--help` section, verifies required child flags before reading standard input (`-`), and reconstructs the nested object for the capability. `call <id> '<json>'` keeps nested JSON directly.
 
 Set `cli: { preferredViews: { "file.format": ["source"] } }` on the target to use the first available view in the list. An empty string is available. If no preferred view is available, the command writes the full result as JSON.
 

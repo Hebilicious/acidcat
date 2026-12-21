@@ -53,13 +53,15 @@ const httpCapnp = Capnp.httpCodec(Capnp.parseCapnpBindings(JSON.stringify(aircon
 const serverRun = Capability.make({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
-  run: ({ capnp, port }) =>
+  run: ({ admin, capnp, port }) =>
     Effect.gen(function* () {
+      const resolvedAdminToken = admin?.token ?? adminToken;
+      const resolvedPowerLimit = admin?.powerLimit ?? powerLimit;
       const application = yield* Session.Application;
       const unit = yield* Effect.serviceOption(Unit);
       const attachments = { store: Session.memoryAttachmentStore() };
-      const services = adminToken !== undefined && Option.isSome(unit)
-        ? Layer.merge(Layer.succeed(Unit, { ...unit.value, adminToken, powerLimit }), requestAuthLayer)
+      const services = resolvedAdminToken !== undefined && Option.isSome(unit)
+        ? Layer.merge(Layer.succeed(Unit, { ...unit.value, adminToken: resolvedAdminToken, powerLimit: resolvedPowerLimit }), requestAuthLayer)
         : undefined;
       const rpc = capnp === undefined ? undefined : yield* NodeCapnp.serve(application, services ?? Layer.empty, {
         target: "api",
@@ -77,7 +79,7 @@ const serverRun = Capability.make({
                 base: "/api",
                 capnp: httpCapnp,
                 services: "per-request",
-                attachments: { ...attachments, owner: requestPrincipal(adminToken) },
+                attachments: { ...attachments, owner: requestPrincipal(resolvedAdminToken) },
                 onResponse: ({ request, status, headers }) =>
                   Effect.sync(() => {
                     const requestId = request.headers.get("X-Request-Id");

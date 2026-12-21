@@ -63,6 +63,7 @@ pub struct TargetSpec {
     pub description: Option<String>,
     pub mcp_skills: Vec<String>,
     pub cli_aliases: Vec<CliAliasSpec>,
+    pub cli_flag_sets: Vec<CliFlagSetSpec>,
     pub cli_default: Option<String>,
 }
 
@@ -74,9 +75,17 @@ impl TargetSpec {
             description: None,
             mcp_skills: vec![],
             cli_aliases: vec![],
+            cli_flag_sets: vec![],
             cli_default: None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliFlagSetSpec {
+    pub target_id: String,
+    pub property: String,
+    pub primary: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,6 +166,7 @@ pub fn catalog_size(spec: &CatalogSpec) -> u64 {
             + opt_str(&t.description)
             + t.mcp_skills.len() as u64 * 2
             + t.cli_aliases.len() as u64 * 4
+            + t.cli_flag_sets.len() as u64 * 4
             + u64::from(t.cli_default.is_some());
     }
     for ty in &spec.types {
@@ -226,6 +236,10 @@ pub fn is_valid_catalog_spec(spec: &CatalogSpec) -> bool {
                 let ids = if alias.is_event { &ev_ids } else { &cap_ids };
                 ids.contains(alias.target_id.as_str())
             })
+            && target
+                .cli_flag_sets
+                .iter()
+                .all(|fs| cap_ids.contains(fs.target_id.as_str()))
             && target
                 .cli_default
                 .as_ref()
@@ -342,6 +356,21 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
             } else {
                 json!({ "maximum": 10, "minimum": 1, "type": "integer" })
             },
+        );
+    }
+    let has_tls_flag_set = g.bool_with(0.45);
+    if has_tls_flag_set {
+        mode_props.insert(
+            "tls".into(),
+            json!({
+                "properties": {
+                    "cert": { "type": "string" },
+                    "key": { "type": "string" }
+                },
+                "required": ["cert"],
+                "title": "TLS",
+                "type": "object"
+            }),
         );
     }
     let failures = if g.bool_with(0.7) {
@@ -479,6 +508,13 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
                 cli_target.cli_default = Some("cool".into());
             }
         }
+        if cap_in_cli("device.mode.set") && has_tls_flag_set && g.bool_with(0.75) {
+            cli_target.cli_flag_sets.push(CliFlagSetSpec {
+                target_id: "device.mode.set".into(),
+                property: "tls".into(),
+                primary: g.bool_with(0.5).then(|| "cert".into()),
+            });
+        }
         if cap_in_cli("device.status") && g.bool_with(0.5) {
             cli_target
                 .cli_aliases
@@ -528,6 +564,7 @@ fn prune_target_aliases(target: &mut TargetSpec, removed_id: Option<(&str, bool)
         target
             .cli_aliases
             .retain(|a| !(a.is_event == is_event && a.target_id == id));
+        target.cli_flag_sets.retain(|fs| fs.target_id != id);
     }
     if let Some(def) = &target.cli_default
         && !target.cli_aliases.iter().any(|a| &a.name == def)
@@ -588,6 +625,11 @@ fn shrink_catalog_spec(
             try_mut(&|s| {
                 s.targets[i].cli_aliases.pop();
                 prune_target_aliases(&mut s.targets[i], None);
+            })?;
+        }
+        if !spec.targets[i].cli_flag_sets.is_empty() {
+            try_mut(&|s| {
+                s.targets[i].cli_flag_sets.pop();
             })?;
         }
         if !spec.targets[i].mcp_skills.is_empty() {
@@ -674,7 +716,7 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
             if !t.mcp_skills.is_empty() {
                 options.insert("mcp".into(), json!({ "skills": t.mcp_skills }));
             }
-            if !t.cli_aliases.is_empty() || t.cli_default.is_some() {
+            if !t.cli_aliases.is_empty() || !t.cli_flag_sets.is_empty() || t.cli_default.is_some() {
                 let mut cli = Map::new();
                 if !t.cli_aliases.is_empty() {
                     let aliases = t
@@ -698,6 +740,22 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
                         })
                         .collect();
                     cli.insert("aliases".into(), Value::Object(aliases));
+                }
+                if !t.cli_flag_sets.is_empty() {
+                    let mut by_id: Map<String, Value> = Map::new();
+                    for fs in &t.cli_flag_sets {
+                        let entry = by_id
+                            .entry(fs.target_id.clone())
+                            .or_insert_with(|| Value::Object(Map::new()));
+                        if let Some(props) = entry.as_object_mut() {
+                            let mut def = Map::new();
+                            if let Some(primary) = &fs.primary {
+                                def.insert("primary".into(), json!(primary));
+                            }
+                            props.insert(fs.property.clone(), Value::Object(def));
+                        }
+                    }
+                    cli.insert("flagSets".into(), Value::Object(by_id));
                 }
                 insert_opt(
                     &mut cli,
@@ -1081,6 +1139,32 @@ fn render_pkl_source(wire: &Value) -> String {
                                     "          arguments {{ {} }}",
                                     pkl_str_listing(alias_val, "arguments")
                                 ));
+                            }
+                            lines.push("        }".into());
+                        }
+                        lines.push("      }".into());
+                    }
+                    if let Some(flag_sets) = cli.get("flagSets").and_then(Value::as_object) {
+                        lines.push("      flagSets {".into());
+                        for (cap_id, props) in flag_sets {
+                            lines.push(format!("        [{}] {{", pkl_string(cap_id)));
+                            if let Some(props) = props.as_object() {
+                                for (prop_name, def) in props {
+                                    if let Some(primary) =
+                                        def.get("primary").and_then(Value::as_str)
+                                    {
+                                        lines.push(format!(
+                                            "          [{}] {{ primary = {} }}",
+                                            pkl_string(prop_name),
+                                            pkl_string(primary)
+                                        ));
+                                    } else {
+                                        lines.push(format!(
+                                            "          [{}] {{}}",
+                                            pkl_string(prop_name)
+                                        ));
+                                    }
+                                }
                             }
                             lines.push("        }".into());
                         }

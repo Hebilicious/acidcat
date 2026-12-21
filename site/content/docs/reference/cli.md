@@ -40,7 +40,7 @@ Declare `scopes` in the catalog. Set `access` on each capability and event to `"
 
 ## check
 
-Tests catalogs against the JSON Schema of catalogs, and against the [catalog rules](/spec/conformance/#catalog) that the schema cannot express. It also checks each alias in `options.cli` against the [alias rules](/spec/surfaces/cli/#aliases), its [positional arguments](/spec/surfaces/cli/#positional-arguments) included.
+Tests catalogs against the JSON Schema of catalogs, and against the [catalog rules](/spec/conformance/#catalog) that the schema cannot express. It also checks each alias and [flag set](/spec/surfaces/cli/#flag-sets) in `options.cli` against the [alias rules](/spec/surfaces/cli/#aliases) (its [positional arguments](/spec/surfaces/cli/#positional-arguments) included) and flag-set rules.
 
 ```sh
 acid-cat check --strict aircon.acidcat.json

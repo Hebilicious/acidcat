@@ -46,9 +46,21 @@ export interface Serving {
   readonly interrupt: () => Promise<number | null>;
 }
 
-export async function startServer(context: TestContext, program: readonly [string, ...string[]], { capnp, ...options }: SpawnOptions & { capnp?: number } = {}): Promise<Serving> {
+export async function startServer(
+  context: TestContext,
+  program: readonly [string, ...string[]],
+  { capnp, admin, ...options }: SpawnOptions & { capnp?: number; admin?: { readonly token: string; readonly powerLimit?: number } } = {},
+): Promise<Serving> {
   const [command, ...args] = program;
-  const server = spawn(command, [...args, "serve", ...(capnp === undefined ? [] : ["--capnp", String(capnp)])], { ...options, stdio: ["ignore", "ignore", "pipe"] });
+  const adminArgs =
+    admin === undefined
+      ? []
+      : ["--admin", admin.token, ...(admin.powerLimit === undefined ? [] : ["--admin-powerLimit", String(admin.powerLimit)])];
+  const server = spawn(
+    command,
+    [...args, "serve", ...adminArgs, ...(capnp === undefined ? [] : ["--capnp", String(capnp)])],
+    { ...options, stdio: ["ignore", "ignore", "pipe"] },
+  );
   const exited = new Promise<number | null>((resolve) => server.on("close", resolve));
   const [url, rpc] = await firstLines(server, server.stderr, context, capnp === undefined ? 1 : 2);
   assert.ok(url);
@@ -230,7 +242,7 @@ export async function assertMixedVisibilityHttpSurface(send: (request: Request) 
 }
 
 export async function assertMixedVisibilityAuthAndRateLimit(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
-  const server = await startServer(context, program, { capnp: 0, env: { ...process.env, AIRCON_ADMIN_TOKEN: "admin-secret", AIRCON_POWER_LIMIT: "1" } });
+  const server = await startServer(context, program, { capnp: 0, admin: { token: "admin-secret", powerLimit: 1 } });
   const base = server.url.replace(/\/api$/, "");
   await assertMixedVisibilityHttpSurface((request) => {
     const url = new URL(request.url);
@@ -309,15 +321,26 @@ export async function assertAttachments(context: TestContext, program: readonly 
   assert.equal(await server.interrupt(), 0);
 }
 
-const SERVE_HELP = "Usage: aircon serve [flags]\n\nServe the unit to the command lines of other machines, until the program stops.\n\nFlags:\n  [--capnp <integer>]\n  [--port <integer>]\n";
+const SERVE_HELP = [
+  "Usage: aircon serve [flags]",
+  "Serve the unit to the command lines of other machines, until the program stops.",
+  "Flags:\n  [--capnp <integer>]\n  [--port <integer>]",
+  "Admin (requires --admin when set):\n  [--admin <string>]\n      Bearer token required for admin capabilities.\n  [--admin-powerLimit <integer>]\n      Maximum power changes per session.",
+].join("\n\n") + "\n";
 
 export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
   const aircon = (env: NodeJS.ProcessEnv, ...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], env);
   assert.deepEqual(await aircon(process.env, "serve", "--help"), { code: 0, stdout: SERVE_HELP, stderr: "" });
   const port = await aircon(process.env, "serve", "--port", "nope");
   assert.deepEqual([port.code, port.stdout], [3, ""]);
+  const missingAdmin = await aircon(process.env, "serve", "--admin-powerLimit", "1");
+  assert.deepEqual([missingAdmin.code, missingAdmin.stdout], [3, ""]);
+  assert.match(missingAdmin.stderr, /(?:^|[^A-Za-z0-9-])--admin(?![A-Za-z0-9-])/u);
   const listed: unknown = JSON.parse((await aircon(process.env, "list")).stdout);
-  assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), { usage: "aircon aircon server run [--capnp <integer>] [--port <integer>]", aliases: ["aircon serve [--capnp <integer>] [--port <integer>]"] });
+  assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), {
+    usage: "aircon aircon server run [--admin <string>] [--admin-powerLimit <integer>] [--capnp <integer>] [--port <integer>]",
+    aliases: ["aircon serve [--admin <string>] [--admin-powerLimit <integer>] [--capnp <integer>] [--port <integer>]"],
+  });
   assert.partialDeepStrictEqual(withId(listed, "aircon.mcp.serve"), { usage: "aircon aircon mcp serve [--textOnly]", aliases: ["aircon mcp [--textOnly]"] });
 
   const server = await startServer(context, program);

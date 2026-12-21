@@ -41,7 +41,9 @@ func airconCatalog() *catalog.Catalog {
 				"export report": schema{"capability": "aircon.status.report"},
 				"restore":       schema{"capability": "aircon.status.restore"},
 				"readings":      schema{"capability": "aircon.readings.list"},
-			}, "default": "status", "preferredViews": schema{"aircon.status.report": []string{"source"}}},
+			}, "default": "status", "flagSets": schema{
+				"aircon.server.run": schema{"admin": schema{"primary": "token"}},
+			}, "preferredViews": schema{"aircon.status.report": []string{"source"}}},
 		}}).
 		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}, Options: schema{"mcp": schema{"skills": []string{"aircon"}}}}).
 		Target("api", catalog.Target{Description: "Home-automation systems and scripts.", Surfaces: []string{"http", "capnp"}})
@@ -248,7 +250,22 @@ func airconCatalog() *catalog.Catalog {
 			Description: "Serve the unit to the command lines of other machines, until the program stops.",
 			Audience:    []string{"cli"},
 			Access:      "public",
-			Input:       schema{"type": "object", "properties": schema{"capnp": listenPort, "port": listenPort}},
+			Input: schema{
+				"type": "object",
+				"properties": schema{
+					"admin": schema{
+						"type":     "object",
+						"title":    "Admin",
+						"required": []any{"token"},
+						"properties": schema{
+							"token":      schema{"type": "string", "description": "Bearer token required for admin capabilities."},
+							"powerLimit": schema{"type": "integer", "minimum": 1, "description": "Maximum power changes per session."},
+						},
+					},
+					"capnp": listenPort,
+					"port":  listenPort,
+				},
+			},
 		}).
 		Capability("aircon.mcp.serve", catalog.Capability{
 			Description: "Serve the unit to one agent through standard input and output.",

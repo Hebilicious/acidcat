@@ -782,31 +782,49 @@ function checkAirconScheduleSetInput(value: unknown, path: Path, issues: Issues)
 }
 export const AirconScheduleSetInput = standard(checkAirconScheduleSetInput, { "properties":{"days":{"items":{"$ref":"#/$defs/Day"},"type":"array"},"hours":{"items":{"maximum":23,"minimum":0,"type":"integer"},"type":"array"}},"required":["days"],"type":"object", $defs: { "Day": $def_Day } });
 
-export type AirconServerRunInput = { readonly "capnp"?: number; readonly "port"?: number };
+export type AirconServerRunInput = { readonly "admin"?: { readonly "powerLimit"?: number; readonly "token": string }; readonly "capnp"?: number; readonly "port"?: number };
 function checkAirconServerRunInput(value: unknown, path: Path, issues: Issues): value is AirconServerRunInput {
   const count = issues.length;
   if (!isJsonObject(value)) report(issues, path, "must be an object");
   if (isJsonObject(value)) {
+    if (Object.hasOwn(value, "admin")) {
+      const value1 = value["admin"];
+      if (!isJsonObject(value1)) report(issues, [...path, "admin"], "must be an object");
+      if (isJsonObject(value1)) {
+        if (!Object.hasOwn(value1, "token")) report(issues, [...path, "admin"], "must have the property \"token\"");
+        if (Object.hasOwn(value1, "powerLimit")) {
+          const value2 = value1["powerLimit"];
+          if (!Number.isInteger(value2)) report(issues, [...path, "admin", "powerLimit"], "must be an integer");
+          if (typeof value2 === "number") {
+            if (value2 < 1) report(issues, [...path, "admin", "powerLimit"], "must be at least 1");
+          }
+        }
+        if (Object.hasOwn(value1, "token")) {
+          const value3 = value1["token"];
+          if (!(typeof value3 === "string")) report(issues, [...path, "admin", "token"], "must be a string");
+        }
+      }
+    }
     if (Object.hasOwn(value, "capnp")) {
-      const value1 = value["capnp"];
-      if (!Number.isInteger(value1)) report(issues, [...path, "capnp"], "must be an integer");
-      if (typeof value1 === "number") {
-        if (value1 < 0) report(issues, [...path, "capnp"], "must be at least 0");
-        if (value1 > 65535) report(issues, [...path, "capnp"], "must be at most 65535");
+      const value4 = value["capnp"];
+      if (!Number.isInteger(value4)) report(issues, [...path, "capnp"], "must be an integer");
+      if (typeof value4 === "number") {
+        if (value4 < 0) report(issues, [...path, "capnp"], "must be at least 0");
+        if (value4 > 65535) report(issues, [...path, "capnp"], "must be at most 65535");
       }
     }
     if (Object.hasOwn(value, "port")) {
-      const value2 = value["port"];
-      if (!Number.isInteger(value2)) report(issues, [...path, "port"], "must be an integer");
-      if (typeof value2 === "number") {
-        if (value2 < 0) report(issues, [...path, "port"], "must be at least 0");
-        if (value2 > 65535) report(issues, [...path, "port"], "must be at most 65535");
+      const value5 = value["port"];
+      if (!Number.isInteger(value5)) report(issues, [...path, "port"], "must be an integer");
+      if (typeof value5 === "number") {
+        if (value5 < 0) report(issues, [...path, "port"], "must be at least 0");
+        if (value5 > 65535) report(issues, [...path, "port"], "must be at most 65535");
       }
     }
   }
   return issues.length === count;
 }
-export const AirconServerRunInput = standard(checkAirconServerRunInput, {"properties":{"capnp":{"maximum":65535,"minimum":0,"type":"integer"},"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object"});
+export const AirconServerRunInput = standard(checkAirconServerRunInput, {"properties":{"admin":{"properties":{"powerLimit":{"description":"Maximum power changes per session.","minimum":1,"type":"integer"},"token":{"description":"Bearer token required for admin capabilities.","type":"string"}},"required":["token"],"title":"Admin","type":"object"},"capnp":{"maximum":65535,"minimum":0,"type":"integer"},"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object"});
 
 export type AirconStatusExportInput = { readonly "path": string };
 function checkAirconStatusExportInput(value: unknown, path: Path, issues: Issues): value is AirconStatusExportInput {
@@ -1188,6 +1206,13 @@ export const application = {
             }
           },
           "default": "status",
+          "flagSets": {
+            "aircon.server.run": {
+              "admin": {
+                "primary": "token"
+              }
+            }
+          },
           "preferredViews": {
             "aircon.status.report": [
               "source"

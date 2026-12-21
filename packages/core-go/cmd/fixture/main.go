@@ -572,6 +572,25 @@ type flagsPayload struct {
 	Tags    []string       `json:"tags,omitzero"`
 }
 
+type flagsetsEndpoint struct {
+	Address string  `json:"address"`
+	Mode    *string `json:"mode,omitempty"`
+}
+
+type flagsetsWebhook struct {
+	Cert     string   `json:"cert"`
+	Key      string   `json:"key"`
+	MinTTLMs *int64   `json:"minTtlMs,omitempty"`
+	Tags     []string `json:"tags,omitzero"`
+}
+
+type flagsetsPayload struct {
+	Label    *string          `json:"label,omitempty"`
+	Note     *string          `json:"note,omitempty"`
+	Endpoint flagsetsEndpoint `json:"endpoint"`
+	Webhook  *flagsetsWebhook `json:"webhook,omitempty"`
+}
+
 type notePayload struct {
 	Text string `json:"text"`
 	Loud *bool  `json:"loud,omitempty"`
@@ -730,32 +749,40 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 			Options: map[string]any{
 				"cli": map[string]any{
 					"aliases": map[string]any{
-						"check":         map[string]any{"capability": "fixture.check", "arguments": []any{"path"}},
-						"say":           map[string]any{"capability": "fixture.echo"},
-						"raw":           map[string]any{"capability": "fixture.raw"},
-						"release":       map[string]any{"capability": "fixture.release"},
-						"held-keys":     map[string]any{"capability": "fixture.held"},
-						"--hello":       map[string]any{"capability": "fixture.echo", "input": map[string]any{"text": "hello"}},
-						"quick":         map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}},
-						"fixture":       map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "slow"}},
-						"fixed-note":    map[string]any{"capability": "fixture.note", "input": map[string]any{"text": "fixed"}},
-						"ticks":         map[string]any{"event": "fixture.ticks", "input": map[string]any{"count": 2}},
-						"broken-ticks":  map[string]any{"event": "fixture.broken"},
-						"echoes":        map[string]any{"event": "fixture.echoes"},
-						"notes":         map[string]any{"capability": "fixture.raw"},
-						"notes add":     map[string]any{"capability": "fixture.note"},
-						"notes loud":    map[string]any{"capability": "fixture.note", "input": map[string]any{"loud": true}},
-						"shout hello":   map[string]any{"capability": "fixture.echo", "input": map[string]any{"text": "HELLO"}},
-						"pick":          map[string]any{"capability": "fixture.flags", "arguments": []any{"mode", "label"}},
-						"steps":         map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"steps"}},
-						"review":        map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"label"}},
-						"review record": map[string]any{"capability": "fixture.echo", "arguments": []any{"text"}},
-						"format":        map[string]any{"capability": "fixture.format", "arguments": []any{"text"}},
-						"fmt":           map[string]any{"capability": "fixture.repeat", "arguments": []any{"items"}},
-						"ticks-to":      map[string]any{"event": "fixture.ticks", "arguments": []any{"count"}},
-						"page":          map[string]any{"capability": "fixture.document", "arguments": []any{"text"}},
-						"read":          map[string]any{"capability": "fixture.read", "arguments": []any{"text"}},
-						"pages":         map[string]any{"capability": "fixture.pages"},
+						"check":          map[string]any{"capability": "fixture.check", "arguments": []any{"path"}},
+						"say":            map[string]any{"capability": "fixture.echo"},
+						"raw":            map[string]any{"capability": "fixture.raw"},
+						"release":        map[string]any{"capability": "fixture.release"},
+						"held-keys":      map[string]any{"capability": "fixture.held"},
+						"--hello":        map[string]any{"capability": "fixture.echo", "input": map[string]any{"text": "hello"}},
+						"quick":          map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}},
+						"fixture":        map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "slow"}},
+						"fixed-note":     map[string]any{"capability": "fixture.note", "input": map[string]any{"text": "fixed"}},
+						"ticks":          map[string]any{"event": "fixture.ticks", "input": map[string]any{"count": 2}},
+						"broken-ticks":   map[string]any{"event": "fixture.broken"},
+						"echoes":         map[string]any{"event": "fixture.echoes"},
+						"notes":          map[string]any{"capability": "fixture.raw"},
+						"notes add":      map[string]any{"capability": "fixture.note"},
+						"notes loud":     map[string]any{"capability": "fixture.note", "input": map[string]any{"loud": true}},
+						"shout hello":    map[string]any{"capability": "fixture.echo", "input": map[string]any{"text": "HELLO"}},
+						"pick":           map[string]any{"capability": "fixture.flags", "arguments": []any{"mode", "label"}},
+						"steps":          map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"steps"}},
+						"review":         map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"label"}},
+						"review record":  map[string]any{"capability": "fixture.echo", "arguments": []any{"text"}},
+						"format":         map[string]any{"capability": "fixture.format", "arguments": []any{"text"}},
+						"fmt":            map[string]any{"capability": "fixture.repeat", "arguments": []any{"items"}},
+						"ticks-to":       map[string]any{"event": "fixture.ticks", "arguments": []any{"count"}},
+						"page":           map[string]any{"capability": "fixture.document", "arguments": []any{"text"}},
+						"read":           map[string]any{"capability": "fixture.read", "arguments": []any{"text"}},
+						"pages":          map[string]any{"capability": "fixture.pages"},
+						"flagsets":       map[string]any{"capability": "fixture.flagsets"},
+						"flagsets-fixed": map[string]any{"capability": "fixture.flagsets", "input": map[string]any{"label": "fixed", "note": "fixed", "endpoint": map[string]any{"address": "tcp://fixed"}}},
+					},
+					"flagSets": map[string]any{
+						"fixture.flagsets": map[string]any{
+							"endpoint": map[string]any{"primary": "address"},
+							"webhook":  map[string]any{},
+						},
 					},
 					"flagCase":       "any",
 					"preferredViews": map[string]any{"fixture.format": []string{"source", "quoted"}},
@@ -972,6 +999,68 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					},
 				}).
 				Run(func(_ context.Context, in flagsPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (flagsPayload, error) {
+					return in, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, flagsetsPayload, flagsetsPayload, acidcat.NoFailure](
+				"fixture.flagsets", "Return the input. The endpoint and webhook properties are command-line flag sets.",
+			).Audience("cli").
+				InputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"endpoint"},
+					"properties": map[string]any{
+						"label": map[string]any{"type": "string", "description": "Display label."},
+						"note":  map[string]any{"type": "string", "contentMediaType": "text/plain", "description": "Plain-text note."},
+						"endpoint": map[string]any{
+							"type":     "object",
+							"title":    "Endpoint",
+							"required": []any{"address"},
+							"properties": map[string]any{
+								"address": map[string]any{"type": "string", "description": "Target endpoint address."},
+								"mode":    map[string]any{"type": "string", "enum": []any{"direct", "gate"}, "description": "Connection mode.", "default": "direct"},
+							},
+						},
+						"webhook": map[string]any{
+							"type":     "object",
+							"required": []any{"cert", "key"},
+							"properties": map[string]any{
+								"cert":     map[string]any{"type": "string", "contentMediaType": "text/plain", "description": "Client certificate path."},
+								"key":      map[string]any{"type": "string", "description": "Client key path."},
+								"minTtlMs": map[string]any{"type": "integer", "description": "Minimum lease duration in milliseconds."},
+								"tags":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Webhook tags."},
+							},
+						},
+					},
+				}).
+				OutputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"endpoint"},
+					"properties": map[string]any{
+						"label": map[string]any{"type": "string", "description": "Display label."},
+						"note":  map[string]any{"type": "string", "contentMediaType": "text/plain", "description": "Plain-text note."},
+						"endpoint": map[string]any{
+							"type":     "object",
+							"title":    "Endpoint",
+							"required": []any{"address"},
+							"properties": map[string]any{
+								"address": map[string]any{"type": "string", "description": "Target endpoint address."},
+								"mode":    map[string]any{"type": "string", "enum": []any{"direct", "gate"}, "description": "Connection mode.", "default": "direct"},
+							},
+						},
+						"webhook": map[string]any{
+							"type":     "object",
+							"required": []any{"cert", "key"},
+							"properties": map[string]any{
+								"cert":     map[string]any{"type": "string", "contentMediaType": "text/plain", "description": "Client certificate path."},
+								"key":      map[string]any{"type": "string", "description": "Client key path."},
+								"minTtlMs": map[string]any{"type": "integer", "description": "Minimum lease duration in milliseconds."},
+								"tags":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Webhook tags."},
+							},
+						},
+					},
+				}).
+				Run(func(_ context.Context, in flagsetsPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (flagsetsPayload, error) {
 					return in, nil
 				}),
 		)).

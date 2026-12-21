@@ -13,11 +13,11 @@ use acid_cat_core::{
 use catalog::{
     FailureAttachmentUnavailable, FailureRefused, FixtureAttachmentInspectInput,
     FixtureAttachmentInspectOutput, FixtureAttachmentProduceInput, FixtureAttachmentProduceOutput,
-    FixtureBrokenPayload, FixtureEchoOutput, FixtureFlagsOutput, FixtureGuardInput,
-    FixtureGuardInputKind, FixtureGuardedInput, FixtureGuardedInputKind, FixtureHeldOutput,
-    FixtureHoldInput, FixtureHoldOutput, FixturePagesInput, FixturePagesInputWhereItem,
-    FixturePagesInputWhereItemParity, FixturePagesInputWhereItemTags, FixturePagesOutput,
-    FixturePagesOutputItemsItem, FixturePagesOutputItemsItemParity,
+    FixtureBrokenPayload, FixtureEchoOutput, FixtureFlagsOutput, FixtureFlagsetsOutput,
+    FixtureGuardInput, FixtureGuardInputKind, FixtureGuardedInput, FixtureGuardedInputKind,
+    FixtureHeldOutput, FixtureHoldInput, FixtureHoldOutput, FixturePagesInput,
+    FixturePagesInputWhereItem, FixturePagesInputWhereItemParity, FixturePagesInputWhereItemTags,
+    FixturePagesOutput, FixturePagesOutputItemsItem, FixturePagesOutputItemsItemParity,
     FixturePagesOutputItemsItemTagsItem, FixtureReadOutput, FixtureReleaseInput,
     FixtureRepeatOutput, FixtureSignalInput, FixtureSignalOutput, FixtureStartsOutput,
     FixtureSwitchSetInput, FixtureSwitchSetState, FixtureTicksInput, FixtureTicksPayload,
@@ -230,6 +230,15 @@ async fn main() {
                 let output: FixtureFlagsOutput =
                     serde_json::from_value(serde_json::to_value(input).expect("flags serialize"))
                         .expect("flags convert");
+                Ok(output)
+            }),
+        )
+        .capability(
+            catalog::fixture_flagsets::<State>().run(|input, _| async move {
+                let output: FixtureFlagsetsOutput = serde_json::from_value(
+                    serde_json::to_value(input).expect("flagsets serialize"),
+                )
+                .expect("flagsets convert");
                 Ok(output)
             }),
         )

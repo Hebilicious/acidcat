@@ -27,6 +27,7 @@ const USAGES: { readonly [id: string]: string } = {
   "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
   "fixture.flags": "fixture flags --mode <fast|slow> [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
+  "fixture.flagsets": "fixture flagsets --endpoint <string> [--endpoint-mode <direct|gate>] [--label <string>] [--note <document>] [--webhook-cert <document>] [--webhook-key <string>] [--webhook-min-ttl-ms <integer>] [--webhook-tags <string>...]",
   "fixture.guard": "fixture guard --kind <unauthenticated|forbidden|rate-limited> [--retry-after-seconds <integer>]",
   "fixture.held": "fixture held",
   "fixture.hold": "fixture hold --key <string> [--marker <string>]",
@@ -64,6 +65,10 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
     "review [<label>] [--count <integer>] [--extra <json>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
     "steps [<steps>...] [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--tags <string>...] [--verbose]",
   ],
+  "fixture.flagsets": [
+    "flagsets --endpoint <string> [--endpoint-mode <direct|gate>] [--label <string>] [--note <document>] [--webhook-cert <document>] [--webhook-key <string>] [--webhook-min-ttl-ms <integer>] [--webhook-tags <string>...]",
+    "flagsets-fixed [--webhook-cert <document>] [--webhook-key <string>] [--webhook-min-ttl-ms <integer>] [--webhook-tags <string>...]",
+  ],
   "fixture.held": ["held-keys"],
   "fixture.pages": ["pages --count <integer> [--cursor <string>] [--limit <integer>] [--where <filter>...]"],
   "fixture.note": ["fixed-note [--loud]", "notes add --text <string> [--loud]", "notes loud --text <string>"],
@@ -84,6 +89,7 @@ const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
 
 const ALIASES = `${RULE}#aliases`;
 const DOCUMENTS = `${RULE}#documents`;
+const FLAG_SETS = `${RULE}#flag-sets`;
 const PAGES = `${RULE}#pages`;
 const FILTERS = `${RULE}#filters`;
 const FILTER_LIST = "Filters (--where <field>=<value>,... or <field>!=<value>,...):\n  n=<integer>\n  note=<string>\n  parity=<even|odd>\n  tags=<three|five>";
@@ -277,6 +283,19 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const first = await call(signal, "call", "fixture.format", JSON.stringify({ text: "\t", path: "file" }), "--view", "first");
       expectEqual(first.code, 0, first.stderr);
       expectEqual(first.stdout, "file", "array element");
+    });
+    check("value-taking flags on a capability with views consume --json and --view as flag values", VIEWS, async (signal) => {
+      const [pathJson, pathView, textJson] = await Promise.all([
+        call(signal, "fixture", "format", "--text", "\t", "--path", "--json"),
+        call(signal, "fixture", "format", "--text", "\t", "--path", "--view"),
+        call(signal, "fixture", "format", "--text", "--json"),
+      ]);
+      expectEqual(pathJson.code, 0, pathJson.stderr);
+      expectEqual(parseJson(pathJson.stdout), { changed: ["--json"] }, "--path --json");
+      expectEqual(pathView.code, 0, pathView.stderr);
+      expectEqual(parseJson(pathView.stdout), { changed: ["--view"] }, "--path --view");
+      expectEqual(textJson.code, 0, textJson.stderr);
+      expectEqual(textJson.stdout, "--json", "--text --json");
     });
     check("projection errors and failures leave document stdout empty", VIEWS, async (signal) => {
       const invalid = [
@@ -593,6 +612,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
     checkStandardInput(check, command, sessions);
     checkHelp(check, command, listed);
     checkAliases(check, command, listed, sessions);
+    checkFlagSets(check, command, listed, sessions);
     checkWatch(check, command, sessions);
   });
   await checkWatchInterrupt(checks, command, sessions);
@@ -1051,6 +1071,136 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed,
 }
 
 const EVENTS = `${RULE}#events`;
+
+function checkFlagSets(check: Define, command: readonly string[], listed: Listed, sessions: Sessions): void {
+  const { run: helpRun, call: run, callStdin } = runners(command, sessions);
+  const expectOutput = (result: Run, expected: JsonObject, label: string) => {
+    expectEqual(result.code, 0, `exit code of ${label}, with standard error ${JSON.stringify(result.stderr)}`);
+    const output = parseJson(result.stdout);
+    expect(isDeepStrictEqual(output, expected), `standard output of ${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(output)}`);
+  };
+
+  check("flag-set help renders Flags and each flag set section in code point order of its prefix", FLAG_SETS, async (signal) => {
+    const entries = await listed(signal);
+    const found = entries.find((each) => each.id === "fixture.flagsets");
+    if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") {
+      throw new Error("list must give fixture.flagsets with its usage and its description");
+    }
+    const program = found.usage.split(" ")[0] ?? "";
+    const topFlags = [
+      "Flags:",
+      "  [--label <string>]",
+      "      Display label.",
+      "  [--note <document>]",
+      "      Plain-text note.",
+    ].join("\n");
+    const endpointSection = [
+      "Endpoint:",
+      "  --endpoint <string>",
+      "      Target endpoint address.",
+      "  [--endpoint-mode <direct|gate>]",
+      '      Connection mode. (default: "direct")',
+    ].join("\n");
+    const webhookSection = [
+      "webhook (requires --webhook-cert, --webhook-key when set):",
+      "  [--webhook-cert <document>]",
+      "      Client certificate path.",
+      "  [--webhook-key <string>]",
+      "      Client key path.",
+      "  [--webhook-min-ttl-ms <integer>]",
+      "      Minimum lease duration in milliseconds.",
+      "  [--webhook-tags <string>...]",
+      "      Webhook tags.",
+    ].join("\n");
+
+    for (const [args, synopsis, includeTopAndEndpoint] of [
+      [["fixture", "flagsets", "--help"], `${program} fixture flagsets --endpoint <string> [flags]`, true],
+      [["flagsets", "--help"], `${program} flagsets --endpoint <string> [flags]`, true],
+      [["flagsets-fixed", "--help"], `${program} flagsets-fixed [flags]`, false],
+    ] as const) {
+      const expected = [
+        `Usage: ${synopsis}`,
+        found.description,
+        ...(includeTopAndEndpoint ? [topFlags, endpointSection] : []),
+        webhookSection,
+      ].join("\n\n") + "\n";
+      const result = await helpRun(signal, ...args);
+      expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
+      expectEqual(result.stdout, expected, `standard output of ${args.join(" ")}`);
+      expectEqual(result.stderr, "", `standard error of ${args.join(" ")}`);
+    }
+  });
+
+  check("flag sets omit absent optional sets, preserve falsy values, child stdin, repeated children, and flagCase spellings, apply fixed aliases, and accept nested JSON on call", FLAG_SETS, async (signal) => {
+    const nestedJson = '{"endpoint":{"address":"tcp://a"},"webhook":{"cert":"c","key":"k","tags":["a","b"]}}';
+    const [primaryOnly, emptyPrimary, primaryWithSibling, webhook, flagCaseAny, viaAlias, viaFixedAlias, childStdin, viaCall, viaCallStdin] = await Promise.all([
+      run(signal, "fixture", "flagsets", "--endpoint", "tcp://a"),
+      run(signal, "fixture", "flagsets", "--endpoint", ""),
+      run(signal, "fixture", "flagsets", "--endpoint", "tcp://a", "--endpoint-mode", "gate"),
+      run(signal, "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook-cert", "c.pem", "--webhook-key", "k.pem", "--webhook-min-ttl-ms", "0", "--webhook-tags", "a", "--webhook-tags", "b"),
+      run(signal, "fixture", "flagsets", "--endpoint", "tcp://a", "--webhookCert", "c.pem", "--webhook_key", "k.pem", "--webhookMinTtlMs", "0", "--webhookTags", "a", "--webhook_tags", "b"),
+      run(signal, "flagsets", "--endpoint", "tcp://b", "--webhook-cert", "c.pem", "--webhook-key", "k.pem", "--webhook-tags", '["x","y"]'),
+      run(signal, "flagsets-fixed"),
+      callStdin(signal, bytes("pem-data"), "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook-cert", "-", "--webhook-key", "k.pem"),
+      run(signal, "call", "fixture.flagsets", nestedJson),
+      callStdin(signal, bytes(nestedJson), "call", "fixture.flagsets", "-"),
+    ]);
+    expectOutput(primaryOnly, { endpoint: { address: "tcp://a" } }, "primary flag only with optional webhook omitted");
+    expectOutput(emptyPrimary, { endpoint: { address: "" } }, "falsy empty primary string");
+    expectOutput(primaryWithSibling, { endpoint: { address: "tcp://a", mode: "gate" } }, "primary flag with sibling");
+    expectOutput(webhook, { endpoint: { address: "tcp://a" }, webhook: { cert: "c.pem", key: "k.pem", minTtlMs: 0, tags: ["a", "b"] } }, "non-primary flag set with falsy zero and repeated child");
+    expectOutput(flagCaseAny, { endpoint: { address: "tcp://a" }, webhook: { cert: "c.pem", key: "k.pem", minTtlMs: 0, tags: ["a", "b"] } }, "flag-set children with camelCase and snake_case spellings under flagCase any");
+    expectOutput(viaAlias, { endpoint: { address: "tcp://b" }, webhook: { cert: "c.pem", key: "k.pem", tags: ["x", "y"] } }, "flag sets via alias");
+    expectOutput(viaFixedAlias, { label: "fixed", note: "fixed", endpoint: { address: "tcp://fixed" } }, "flag sets via fixed-input alias");
+    expectOutput(childStdin, { endpoint: { address: "tcp://a" }, webhook: { cert: "pem-data", key: "k.pem" } }, "flag-set child reading standard input");
+    expectOutput(viaCall, { endpoint: { address: "tcp://a" }, webhook: { cert: "c", key: "k", tags: ["a", "b"] } }, "call with nested JSON");
+    expectOutput(viaCallStdin, { endpoint: { address: "tcp://a" }, webhook: { cert: "c", key: "k", tags: ["a", "b"] } }, "call with nested JSON on stdin");
+  });
+
+  check("missing required flag sets or children fail before reading standard input, and conflicting stdin, direct, duplicate-spelling, or fixed flags are rejected", FLAG_SETS, async (signal) => {
+    const namesFlag = (stderr: string, flag: string) => new RegExp(`(?:^|[^A-Za-z0-9-])${flag}(?![A-Za-z0-9-])`).test(stderr);
+    const [missingRequiredSet, missingEndpointPrimary, missingWebhookKeyChildStdin, falsyActivatesWebhook, conflictingStdin, directContainer, duplicateChildSpellings, fixedPrimary, fixedChild] = await Promise.all([
+      callStdin(signal, "open", "fixture", "flagsets", "--label", "ok", "--note", "-"),
+      callStdin(signal, "open", "fixture", "flagsets", "--endpoint-mode", "gate", "--note", "-"),
+      callStdin(signal, "open", "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook-cert", "-"),
+      callStdin(signal, "open", "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook-min-ttl-ms", "0", "--note", "-"),
+      callStdin(signal, bytes("x"), "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook-cert", "-", "--webhook-key", "k.pem", "--note", "-"),
+      run(signal, "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook", '{"cert":"c","key":"k"}'),
+      run(signal, "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook-cert", "c.pem", "--webhook-key", "k.pem", "--webhook-min-ttl-ms", "0", "--webhookMinTtlMs", "1"),
+      run(signal, "flagsets-fixed", "--endpoint", "tcp://other"),
+      run(signal, "flagsets-fixed", "--endpoint-mode", "gate"),
+    ]);
+    expectEqual(missingRequiredSet.code, 3, "missing required --endpoint exit code");
+    expectEqual(missingRequiredSet.stdout, "", "missing required --endpoint stdout");
+    expect(namesFlag(missingRequiredSet.stderr, "--endpoint"), `stderr must name --endpoint, got ${JSON.stringify(missingRequiredSet.stderr)}`);
+
+    expectEqual(missingEndpointPrimary.code, 3, "missing --endpoint with sibling exit code");
+    expectEqual(missingEndpointPrimary.stdout, "", "missing --endpoint with sibling stdout");
+    expect(namesFlag(missingEndpointPrimary.stderr, "--endpoint"), `stderr must name --endpoint, got ${JSON.stringify(missingEndpointPrimary.stderr)}`);
+
+    expectEqual(missingWebhookKeyChildStdin.code, 3, "missing --webhook-key with child stdin exit code");
+    expectEqual(missingWebhookKeyChildStdin.stdout, "", "missing --webhook-key with child stdin stdout");
+    expect(namesFlag(missingWebhookKeyChildStdin.stderr, "--webhook-key"), `stderr must name --webhook-key, got ${JSON.stringify(missingWebhookKeyChildStdin.stderr)}`);
+
+    expectEqual(falsyActivatesWebhook.code, 3, "falsy --webhook-min-ttl-ms 0 exit code");
+    expectEqual(falsyActivatesWebhook.stdout, "", "falsy --webhook-min-ttl-ms 0 stdout");
+    expect(
+      namesFlag(falsyActivatesWebhook.stderr, "--webhook-cert") || namesFlag(falsyActivatesWebhook.stderr, "--webhook-key"),
+      `stderr must name a missing required webhook flag, got ${JSON.stringify(falsyActivatesWebhook.stderr)}`,
+    );
+
+    for (const [label, result] of [
+      ["conflicting stdin requests", conflictingStdin],
+      ["direct --webhook flag", directContainer],
+      ["duplicate flag-set child spellings", duplicateChildSpellings],
+      ["fixed --endpoint flag", fixedPrimary],
+      ["fixed --endpoint-mode flag", fixedChild],
+    ] as const) {
+      expectEqual(result.code, 3, `${label} exit code`);
+      expectEqual(result.stdout, "", `${label} stdout`);
+    }
+  });
+}
 
 function checkWatch(check: Define, command: readonly string[], sessions: Sessions): void {
   const { watch: run } = runners(command, sessions);

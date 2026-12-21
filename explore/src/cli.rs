@@ -279,7 +279,7 @@ fn has_valid_flags(flags: &[FlagArg]) -> bool {
         }
         let repeatable = matches!(
             flag.name.as_str(),
-            "--steps" | "--tags" | "--where" | "--items"
+            "--steps" | "--tags" | "--where" | "--items" | "--webhook-tags"
         );
         let key = flag
             .name
@@ -481,8 +481,40 @@ fn gen_check_flags(g: &mut Source, include_path: bool) -> Vec<FlagArg> {
     flags
 }
 
+fn gen_flagsets_flags(g: &mut Source, include_endpoint: bool) -> Vec<FlagArg> {
+    let specs: &[(f64, &str, &[&str])] = &[
+        (
+            if include_endpoint { 0.75 } else { 0.2 },
+            "--endpoint",
+            &["tcp://a", "tcp://b", ""],
+        ),
+        (
+            if include_endpoint { 0.35 } else { 0.2 },
+            "--label",
+            SAMPLE_STRINGS,
+        ),
+        (
+            if include_endpoint { 0.4 } else { 0.2 },
+            "--endpoint-mode",
+            &["direct", "gate", "bad"],
+        ),
+        (0.45, "--webhook-cert", &["c.pem", ""]),
+        (0.45, "--webhook-key", &["k.pem", ""]),
+        (0.3, "--webhook-min-ttl-ms", &["1000", "0", "bad"]),
+        (0.3, "--webhook-tags", &["alpha", "beta", "[\"x\",\"y\"]"]),
+        (0.15, "--webhook", &["{\"cert\":\"c\",\"key\":\"k\"}"]),
+    ];
+    let mut flags = Vec::new();
+    for &(prob, name, choices) in specs {
+        if flags.len() < 5 {
+            push_flag(g, &mut flags, prob, name, choices, 0.3);
+        }
+    }
+    flags
+}
+
 fn generate_capability_command(g: &mut Source) -> CliCommand {
-    match g.int(0u8..=17) {
+    match g.int(0u8..=18) {
         0 => CliCommand::cap(
             &["fixture", "echo"],
             maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.35),
@@ -610,6 +642,11 @@ fn generate_capability_command(g: &mut Source) -> CliCommand {
             gen_check_flags(g, true),
             g.bool_with(0.1),
         ),
+        17 => CliCommand::cap(
+            &["fixture", "flagsets"],
+            gen_flagsets_flags(g, true),
+            g.bool_with(0.15),
+        ),
         _ => CliCommand::Capability {
             path: vec![
                 pick(g, &["fixture", "unknown"]),
@@ -628,7 +665,7 @@ fn generate_capability_command(g: &mut Source) -> CliCommand {
 }
 
 fn generate_alias_command(g: &mut Source) -> CliCommand {
-    match g.int(0u8..=16) {
+    match g.int(0u8..=17) {
         0 => CliCommand::alias(
             &["say"],
             vec![],
@@ -763,6 +800,20 @@ fn generate_alias_command(g: &mut Source) -> CliCommand {
                 g.bool_with(0.1),
             )
         }
+        16 => {
+            let unfixed = g.bool_with(0.5);
+            CliCommand::alias(
+                if unfixed {
+                    &["flagsets"]
+                } else {
+                    &["flagsets-fixed"]
+                },
+                vec![],
+                gen_flagsets_flags(g, unfixed),
+                false,
+                g.bool_with(0.15),
+            )
+        }
         _ => CliCommand::Alias {
             words: vec![pick(g, &["held-keys", "broken-ticks", "pages"])],
             positionals: vec![],
@@ -794,6 +845,7 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                     "fixture.crash",
                     "fixture.guard",
                     "fixture.flags",
+                    "fixture.flagsets",
                     "fixture.raw",
                     "fixture.document",
                     "fixture.pages",
@@ -815,6 +867,7 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                         "{\"path\":\"ordinary\"}",
                         "{\"path\":\"invalid\"}",
                         "{\"mode\":\"fast\"}",
+                        "{\"endpoint\":{\"address\":\"tcp://a\"},\"webhook\":{\"cert\":\"c\",\"key\":\"k\"}}",
                         "{\"kind\":\"unauthenticated\"}",
                         "{\"kind\":\"forbidden\"}",
                         "{\"kind\":\"rate-limited\",\"retryAfterSeconds\":42}",

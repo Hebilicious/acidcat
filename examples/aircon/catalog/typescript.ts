@@ -38,6 +38,11 @@ export function airconCatalog(): Catalog {
             restore: { capability: "aircon.status.restore" },
             readings: { capability: "aircon.readings.list" },
           },
+          flagSets: {
+            "aircon.server.run": {
+              admin: { primary: "token" },
+            },
+          },
           default: "status",
         },
       },
@@ -229,7 +234,22 @@ export function airconCatalog(): Catalog {
       description: "Serve the unit to the command lines of other machines, until the program stops.",
       audience: ["cli"],
       access: "public",
-      input: { type: "object", properties: { capnp: listenPort, port: listenPort } },
+      input: {
+        type: "object",
+        properties: {
+          admin: {
+            type: "object",
+            title: "Admin",
+            required: ["token"],
+            properties: {
+              token: { type: "string", description: "Bearer token required for admin capabilities." },
+              powerLimit: { type: "integer", minimum: 1, description: "Maximum power changes per session." },
+            },
+          },
+          capnp: listenPort,
+          port: listenPort,
+        },
+      },
     })
     .capability("aircon.mcp.serve", {
       description: "Serve the unit to one agent through standard input and output.",

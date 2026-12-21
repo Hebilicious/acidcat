@@ -55,7 +55,7 @@ func TestMCPSkillChecks(t *testing.T) {
 	app, _ := buildAircon()
 	unit := newUnit(false)
 	surf := mcp.WithRequestContext(app, func(r *http.Request) (*Unit, *remote.Refusal) {
-		return unit.withRequest("admin-secret", 0, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), nil
+		return unit.withRequest("admin-secret", true, 0, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), nil
 	}, mcp.NewOptions("aircon", "0.1.0"))
 	served, err := remote.Serve("127.0.0.1:0", []remote.Route{{Prefix: "/mcp", Handler: surf}})
 	if err != nil {
@@ -312,7 +312,7 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 		Bindings: bindings,
 		Target:   "api",
 		Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (*Unit, *capnpapi.AuthRefusal, error) {
-			return unit.withRequest("admin", 0, req.BearerToken), nil, nil
+			return unit.withRequest("admin", true, 0, req.BearerToken), nil, nil
 		},
 	})
 	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Zstd: compressed, ZstdStream: streaming, Address: "127.0.0.1:0"})

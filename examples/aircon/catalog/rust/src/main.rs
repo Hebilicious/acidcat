@@ -47,7 +47,9 @@ fn aircon_catalog() -> Catalog {
                         "export report": { "capability": "aircon.status.report" },
                         "restore": { "capability": "aircon.status.restore" },
                         "readings": { "capability": "aircon.readings.list" }
-                    }, "default": "status", "preferredViews": { "aircon.status.report": ["source"] } }
+                    }, "default": "status", "flagSets": {
+                        "aircon.server.run": { "admin": { "primary": "token" } }
+                    }, "preferredViews": { "aircon.status.report": ["source"] } }
                 })),
                 ..Target::default()
             },
@@ -313,7 +315,22 @@ fn aircon_catalog() -> Catalog {
             description: "Serve the unit to the command lines of other machines, until the program stops.".into(),
             audience: strings(&["cli"]),
             access: Some(json!("public")),
-            input: Some(json!({ "type": "object", "properties": { "capnp": listen_port, "port": listen_port } })),
+            input: Some(json!({
+                "type": "object",
+                "properties": {
+                    "admin": {
+                        "type": "object",
+                        "title": "Admin",
+                        "required": ["token"],
+                        "properties": {
+                            "token": { "type": "string", "description": "Bearer token required for admin capabilities." },
+                            "powerLimit": { "type": "integer", "minimum": 1, "description": "Maximum power changes per session." }
+                        }
+                    },
+                    "capnp": listen_port,
+                    "port": listen_port
+                }
+            })),
             ..Capability::default()
         })
         .capability("aircon.mcp.serve", Capability {

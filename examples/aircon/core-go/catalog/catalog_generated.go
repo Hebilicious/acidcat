@@ -271,8 +271,14 @@ type AirconScheduleSetInput struct {
 }
 
 type AirconServerRunInput struct {
-	Capnp *int64 `json:"capnp,omitempty"`
-	Port  *int64 `json:"port,omitempty"`
+	Admin *AirconServerRunInputAdmin `json:"admin,omitempty"`
+	Capnp *int64                     `json:"capnp,omitempty"`
+	Port  *int64                     `json:"port,omitempty"`
+}
+
+type AirconServerRunInputAdmin struct {
+	PowerLimit *int64 `json:"powerLimit,omitempty"`
+	Token      string `json:"token"`
 }
 
 type AirconStatusExportInput struct {
@@ -659,7 +665,7 @@ func AirconScheduleSet[C any]() *acidcat.Capability[C, AirconScheduleSetInput, S
 		})
 }
 
-var schema14 = lazySchema("{\"properties\":{\"capnp\":{\"maximum\":65535,\"minimum\":0,\"type\":\"integer\"},\"port\":{\"maximum\":65535,\"minimum\":0,\"type\":\"integer\"}},\"type\":\"object\"}")
+var schema14 = lazySchema("{\"properties\":{\"admin\":{\"properties\":{\"powerLimit\":{\"description\":\"Maximum power changes per session.\",\"minimum\":1,\"type\":\"integer\"},\"token\":{\"description\":\"Bearer token required for admin capabilities.\",\"type\":\"string\"}},\"required\":[\"token\"],\"title\":\"Admin\",\"type\":\"object\"},\"capnp\":{\"maximum\":65535,\"minimum\":0,\"type\":\"integer\"},\"port\":{\"maximum\":65535,\"minimum\":0,\"type\":\"integer\"}},\"type\":\"object\"}")
 
 func AirconServerRun[C any]() *acidcat.Capability[C, AirconServerRunInput, acidcat.NoOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconServerRunInput, acidcat.NoOutput, acidcat.NoFailure]("aircon.server.run", "Serve the unit to the command lines of other machines, until the program stops.").
@@ -800,7 +806,7 @@ func (s Scopes[C]) Apply(app *acidcat.App[C]) *acidcat.App[C] {
 	return app
 }
 
-var schema23 = lazySchema("{\"cli\":{\"aliases\":{\"--off\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":false}},\"--on\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":true}},\"aircon power\":{\"capability\":\"aircon.power.set\"},\"export\":{\"arguments\":[\"path\"],\"capability\":\"aircon.status.export\"},\"export report\":{\"capability\":\"aircon.status.report\"},\"fan\":{\"capability\":\"aircon.fan.set\"},\"fan auto\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"auto\"}},\"fan high\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"high\"}},\"follow\":{\"event\":\"aircon.status.changed\"},\"mcp\":{\"capability\":\"aircon.mcp.serve\"},\"readings\":{\"capability\":\"aircon.readings.list\"},\"report\":{\"capability\":\"aircon.status.report\"},\"restore\":{\"capability\":\"aircon.status.restore\"},\"serve\":{\"capability\":\"aircon.server.run\"},\"status\":{\"capability\":\"aircon.status.get\"}},\"default\":\"status\",\"preferredViews\":{\"aircon.status.report\":[\"source\"]}}}")
+var schema23 = lazySchema("{\"cli\":{\"aliases\":{\"--off\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":false}},\"--on\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":true}},\"aircon power\":{\"capability\":\"aircon.power.set\"},\"export\":{\"arguments\":[\"path\"],\"capability\":\"aircon.status.export\"},\"export report\":{\"capability\":\"aircon.status.report\"},\"fan\":{\"capability\":\"aircon.fan.set\"},\"fan auto\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"auto\"}},\"fan high\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"high\"}},\"follow\":{\"event\":\"aircon.status.changed\"},\"mcp\":{\"capability\":\"aircon.mcp.serve\"},\"readings\":{\"capability\":\"aircon.readings.list\"},\"report\":{\"capability\":\"aircon.status.report\"},\"restore\":{\"capability\":\"aircon.status.restore\"},\"serve\":{\"capability\":\"aircon.server.run\"},\"status\":{\"capability\":\"aircon.status.get\"}},\"default\":\"status\",\"flagSets\":{\"aircon.server.run\":{\"admin\":{\"primary\":\"token\"}}},\"preferredViews\":{\"aircon.status.report\":[\"source\"]}}}")
 
 var schema24 = lazySchema("{\"mcp\":{\"skills\":[\"aircon\"]}}")
 
