@@ -48,6 +48,8 @@
     "playwright": "catalog:",
     "postcss": "catalog:",
     "typescript": "catalog:",
-    "vite": "catalog:"
+    "vite": "catalog:",
+    "ws": "catalog:",
+    "yaml": "catalog:"
   }
 }

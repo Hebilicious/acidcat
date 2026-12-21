@@ -429,6 +429,9 @@ importers:
       playwright:
         specifier: 'catalog:'
         version: 1.65.0
+      ws:
+        specifier: 'catalog:'
+        version: 8.22.2
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
@@ -562,6 +565,9 @@ importers:
       ws:
         specifier: 'catalog:'
         version: 8.22.2
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -710,12 +716,6 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
-      ws:
-        specifier: 'catalog:'
-        version: 8.22.2
-      yaml:
-        specifier: 'catalog:'
-        version: 2.9.1
     devDependencies:
       '@acid-cat/capnp-ts':
         specifier: workspace:*
@@ -756,6 +756,12 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      ws:
+        specifier: 'catalog:'
+        version: 8.22.2
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
 
   packages/core-suite:
     dependencies:
@@ -811,12 +817,6 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
-      ws:
-        specifier: 'catalog:'
-        version: 8.22.2
-      yaml:
-        specifier: 'catalog:'
-        version: 2.9.1
     devDependencies:
       '@acid-cat/capnp-ts':
         specifier: workspace:*
@@ -860,9 +860,15 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      ws:
+        specifier: 'catalog:'
+        version: 8.22.2
       xstate:
         specifier: 'catalog:'
         version: 6.0.0-beta.13
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1095,6 +1101,12 @@ importers:
       vite:
         specifier: 'catalog:'
         version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
+      ws:
+        specifier: 'catalog:'
+        version: 8.22.2
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
 
 packages:
 

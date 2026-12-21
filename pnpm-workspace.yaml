@@ -99,6 +99,8 @@ catalogs:
     capnp-es: ">=0.0.17"
     effect: ^4.0.0
     playwright: ^1.64.0
+    ws: ^8.0.0
+    yaml: ^2.0.0
 
 # Starlight asks for satteri 0.10 and Astro for 0.11. The build bundles Starlight's copy, which then loads the native
 # binding of 0.11 and crashes on a page with tabs. One version for both avoids the mismatch.

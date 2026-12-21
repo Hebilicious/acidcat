@@ -26,6 +26,7 @@
     "graphql-ws": "catalog:",
     "graphql-yoga": "catalog:",
     "ws": "catalog:",
+    "yaml": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

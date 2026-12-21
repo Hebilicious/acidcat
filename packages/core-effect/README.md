@@ -7,9 +7,12 @@ A capability is an Effect program with Effect Schema types, an event is a `Strea
 ```sh
 pnpm add @acid-cat/core-effect effect
 pnpm add @effect/platform-node  # only for NodeCli and NodeMcp, from @acid-cat/core-effect/node
+pnpm add ws yaml  # only for the Node.js server entries and @acid-cat/core-effect/Skill
 ```
 
 `effect` (version 4) and `@effect/platform-node` are peer dependencies, so the application and the core share one Effect.
+
+`ws` and `yaml` are optional peer dependencies. Install `ws` for `@acid-cat/core-effect/node`, `@acid-cat/core-effect/NodeServer` and `@acid-cat/core-effect/NodeCapnp`. Install `yaml` for `@acid-cat/core-effect/Skill`. The main entry and `@acid-cat/core-effect/NodeCli` need neither.
 
 ## HTTP client credential refresh
 
