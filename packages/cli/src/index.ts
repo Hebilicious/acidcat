@@ -15,6 +15,7 @@ export type {
   GenerateCapnpOptions,
   GenerateCapnpResult,
   GenerateCore,
+  GenerateGoOptions,
   GenerateOptions,
   GenerateProtoOptions,
   GenerateProtoResult,

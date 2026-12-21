@@ -95,7 +95,7 @@ export function check(document: unknown, text?: string): Report {
   }
   const catalog = decoded.success;
   const errors = ruleErrors(catalog);
-  const warnings = [...accessWarnings(catalog), ...unknownMembers(catalog), ...(errors.length === 0 ? schemaWarnings(catalog) : [])];
+  const warnings = [...accessWarnings(catalog), ...unknownMembers(catalog)];
   if (text !== undefined && text !== canonicalText(catalog)) {
     warnings.push("the file is not in canonical form: run `acid-cat format --write`");
   }
@@ -107,6 +107,7 @@ function ruleErrors(catalog: Catalog): string[] {
   const types = catalog.$defs ?? {};
   for (const [name, type] of Object.entries(types)) {
     errors.push(...referenceErrors(type, types).map((error) => `type ${name} ${error}`));
+    errors.push(...schemaErrors(`type ${name}`, type));
   }
   const entries = [
     ...Object.entries(catalog.capabilities).map(([id, capability]) => ({ id, entry: capability, schemas: schemasOf(capability) })),
@@ -123,6 +124,7 @@ function ruleErrors(catalog: Catalog): string[] {
     for (const [member, schema] of schemas) {
       const references = referenceErrors(schema, types);
       errors.push(...references.map((error) => `${id} ${member} ${error}`));
+      errors.push(...schemaErrors(`${id} ${member}`, schema));
       if ((member === "input" || member === "payload") && references.length === 0 && resolveType(schema, types).type !== "object") {
         errors.push(`${id}: the ${member} is not an object`);
       }
@@ -185,17 +187,86 @@ export function readSchemas(schemas: readonly [JsonObject, ...JsonObject[]], def
   return SchemaRepresentation.fromJsonSchemaMultiDocument({ dialect: "draft-2020-12", schemas, definitions }, { patterns });
 }
 
-function schemaWarnings(catalog: Catalog): string[] {
-  const definitions = catalog.$defs ?? {};
-  const warnings: string[] = [];
-  for (const [id, member, schema] of catalogSchemas(catalog)) {
-    try {
-      readSchemas([schema], definitions, "ignore");
-    } catch (cause) {
-      warnings.push(`${id} ${member}: cannot check this schema: ${cause instanceof Error ? cause.message : String(cause)}`);
+const SCHEMA_TYPES = new Set(["null", "boolean", "object", "array", "number", "string", "integer"]);
+const SUBSCHEMA_KEYWORDS = ["items", "contains", "additionalProperties", "propertyNames", "if", "then", "else", "not", "unevaluatedItems", "unevaluatedProperties", "contentSchema"] as const;
+const SUBSCHEMA_LIST_KEYWORDS = ["prefixItems", "allOf", "anyOf", "oneOf"] as const;
+const SUBSCHEMA_MAP_KEYWORDS = ["properties", "patternProperties", "dependentSchemas"] as const;
+
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const isNonNegativeInteger = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isUniqueStringArray = (value: unknown): value is readonly string[] => isStringArray(value) && new Set(value).size === value.length;
+const isSchemaType = (value: unknown): boolean =>
+  (typeof value === "string" && SCHEMA_TYPES.has(value)) ||
+  (isUniqueStringArray(value) && value.length > 0 && value.every((entry) => SCHEMA_TYPES.has(entry)));
+
+function isValidPattern(pattern: string): boolean {
+  try {
+    new RegExp(pattern, "u");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const KEYWORD_RULES: readonly (readonly [readonly string[], (value: unknown) => boolean, string])[] = [
+  [["type"], isSchemaType, "must be a JSON Schema type or a non-empty array of unique types"],
+  [["enum", "examples"], Array.isArray, "must be an array"],
+  [["multipleOf"], (value) => isFiniteNumber(value) && value > 0, "must be a positive number"],
+  [["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"], isFiniteNumber, "must be a number"],
+  [["minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "minContains", "maxContains"], isNonNegativeInteger, "must be a non-negative integer"],
+  [["pattern"], (value) => typeof value === "string" && isValidPattern(value), "must be a valid regular expression"],
+  [["uniqueItems", "deprecated", "readOnly", "writeOnly"], isBoolean, "must be a boolean"],
+  [["title", "description", "format", "contentEncoding", "contentMediaType", "$schema", "$id", "$anchor", "$dynamicRef", "$dynamicAnchor", "$comment"], isString, "must be a string"],
+  [["$anchor", "$dynamicAnchor"], (value) => typeof value !== "string" || /^[A-Za-z_][-A-Za-z0-9._]*$/u.test(value), "must be a valid anchor"],
+  [["$id"], (value) => typeof value !== "string" || /^[^\s#]*#?$/u.test(value), "must not contain a non-empty fragment or whitespace"],
+  [["$vocabulary"], (value) => isRecordOf(value, isBoolean), "must be an object of booleans"],
+  [["required"], isUniqueStringArray, "must be an array of unique strings"],
+];
+
+const escapePointer = (segment: string): string => segment.replaceAll("~", "~0").replaceAll("/", "~1");
+const locationOf = (where: string, pointer: string): string => (pointer === "" ? where : `${where} at ${pointer}`);
+
+function schemaErrors(where: string, schema: unknown, pointer = ""): string[] {
+  if (typeof schema === "boolean") return [];
+  if (!isObject(schema)) return [`${locationOf(where, pointer)}: must be a JSON Schema object or boolean`];
+  const errors: string[] = [];
+  const at = locationOf(where, pointer);
+  for (const [keywords, valid, message] of KEYWORD_RULES) {
+    for (const keyword of keywords) {
+      if (Object.hasOwn(schema, keyword) && !valid(schema[keyword])) errors.push(`${at}: ${keyword} ${message}`);
     }
   }
-  return warnings;
+  if (Object.hasOwn(schema, "dependentRequired")) {
+    const map = schema.dependentRequired;
+    if (!isObject(map)) errors.push(`${at}: dependentRequired must be an object`);
+    else {
+      for (const [key, value] of Object.entries(map)) {
+        if (!isUniqueStringArray(value)) errors.push(`${locationOf(where, `${pointer}/dependentRequired/${escapePointer(key)}`)}: must be an array of unique strings`);
+      }
+    }
+  }
+  for (const keyword of SUBSCHEMA_KEYWORDS) {
+    if (Object.hasOwn(schema, keyword)) errors.push(...schemaErrors(where, schema[keyword], `${pointer}/${keyword}`));
+  }
+  for (const keyword of SUBSCHEMA_LIST_KEYWORDS) {
+    if (!Object.hasOwn(schema, keyword)) continue;
+    const list = schema[keyword];
+    if (!Array.isArray(list) || list.length === 0) errors.push(`${at}: ${keyword} must be a non-empty array of schemas`);
+    else for (const [index, item] of list.entries()) errors.push(...schemaErrors(where, item, `${pointer}/${keyword}/${index}`));
+  }
+  for (const keyword of SUBSCHEMA_MAP_KEYWORDS) {
+    if (!Object.hasOwn(schema, keyword)) continue;
+    const map = schema[keyword];
+    if (!isObject(map)) errors.push(`${at}: ${keyword} must be an object`);
+    else {
+      for (const [key, child] of Object.entries(map)) {
+        const childPointer = `${pointer}/${keyword}/${escapePointer(key)}`;
+        if (keyword === "patternProperties" && !isValidPattern(key)) errors.push(`${locationOf(where, childPointer)}: key must be a valid regular expression`);
+        errors.push(...schemaErrors(where, child, childPointer));
+      }
+    }
+  }
+  return errors;
 }
 
 function referenceErrors(schema: unknown, types: { readonly [name: string]: JsonObject }): string[] {

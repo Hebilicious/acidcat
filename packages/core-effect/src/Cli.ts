@@ -1,7 +1,8 @@
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { nodeReadAttachmentFile, registerCliAttachment } from "@acid-cat/shared-ts/cli-attachments";
 import type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
-import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
+import { checkCommandPaths, commandValueFlags, takenFlags } from "@acid-cat/shared-ts/cli-commands";
+import type { ValueFlagsOf } from "@acid-cat/shared-ts/cli-commands";
 import { filled, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "@acid-cat/shared-ts/cli-output";
 import type { ViewCommands } from "@acid-cat/shared-ts/cli-views";
 import { viewCommands, viewMetadata, viewResult } from "@acid-cat/shared-ts/cli-views";
@@ -152,6 +153,8 @@ const writeJson = (value: unknown) =>
 
 const ViewedCommands = Context.Reference<ViewCommands | undefined>("@acid-cat/core-effect/Cli/ViewCommands", { defaultValue: () => undefined });
 
+const CommandValueFlags = Context.Reference<ValueFlagsOf | undefined>("@acid-cat/core-effect/Cli/CommandValueFlags", { defaultValue: () => undefined });
+
 const OutputSettings = Context.Reference<Output | undefined>("@acid-cat/core-effect/Cli/Output", { defaultValue: () => undefined });
 
 interface AliasEntry {
@@ -283,6 +286,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   };
   const settings = Context.get(command.annotations, OutputSettings);
   const views = Context.get(command.annotations, ViewedCommands);
+  const valueFlagsOf = Context.get(command.annotations, CommandValueFlags);
   const claimed = new Set(settings?.flags?.flatMap(({ names }) => names) ?? []);
   const sharedPrefixes = Context.get(command.annotations, SharedPrefixes);
   const isSharedPrefix = (commandPath: readonly string[]) => sharedPrefixes.has(pathKey(commandPath.slice(1)));
@@ -333,7 +337,14 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     const clashes = outputErrors(settings?.flags ?? [], flagsOfCommandLine(command, builtIns));
     if (clashes.length > 0) return yield* Effect.die(new Error(clashes.join("\n")));
     const terminal = yield* Terminal;
-    const chosen = outputRun(settings?.flags ?? [], args, settings?.default, () => formOf(terminal.stdoutIsTerminal, terminal.environment), views);
+    const chosen = outputRun(
+      settings?.flags ?? [],
+      args,
+      settings?.default,
+      () => formOf(terminal.stdoutIsTerminal, terminal.environment),
+      views,
+      valueFlagsOf,
+    );
     if (chosen.exitCode !== undefined) {
       yield* Console.error(chosen.error);
       process.exitCode = chosen.exitCode;
@@ -818,6 +829,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     ),
     Command.annotate(OutputSettings, options.output),
     Command.annotate(ViewedCommands, viewCommands(catalog, declared)),
+    Command.annotate(CommandValueFlags, commandValueFlags(catalog, declared)),
   );
 }
 

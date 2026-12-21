@@ -251,3 +251,72 @@ test("conform flag validation rejects invalid flag combinations and unknown flag
     assert.match(result.stderr, pattern, `unexpected stderr for ${args.join(" ")}: ${result.stderr}`);
   }
 });
+
+test("check --strict accepts valid JSON Schema 2020-12 keywords without warnings and rejects malformed schema keywords as errors", (t) => {
+  const folder = tempDir(t, "cli-schema-meta-");
+  const validCatalog: unknown = JSON.parse(`{
+    "acidcat": "0.1",
+    "targets": { "app": { "surfaces": ["typescript"] } },
+    "$defs": {
+      "Constrained": {
+        "type": "object",
+        "properties": {
+          "mode": { "enum": ["a", "b"] },
+          "detail": { "type": "string", "pattern": "^[a-z]+$" },
+          "tags": { "type": "array", "items": { "type": "string" }, "contains": { "const": "core" }, "minContains": 1, "maxContains": 3 },
+          "extra": { "type": "number", "multipleOf": 0.5 }
+        },
+        "if": { "properties": { "mode": { "const": "a" } }, "required": ["mode"] }, "then": { "required": ["detail"] }, "else": { "not": { "required": ["detail"] } },
+        "dependentRequired": { "extra": ["detail"] }, "dependentSchemas": { "tags": { "required": ["mode"] } },
+        "anyOf": [{ "required": ["mode"] }, { "required": ["tags"] }]
+      }
+    },
+    "capabilities": { "demo.apply": { "description": "Apply.", "audience": ["app"], "input": { "$ref": "#/$defs/Constrained" } } },
+    "events": { "demo.applied": { "description": "Applied.", "audience": ["app"], "payload": {
+      "type": "object", "properties": { "tuple": { "type": "array", "prefixItems": [{ "type": "string" }, { "type": "integer" }], "items": false } },
+      "oneOf": [{ "required": ["tuple"] }, { "not": { "required": ["tuple"] } }]
+    } } }
+  }`);
+  const validFile = join(folder, "valid.acidcat.json");
+  writeFileSync(validFile, canonicalText(validCatalog), "utf-8");
+  assert.deepEqual(check(validCatalog), { errors: [], warnings: [] });
+  const strictResult = runCli("check", "--strict", validFile);
+  assert.equal(strictResult.status, 0, strictResult.stderr);
+  assert.equal(strictResult.stderr, "");
+
+  const badKeywords: readonly (readonly [string, unknown, string])[] = [
+    ["type", "bogus", ": type must be a JSON Schema type"],
+    ["required", ["a", "a"], ": required must be an array of unique strings"],
+    ["dependentRequired", { a: 33 }, " at /dependentRequired/a: must be an array of unique strings"],
+    ["properties", { a: 123 }, " at /properties/a: must be a JSON Schema object or boolean"],
+    ["patternProperties", { "[unclosed": { type: "string" } }, " at /patternProperties/[unclosed: key must be a valid regular expression"],
+    ["dependentSchemas", { a: "bad" }, " at /dependentSchemas/a: must be a JSON Schema object or boolean"],
+    ["allOf", [], ": allOf must be a non-empty array of schemas"],
+    ["anyOf", [123], " at /anyOf/0: must be a JSON Schema object or boolean"],
+    ["oneOf", "bad", ": oneOf must be a non-empty array of schemas"],
+    ["prefixItems", [], ": prefixItems must be a non-empty array of schemas"],
+    ["minimum", "0", ": minimum must be a number"],
+    ["multipleOf", 0, ": multipleOf must be a positive number"],
+    ["minLength", -1, ": minLength must be a non-negative integer"],
+    ["maxItems", 1.5, ": maxItems must be a non-negative integer"],
+    ["pattern", "[unclosed", ": pattern must be a valid regular expression"],
+    ["uniqueItems", "yes", ": uniqueItems must be a boolean"],
+    ["additionalProperties", 42, " at /additionalProperties: must be a JSON Schema object or boolean"],
+    ["$anchor", "1 bad", ": $anchor must be a valid anchor"],
+    ["$dynamicAnchor", "bad anchor", ": $dynamicAnchor must be a valid anchor"],
+    ["$id", "x#bad", ": $id must not contain a non-empty fragment or whitespace"],
+  ];
+  const report = check({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript"] } },
+    $defs: { Bad: Object.fromEntries(badKeywords.map(([key, value]) => [key, value])) },
+    capabilities: { "demo.bad": { description: "Bad.", audience: ["app"], input: { type: "object", dependentRequired: { a: 33 }, properties: { x: { type: ["string", "string"] } } } } },
+  });
+  assert.equal(report.warnings.length, 0);
+  const expected = [
+    ...badKeywords.map(([, , suffix]) => `type Bad${suffix}`),
+    "demo.bad input at /dependentRequired/a: must be an array of unique strings",
+    "demo.bad input at /properties/x: type must be a JSON Schema type",
+  ];
+  for (const prefix of expected) assert.ok(report.errors.some((error) => error.startsWith(prefix)), `missing "${prefix}" in ${JSON.stringify(report.errors)}`);
+});

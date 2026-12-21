@@ -220,23 +220,44 @@ func (o *CLIOutput) HelpLines() []string {
 }
 
 func (o *CLIOutput) Decide(args []string, auto func() OutputForm) (OutputForm, []string, int, string) {
-	chosen, hasChosen, rest, errMsg := o.Choose(args)
+	form, rest, _, code, errMsg := o.decideWith(args, auto, nil)
+	return form, rest, code, errMsg
+}
+
+func (o *CLIOutput) decideWith(args []string, auto func() OutputForm, valueFlagsOf func([]string) []string) (OutputForm, []string, bool, int, string) {
+	chosen, hasChosen, rest, explicitJSON, errMsg := o.chooseWith(args, valueFlagsOf)
 	if errMsg != "" {
-		return "", nil, facts.InvalidInputExitCode, errMsg
+		return "", nil, false, facts.InvalidInputExitCode, errMsg
 	}
 	if hasChosen {
-		return chosen, rest, 0, ""
+		return chosen, rest, explicitJSON, 0, ""
 	}
 	if o.defaultForm == OutputDefaultAuto {
-		return auto(), rest, 0, ""
+		return auto(), rest, explicitJSON, 0, ""
 	}
-	return OutputFormJSON, rest, 0, ""
+	return OutputFormJSON, rest, explicitJSON, 0, ""
 }
 
 func (o *CLIOutput) Choose(args []string) (OutputForm, bool, []string, string) {
+	form, hasForm, rest, _, errMsg := o.chooseWith(args, nil)
+	return form, hasForm, rest, errMsg
+}
+
+func (o *CLIOutput) chooseWith(args []string, valueFlagsOf func([]string) []string) (OutputForm, bool, []string, bool, string) {
 	rest := []string{}
 	var form OutputForm
 	hasForm := false
+	explicitJSON := false
+	allowShortHelp := true
+	for idx := range o.flags {
+		if slices.Contains(o.flags[idx].names, "-h") {
+			allowShortHelp = false
+			break
+		}
+	}
+	isHelpArg := func(arg string) bool {
+		return arg == "--help" || (allowShortHelp && arg == "-h")
+	}
 	items := programArguments(args)
 	for i := 0; i < len(items); i++ {
 		arg := items[i]
@@ -263,15 +284,25 @@ func (o *CLIOutput) Choose(args []string) (OutputForm, bool, []string, string) {
 		}
 		if matched == nil {
 			rest = append(rest, arg)
+			if !hasInline && valueFlagsOf != nil && slices.Contains(valueFlagsOf(rest), arg) && i+1 < len(items) && !isHelpArg(items[i+1]) {
+				i++
+				rest = append(rest, items[i])
+			}
 			continue
 		}
 		if !matched.isValues {
 			if !hasInline {
 				form = matched.form
 				hasForm = true
+				if name == "--json" {
+					explicitJSON = true
+				}
 			} else {
 				rest = append(rest, arg)
 			}
+			continue
+		}
+		if !hasInline && i+1 < len(items) && isHelpArg(items[i+1]) {
 			continue
 		}
 		var val string
@@ -301,13 +332,13 @@ func (o *CLIOutput) Choose(args []string) (OutputForm, bool, []string, string) {
 			for j, v := range sorted {
 				words[j] = v.Value
 			}
-			return "", false, nil, template.Fill(facts.BadValueMessage, map[string]string{
+			return "", false, nil, false, template.Fill(facts.BadValueMessage, map[string]string{
 				"name":   name,
 				"values": joinWithWord(words, facts.OrWord),
 			})
 		}
 	}
-	return form, hasForm, rest, ""
+	return form, hasForm, rest, explicitJSON, ""
 }
 
 func programArguments(args []string) []string {

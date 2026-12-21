@@ -4,6 +4,7 @@ import { generateCapnp, parseCapnpLockfile } from "./capnp.ts";
 import type { CapnpCapabilityBinding, CapnpLockedEnum, CapnpLockedEnumerant, CapnpLockedField, CapnpLockedInterface, CapnpLockedMethod, CapnpLockedStruct, CapnpLockedType, CapnpLockfile, GenerateCapnpOptions, GenerateCapnpResult } from "./capnp.ts";
 import { generateEffect } from "./effect.ts";
 import { generateGo } from "./go.ts";
+import type { GenerateGoOptions } from "./go.ts";
 import { GenerateError } from "./model.ts";
 import type { GenerateOptions } from "./model.ts";
 import { generateProto, parseProtoLockfile } from "./proto.ts";
@@ -24,6 +25,7 @@ export type {
   CapnpLockfile,
   GenerateCapnpOptions,
   GenerateCapnpResult,
+  GenerateGoOptions,
   GenerateOptions,
   GenerateProtoOptions,
   GenerateProtoResult,

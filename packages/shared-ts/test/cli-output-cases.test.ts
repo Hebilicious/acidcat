@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { z } from "zod";
 
-import { cliAfterPage, cliFirstPage, cliOutputKind, cliPages, cliStandardInput, cliWritten } from "@acid-cat/spec-ts";
-import type { Outcome } from "@acid-cat/spec-ts";
+import { cliAfterPage, cliAliases, cliFirstPage, cliOutputKind, cliPages, cliStandardInput, cliWritten } from "@acid-cat/spec-ts";
+import type { CatalogDocument, Outcome } from "@acid-cat/spec-ts";
 
+import { commandValueFlags } from "../src/cli-commands.ts";
 import { autoForm, outputChoice, outputErrors, outputFlagHelp, outputRun } from "../src/cli-output.ts";
+import { viewCommands } from "../src/cli-views.ts";
 
 const Form = z.enum(["human", "json"]);
 const Words = z.array(z.string());
@@ -135,4 +137,33 @@ test("each page gives the value to write or the next call of the model", () => {
     const expected = "last" in step ? { last: step.last } : { next: step.next, gathered: step.gathered };
     assert.deepEqual(cliAfterPage(pages, input, items, page), expected, JSON.stringify({ pages, input, items, page }));
   }
+});
+
+test("outputChoice and outputRun respect command value flags, help pass-through, and spec view selection", () => {
+  const catalog: CatalogDocument = {
+    acidcat: "0.1",
+    targets: { cli: { surfaces: ["cli"], options: { cli: { aliases: { check: { capability: "tool.check" } }, preferredViews: { "tool.check": ["text"] } } } } },
+    capabilities: {
+      "tool.check": {
+        description: "Check a file.",
+        audience: ["cli"],
+        input: { type: "object", properties: { out: { type: "string" } } },
+        output: { type: "object", properties: { text: { type: "string" } } },
+        views: { text: { select: "/text", contentMediaType: "text/plain" } },
+      },
+    },
+  };
+  const declared = cliAliases(catalog, "cli");
+  const valueFlagsOf = commandValueFlags(catalog, declared);
+  const views = viewCommands(catalog, declared);
+  const flags = [{ names: ["--output"], values: { human: "human" as const, json: "json" as const } }, { names: ["--json"], form: "json" as const }];
+
+  assert.deepEqual(outputChoice(flags, ["check", "--out", "--json"], valueFlagsOf), { form: undefined, args: ["check", "--out", "--json"] });
+  assert.deepEqual(outputChoice(flags, ["check", "--out=--json", "--json"], valueFlagsOf), { form: "json", args: ["check", "--out=--json"] });
+  assert.deepEqual(outputChoice(flags, ["check", "--output", "--help"], valueFlagsOf), { form: undefined, args: ["check", "--help"] });
+  assert.deepEqual(outputChoice([{ names: ["-h"], form: "human" }, ...flags], ["check", "--output", "-h"], valueFlagsOf), { error: "The option --output must be human or json." });
+  assert.deepEqual(outputRun(flags, ["check", "--out", "--view"], "auto", () => "human", views, valueFlagsOf), { form: "human", args: ["check", "--out", "--view"], view: undefined });
+  assert.deepEqual(outputRun(flags, ["check", "--output", "json"], "auto", () => "human", views, valueFlagsOf), { form: "json", args: ["check"], view: undefined });
+  assert.deepEqual(outputRun(flags, ["check", "--json"], "auto", () => "human", views, valueFlagsOf), { form: "json", args: ["check"], view: "json" });
+  assert.deepEqual(outputRun(flags, ["check", "--output", "--help"], "auto", () => "human", views, valueFlagsOf), { form: "human", args: ["check", "--help"] });
 });

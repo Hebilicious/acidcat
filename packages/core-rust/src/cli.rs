@@ -702,15 +702,76 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             .map(alias_usage_of)
             .collect()
     };
-    let result: Result<i32, UsageError> = async {
-        let explicit_json = output::program_arguments(args)
+    let command_value_flags = |prefix: &[String]| -> Vec<String> {
+        let without_views = |flags: Vec<String>, has_views: bool| -> Vec<String> {
+            if has_views {
+                flags
+                    .into_iter()
+                    .filter(|flag| flag != "--json" && flag != "--view")
+                    .collect()
+            } else {
+                flags
+            }
+        };
+        let Some(first) = prefix.first().map(String::as_str) else {
+            return Vec::new();
+        };
+        if first == "call" || first == "list" {
+            return Vec::new();
+        }
+        if first == "watch" {
+            let Some(id) = prefix.get(1) else {
+                return Vec::new();
+            };
+            let schema = catalog
+                .pointer(&format!("/events/{id}"))
+                .and_then(schema_of)
+                .unwrap_or_else(|| json!({ "type": "object" }));
+            return value_flags(AliasKind::Event, &schema);
+        }
+        if let Some((id, _)) = commands
             .iter()
-            .take_while(|word| *word != "--")
-            .any(|word| word == "--json");
-        let (form, args) = match &options.output {
-            None => (OutputForm::Json, output::program_arguments(args).to_vec()),
+            .filter(|(_, path)| {
+                path.len() <= prefix.len() && path.iter().zip(prefix).all(|(word, arg)| word == arg)
+            })
+            .max_by_key(|(_, path)| path.len())
+        {
+            let entry = capability(id);
+            let schema = schema_of(&entry).unwrap_or_else(|| json!({ "type": "object" }));
+            return without_views(
+                value_flags(AliasKind::Capability, &schema),
+                entry.get("views").is_some(),
+            );
+        }
+        let alias = match alias_of_args(prefix, &aliases, &paths) {
+            AliasOfArgs::Alias { alias, .. } => Some(alias),
+            _ => default_alias.as_ref().filter(|_| {
+                first.starts_with("--")
+                    && !PROGRAM_FLAGS.contains(&first)
+                    && !aliases.iter().any(|entry| entry.name == first)
+            }),
+        };
+        if let Some(alias) = alias {
+            let schema = alias_input(&catalog, alias).unwrap_or_else(no_flags);
+            let has_views =
+                alias.kind == AliasKind::Capability && capability(&alias.id).get("views").is_some();
+            return without_views(value_flags(alias.kind, &schema), has_views);
+        }
+        Vec::new()
+    };
+    let result: Result<i32, UsageError> = async {
+        let (form, args, explicit_json) = match &options.output {
+            None => (
+                OutputForm::Json,
+                output::program_arguments(args).to_vec(),
+                false,
+            ),
             Some(output) => output
-                .decide(args, || options.auto_form.unwrap_or_default())
+                .decide_with(
+                    args,
+                    || options.auto_form.unwrap_or_default(),
+                    &command_value_flags,
+                )
                 .map_err(|(code, message)| usage_error(message, code))?,
         };
         let printer = Printer {
@@ -879,7 +940,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     );
                     return Ok(printer.call_failure(io, &failure));
                 }
-                let (view, inputs) = printer.view_args(id, &args[2..])?;
+                let (view, inputs) = printer.view_args(id, &args[2..], &[])?;
                 let text = json_text(inputs.first(), io)?;
                 let Ok(input) = serde_json::from_str::<Value>(&text) else {
                     // Text that is not JSON is invalid input, but cancelled and unavailable come first.
@@ -974,7 +1035,11 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     (io.stdout)(&help(&usage_of(id), description_of(&entry), Some(&schema)));
                     return Ok(exit::VALUE);
                 }
-                let (view, flags) = printer.view_args(id, flags)?;
+                let cap_value_flags: Vec<String> = value_flags(AliasKind::Capability, &schema)
+                    .into_iter()
+                    .filter(|flag| entry.get("views").is_none() || (flag != "--json" && flag != "--view"))
+                    .collect();
+                let (view, flags) = printer.view_args(id, flags, &cap_value_flags)?;
                 let input = parse_flags(&flags, &schema, io, &session, Some(id)).await?;
                 let outcome =
                     invoke_pages(provider, &catalog, id, Value::Object(input), &io.cancel).await;
@@ -1122,7 +1187,13 @@ async fn run_alias<C: Send + Sync + 'static>(
     }
     let schema = schema.unwrap_or_else(no_flags);
     let is_event = alias.kind == AliasKind::Event;
-    let (view, inputs) = printer.view_args(&alias.id, args)?;
+    let alias_value_flags: Vec<String> = value_flags(alias.kind, &schema)
+        .into_iter()
+        .filter(|flag| {
+            is_event || entry.get("views").is_none() || (flag != "--json" && flag != "--view")
+        })
+        .collect();
+    let (view, inputs) = printer.view_args(&alias.id, args, &alias_value_flags)?;
     let args = flags_and_values(alias.kind, &alias.arguments, &schema, &inputs)?;
     let Resume {
         flags: args,

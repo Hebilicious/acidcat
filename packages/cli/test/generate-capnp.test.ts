@@ -430,3 +430,46 @@ test("acid-cat generate --capnp --messages-only supports --bindings and rejects 
   assert.ok(typeof parsed === "object" && parsed !== null && !("services" in parsed) && !("handle" in parsed));
   assert.equal(runCli(...args, "--check").status, 0);
 });
+
+test("generateCapnp emits typed structs for constraint-only objects and falls back to AcidCatJsonValue for unsafe allOf", (t) => {
+  const folder = folderOf(t);
+  const raw: unknown = JSON.parse(`{
+    "acidcat": "0.1",
+    "title": "Constrained",
+    "targets": { "api": { "surfaces": ["capnp"] } },
+    "capabilities": {
+      "job.run": {
+        "description": "Run a constrained job.",
+        "audience": ["api"],
+        "input": {
+          "type": "object",
+          "properties": {
+            "mode": { "enum": ["fast", "full"] },
+            "token": { "type": "string" }
+          },
+          "if": { "properties": { "mode": { "const": "full" } }, "required": ["mode"] },
+          "then": { "required": ["token"] }
+        }
+      },
+      "job.extend": {
+        "description": "Introduce undeclared property via allOf.",
+        "audience": ["api"],
+        "input": {
+          "type": "object",
+          "properties": { "a": { "type": "string" } },
+          "allOf": [{ "type": "object", "properties": { "b": { "type": "integer" } } }]
+        }
+      }
+    }
+  }`);
+  assert.ok(isCatalog(raw));
+  const result = generateCapnp(raw);
+  assert.match(result.schema, /struct JobRunInput @0x[\s\S]*mode @/u);
+  assert.match(result.schema, /struct JobRunInput @0x[\s\S]*token @\d+ :Text;/u);
+  assert.doesNotMatch(result.schema, /struct JobExtendInput\b/u);
+  assert.match(result.schema, /jobExtend\w* @\d+ \(input :AcidCatJsonValue\)/u);
+
+  const schemaPath = join(folder, "constrained.capnp");
+  writeFileSync(schemaPath, result.schema);
+  assertCapnpCompiles(schemaPath);
+});

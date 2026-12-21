@@ -28,6 +28,7 @@ impl Printer<'_> {
         &self,
         id: &str,
         args: &'a [String],
+        value_flags: &[String],
     ) -> Result<(View<'_>, Cow<'a, [String]>), UsageError> {
         let Some(views) = self.catalog["capabilities"][id].get("views") else {
             return Ok((View::Standard, Cow::Borrowed(args)));
@@ -57,7 +58,14 @@ impl Printer<'_> {
                             .ok_or_else(|| invalid(&format!("Unknown view {name}.")))?,
                     );
                 }
-                _ => inputs.push(word.clone()),
+                _ => {
+                    inputs.push(word.clone());
+                    if !word.contains('=') && value_flags.iter().any(|flag| flag == word) {
+                        if let Some(next) = iter.next() {
+                            inputs.push(next.clone());
+                        }
+                    }
+                }
             }
         }
         let request = match (selected, json) {
@@ -136,7 +144,7 @@ fn output_views_follow_the_model() {
             "json" => vec!["--json".into()],
             name => vec!["--view".into(), name.into()],
         };
-        let (request, _) = match printer.view_args("example", &args) {
+        let (request, _) = match printer.view_args("example", &args, &[]) {
             Ok(parsed) => parsed,
             Err(error) => {
                 assert_eq!(case["selected"], "error");

@@ -214,13 +214,13 @@ export const AirconDiagnosticsAttachOutput = app.withJsonSchema(
 export type AirconDiagnosticsAttachOutput = typeof AirconDiagnosticsAttachOutput.Type;
 
 export const FailureAttachmentUnavailable = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.Literal("AttachmentUnavailable") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.tag("AttachmentUnavailable") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   {"type":"object"},
 );
 export type FailureAttachmentUnavailable = typeof FailureAttachmentUnavailable.Type;
 
 export const FailureOffline = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "since": Schema.optionalKey(Schema.String.annotate({ "format": "date-time" })), "_tag": Schema.Literal("Offline") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  Schema.StructWithRest(Schema.Struct({ "since": Schema.optionalKey(Schema.String.annotate({ "format": "date-time" })), "_tag": Schema.tag("Offline") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } },
 );
 export type FailureOffline = typeof FailureOffline.Type;
@@ -232,7 +232,7 @@ export const AirconFanSetInput = app.withJsonSchema(
 export type AirconFanSetInput = typeof AirconFanSetInput.Type;
 
 export const FailureUpToDate = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "version": Schema.String, "_tag": Schema.Literal("UpToDate") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  Schema.StructWithRest(Schema.Struct({ "version": Schema.String, "_tag": Schema.tag("UpToDate") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   {"properties":{"version":{"type":"string"}},"required":["version"],"type":"object"},
 );
 export type FailureUpToDate = typeof FailureUpToDate.Type;
@@ -250,7 +250,7 @@ export const AirconModeSetInput = app.withJsonSchema(
 export type AirconModeSetInput = typeof AirconModeSetInput.Type;
 
 export const FailurePoweredOff = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.Literal("PoweredOff") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "description": "The unit must be on before its mode can change." }),
+  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.tag("PoweredOff") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "description": "The unit must be on before its mode can change." }),
   {"description":"The unit must be on before its mode can change.","type":"object"},
 );
 export type FailurePoweredOff = typeof FailurePoweredOff.Type;
@@ -292,7 +292,7 @@ export const AirconStatusExportInput = app.withJsonSchema(
 export type AirconStatusExportInput = typeof AirconStatusExportInput.Type;
 
 export const FailureWriteFailed = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.Literal("WriteFailed") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.tag("WriteFailed") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   {"type":"object"},
 );
 export type FailureWriteFailed = typeof FailureWriteFailed.Type;

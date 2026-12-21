@@ -5,6 +5,7 @@ import { Codegen, Schema, SchemaRepresentation } from "effect";
 import { readSchemas } from "../catalog.ts";
 import { declarationsOf, scopeCatalog, uniqueNames } from "./model.ts";
 import type { GenerateOptions, NamedSchema } from "./model.ts";
+import { stripObjectConstraints } from "./schema-shape.ts";
 import {
   applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlocks, declarationsBlock, declaresTag, definitionNamesOf,
   definitionsBlock, helperCode, ownSchema, placesOf, sharedSchemas, sourceOf,
@@ -41,6 +42,31 @@ function checkedByCode(root: NamedSchema, definitions: NonNullable<CatalogDocume
 
 type Representation = SchemaRepresentation.Representation;
 
+function tagFailure(representation: Representation, tag: string): Representation {
+  if (representation._tag !== "Objects") return representation;
+  const literal = JSON.stringify(tag);
+  return {
+    ...representation,
+    propertySignatures: representation.propertySignatures.map((property) => {
+      if (property.name !== "_tag" || property.type._tag !== "Literal" || property.type.literal !== tag) return property;
+      const toCode: SchemaRepresentation.Generation.Declaration = () => ({
+        runtime: `Schema.tag(${literal})`,
+        Type: literal,
+        importDeclarations: ['import * as Schema from "effect/Schema"'],
+      });
+      return {
+        ...property,
+        type: {
+          _tag: "Declaration",
+          typeParameters: [],
+          checks: property.type.checks,
+          annotations: { ...property.type.annotations, toCode },
+        },
+      };
+    }),
+  };
+}
+
 function shareProperties(schemas: Record<string, Representation>, references: SchemaRepresentation.References) {
   const names = uniqueNames([...Object.keys(schemas), ...Object.keys(references)]);
   const shared = new Map<string, Representation>();
@@ -71,10 +97,18 @@ function shareProperties(schemas: Record<string, Representation>, references: Sc
 
 function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<CatalogDocument["$defs"]>) {
   const fallback = new Set<NamedSchema>();
-  const safeDefinitions = { ...definitions };
+  const strippedDefs = new Set<string>();
+  const strippedRoots = new Set<NamedSchema>();
+  const strippedDefinitions: Record<string, JsonObject> = {};
+  for (const [name, definition] of Object.entries(definitions)) {
+    const { schema, stripped } = stripObjectConstraints(definition);
+    strippedDefinitions[name] = schema;
+    if (stripped) strippedDefs.add(name);
+  }
+  const safeDefinitions: Record<string, JsonObject> = { ...strippedDefinitions };
   const accepts = (schema: JsonObject, tag?: string) => {
     try {
-      const [read] = readSchemas([schema], definitions, "apply");
+      const [read] = readSchemas([schema], strippedDefinitions, "apply");
       if (tag === undefined) return true;
       if (read.ast._tag === "Never") return false;
       const { schema: json } = Schema.toJsonSchemaDocument(read);
@@ -89,7 +123,9 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
   }
   const schemas = roots.map((root) => {
     const tagged = { type: "object", properties: { _tag: { const: root.tag } }, required: ["_tag"] };
-    const schema = root.tag === undefined ? root.schema : { allOf: [root.schema, tagged] };
+    const { schema: cleanRoot, stripped } = stripObjectConstraints(root.schema);
+    if (stripped) strippedRoots.add(root);
+    const schema = root.tag === undefined ? cleanRoot : { allOf: [cleanRoot, tagged] };
     if (accepts(schema, root.tag)) return schema;
     fallback.add(root);
     if (root.tag !== undefined) return tagged;
@@ -101,6 +137,8 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
       finalized: { names: new Map<Codegen.Binding, string>(), declarations: [], imports: [] },
       rootByBinding: new Map<Codegen.Binding, NamedSchema>(),
       fallback,
+      strippedDefs,
+      strippedRoots,
     };
   }
   const [first = {}, ...rest] = schemas;
@@ -122,6 +160,10 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
     attributes: "",
   });
   const shared = shareProperties(namedSchemas, multiDocument.references);
+  for (const root of roots) {
+    const representation = namedSchemas[root.name];
+    if (root.tag !== undefined && representation !== undefined) namedSchemas[root.name] = tagFailure(representation, root.tag);
+  }
   const bindings = codeModule.addSchemas(namedSchemas, { references: { ...multiDocument.references, ...Object.fromEntries(shared) } });
   const privateBindings = new Set<Codegen.Binding>();
   for (const [name, binding] of bindings) if (shared.has(name)) privateBindings.add(binding);
@@ -131,7 +173,7 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
     if (binding === undefined) throw new Error(`Missing schema for ${root.name}.`);
     rootByBinding.set(binding, root);
   }
-  return { privateBindings, finalized: codeModule.finalize(), rootByBinding, fallback };
+  return { privateBindings, finalized: codeModule.finalize(), rootByBinding, fallback, strippedDefs, strippedRoots };
 }
 
 export function generateEffect(catalog: CatalogDocument, options?: GenerateOptions): string {
@@ -139,8 +181,12 @@ export function generateEffect(catalog: CatalogDocument, options?: GenerateOptio
   const model = declarationsOf(scoped, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
   const { definitions } = model;
   const { schemas, aliases } = sharedSchemas(model);
-  const { privateBindings, finalized, rootByBinding, fallback } = schemaCode(schemas, definitions);
-  const needsCheck = (root: NamedSchema) => fallback.has(root) || checkedByCode(root, definitions);
+  const { privateBindings, finalized, rootByBinding, fallback, strippedDefs, strippedRoots } = schemaCode(schemas, definitions);
+  const needsCheck = (root: NamedSchema) =>
+    fallback.has(root) ||
+    strippedRoots.has(root) ||
+    checkedByCode(root, definitions) ||
+    [...typesUsedBy(root.schema, definitions).keys()].some((name) => strippedDefs.has(name));
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();

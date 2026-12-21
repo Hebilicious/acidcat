@@ -1,6 +1,8 @@
 import { cliAliasOfArgs, commandPath, isCallFailure, ownMember, preferredViews, selectView } from "@acid-cat/spec-ts";
 import type { CatalogDocument, CliAliases, Outcome, OutputViews, ViewRequest } from "@acid-cat/spec-ts";
 
+import type { ValueFlagsOf } from "./cli-commands.ts";
+
 export type ViewCommands = (args: readonly string[]) => OutputViews | undefined;
 
 export function viewCommands(catalog: CatalogDocument, aliases: CliAliases): ViewCommands | undefined {
@@ -18,23 +20,38 @@ export function viewCommands(catalog: CatalogDocument, aliases: CliAliases): Vie
   };
 }
 
-export function viewArguments(args: readonly string[], commands: ViewCommands, explicitJson: boolean) {
+export function viewArguments(
+  args: readonly string[],
+  commands: ViewCommands,
+  explicitJson: boolean,
+  valueFlagsOf?: ValueFlagsOf,
+) {
   if (args[0] !== "call" && (args.includes("--help") || args.includes("-h"))) return { args };
   const rest: string[] = [];
-  const items = args.values();
   let name: string | undefined;
   let error: string | undefined;
-  for (const arg of items) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === undefined) continue;
     if (arg === "--") {
-      rest.push(arg, ...items);
+      rest.push(...args.slice(index));
       break;
     }
     if (arg === "--json") explicitJson = true;
     else if (arg === "--view") {
       if (name !== undefined) error = "Give --view only once.";
-      name = items.next().value;
+      name = args[++index];
       if (!name) error = "Give a name after --view.";
-    } else rest.push(arg);
+    } else {
+      rest.push(arg);
+      if (!arg.includes("=") && valueFlagsOf !== undefined && valueFlagsOf(rest).includes(arg)) {
+        const next = args[index + 1];
+        if (next !== undefined) {
+          rest.push(next);
+          index += 1;
+        }
+      }
+    }
   }
   const views = commands(rest);
   if (views === undefined) return { args };

@@ -274,41 +274,6 @@ func RunCLI[C any](
 		}
 	}
 
-	var form OutputForm
-	var restArgs []string
-	if options.Output == nil {
-		form = OutputFormJSON
-		restArgs = append([]string(nil), programArguments(args)...)
-	} else {
-		autoFn := func() OutputForm {
-			if options.AutoForm != nil {
-				return *options.AutoForm
-			}
-			return OutputFormJSON
-		}
-		chosenForm, chosenArgs, errCode, errMsg := options.Output.Decide(args, autoFn)
-		if errMsg != "" {
-			ioCfg.Stderr(errMsg)
-			return errCode, ""
-		}
-		form = chosenForm
-		restArgs = chosenArgs
-	}
-
-	useColor := options.Color != nil && *options.Color
-	usePretty := options.Pretty != nil && *options.Pretty
-	declared := objectAt(objectAt(catalog, "targets"), target)
-	cliOptions := objectAt(objectAt(declared, "options"), "cli")
-	p := &printer{
-		preferences: objectAt(cliOptions, "preferredViews"),
-		choice:      viewChoice{json: options.Output != nil && slices.Contains(beforeStop(programArguments(args)), "--json")},
-		form:        form,
-		catalog:     catalog,
-		formats:     formats,
-		ui:          NewCLIUI(useColor),
-		pretty:      usePretty,
-	}
-
 	schemaOf := func(entry map[string]any) map[string]any {
 		rawIn, ok := entry["input"].(map[string]any)
 		if !ok {
@@ -321,6 +286,106 @@ func RunCLI[C any](
 			return e
 		}
 		return map[string]any{}
+	}
+	withoutViewFlags := func(flags []string, hasViews bool) []string {
+		if !hasViews {
+			return flags
+		}
+		out := make([]string, 0, len(flags))
+		for _, flag := range flags {
+			if flag != "--json" && flag != "--view" {
+				out = append(out, flag)
+			}
+		}
+		return out
+	}
+	commandValueFlags := func(prefix []string) []string {
+		if len(prefix) == 0 {
+			return nil
+		}
+		first := prefix[0]
+		if first == "call" || first == "list" {
+			return nil
+		}
+		if first == "watch" {
+			if len(prefix) < 2 {
+				return nil
+			}
+			ev, _ := events[prefix[1]].(map[string]any)
+			return valueFlagsOf(aliasEvent, schemaOf(ev))
+		}
+		var best *commandEntry
+		for i := range commands {
+			cmd := &commands[i]
+			if len(cmd.path) <= len(prefix) && sliceStartsWith(prefix, cmd.path) {
+				if best == nil || len(cmd.path) > len(best.path) {
+					best = cmd
+				}
+			}
+		}
+		if best != nil {
+			entry := capabilityEntry(best.id)
+			_, hasViews := entry["views"]
+			return withoutViewFlags(valueFlagsOf(aliasCapability, schemaOf(entry)), hasViews)
+		}
+		matchedAlias, _, _ := aliasOfArgs(prefix, aliasRes.aliases, paths)
+		if matchedAlias == nil && aliasRes.defaultAlias != nil && strings.HasPrefix(first, "--") && !slices.Contains(facts.ProgramFlags, first) {
+			isFlagAlias := false
+			for i := range aliasRes.aliases {
+				if aliasRes.aliases[i].name == first {
+					isFlagAlias = true
+					break
+				}
+			}
+			if !isFlagAlias {
+				matchedAlias = aliasRes.defaultAlias
+			}
+		}
+		if matchedAlias != nil {
+			hasViews := false
+			if matchedAlias.kind == aliasCapability {
+				_, hasViews = capabilityEntry(matchedAlias.id)["views"]
+			}
+			return withoutViewFlags(valueFlagsOf(matchedAlias.kind, aliasInputSchema(catalog, matchedAlias)), hasViews)
+		}
+		return nil
+	}
+
+	var form OutputForm
+	var restArgs []string
+	explicitJSON := false
+	if options.Output == nil {
+		form = OutputFormJSON
+		restArgs = append([]string(nil), programArguments(args)...)
+	} else {
+		autoFn := func() OutputForm {
+			if options.AutoForm != nil {
+				return *options.AutoForm
+			}
+			return OutputFormJSON
+		}
+		chosenForm, chosenArgs, chosenExplicitJSON, errCode, errMsg := options.Output.decideWith(args, autoFn, commandValueFlags)
+		if errMsg != "" {
+			ioCfg.Stderr(errMsg)
+			return errCode, ""
+		}
+		form = chosenForm
+		restArgs = chosenArgs
+		explicitJSON = chosenExplicitJSON
+	}
+
+	useColor := options.Color != nil && *options.Color
+	usePretty := options.Pretty != nil && *options.Pretty
+	declared := objectAt(objectAt(catalog, "targets"), target)
+	cliOptions := objectAt(objectAt(declared, "options"), "cli")
+	p := &printer{
+		preferences: objectAt(cliOptions, "preferredViews"),
+		choice:      viewChoice{json: explicitJSON},
+		form:        form,
+		catalog:     catalog,
+		formats:     formats,
+		ui:          NewCLIUI(useColor),
+		pretty:      usePretty,
 	}
 	usageOf := func(id string) string {
 		return capabilityUsage(options.Name, id, schemaOf(capabilityEntry(id)))
@@ -465,7 +530,7 @@ func RunCLI[C any](
 				cf := acidcat.NewCallFailure(acidcat.KindUnknownCapability, fmt.Sprintf("There is no capability %s.", id))
 				return p.callFailure(ioCfg, cf), nil
 			}
-			inputArgs, cf := p.viewArgs(capabilityEntry(id), effectiveArgs[2:])
+			inputArgs, cf := p.viewArgs(capabilityEntry(id), effectiveArgs[2:], nil)
 			if cf != nil {
 				return p.callFailure(ioCfg, cf), nil
 			}
@@ -504,7 +569,9 @@ func RunCLI[C any](
 			rest := effectiveArgs[aliasWords:]
 			if aliasMatch.kind == aliasCapability && !isHelp(rest) {
 				var cf *acidcat.CallFailure
-				rest, cf = p.viewArgs(capabilityEntry(aliasMatch.id), rest)
+				entry := capabilityEntry(aliasMatch.id)
+				_, hasViews := entry["views"]
+				rest, cf = p.viewArgs(entry, rest, withoutViewFlags(valueFlagsOf(aliasCapability, aliasInputSchema(catalog, aliasMatch)), hasViews))
 				if cf != nil {
 					return p.callFailure(ioCfg, cf), nil
 				}
@@ -557,7 +624,8 @@ func RunCLI[C any](
 			ioCfg.Stdout(helpText(usageOf(matched.id), descriptionOf(entry), schema))
 			return ExitValue, nil
 		}
-		flags, cf := p.viewArgs(entry, flags)
+		_, hasViews := entry["views"]
+		flags, cf := p.viewArgs(entry, flags, withoutViewFlags(valueFlagsOf(aliasCapability, schema), hasViews))
 		if cf != nil {
 			return p.callFailure(ioCfg, cf), nil
 		}

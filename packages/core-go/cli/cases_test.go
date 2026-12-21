@@ -621,7 +621,7 @@ func TestOutputViews(t *testing.T) {
 			args = []string{"--view", c.Request}
 		}
 		p := printer{}
-		_, failure := p.viewArgs(map[string]any{"views": views}, args)
+		_, failure := p.viewArgs(map[string]any{"views": views}, args, nil)
 		var value any
 		var media string
 		if failure == nil {

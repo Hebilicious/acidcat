@@ -999,6 +999,10 @@ test("programmatic generate exports produce the declarations for each core and t
   assert.equal(generateSource(catalog, "effect"), generateEffect(catalog));
   assert.equal(generateSource(catalog, "rust"), generateRust(catalog));
   assert.equal(generateSource(catalog, "go"), generateGo(catalog));
+  assert.match(generateGo(catalog), /^package catalog$/mu);
+  assert.match(generateGo(catalog, { packageName: "acidcatgen" }), /^package acidcatgen$/mu);
+  assert.throws(() => generateGo(catalog, { packageName: "func" }), GenerateError);
+  assert.throws(() => generateGo(catalog, { packageName: "BadName" }), GenerateError);
   assert.match(generateTs(catalog), /export const demoPing\b/u);
   assert.match(generateEffect(catalog), /export const demoPing\b/u);
 
@@ -1391,4 +1395,262 @@ test("generate --out creates missing parent directories and reports write errors
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /the file cannot be written/u);
   assert.doesNotMatch(failed.stderr, /PlatformError|at file:\/\//u);
+});
+
+test("generate preserves typed structs for constraint-only objects and falls back safely when constraints introduce undeclared properties", (t) => {
+  const { folder, file } = folderOf(t);
+  writeFileSync(file, `{
+    "acidcat": "0.1",
+    "targets": { "app": { "surfaces": ["typescript", "rust", "go"] } },
+    "$defs": { "Pair": { "type": "object", "properties": { "first": { "type": "string" }, "second": { "type": "integer" } }, "dependentRequired": { "first": ["second"] } } },
+    "capabilities": {
+      "job.run": {
+        "description": "Run a constrained job.",
+        "audience": ["app"],
+        "input": {
+          "type": "object",
+          "properties": {
+            "mode": { "enum": ["fast", "full"] }, "token": { "type": "string" }, "a": { "type": "string" }, "b": { "type": "string" },
+            "pair": { "$ref": "#/$defs/Pair" },
+            "note": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "alt": { "oneOf": [{ "type": "integer" }, { "type": "null" }] }
+          },
+          "anyOf": [{ "required": ["a"] }, { "required": ["b"] }],
+          "if": { "properties": { "mode": { "const": "full" } }, "required": ["mode"] }, "then": { "required": ["token"] }
+        },
+        "output": { "type": "object", "properties": { "summary": { "type": "string" } }, "required": ["summary"] }
+      },
+      "job.ext": {
+        "description": "Extend with undeclared allOf key.",
+        "audience": ["app"],
+        "input": { "type": "object", "properties": { "a": { "type": "string" } }, "allOf": [{ "type": "object", "properties": { "b": { "type": "integer" } }, "required": ["b"] }] },
+        "output": { "type": "object", "properties": { "seenB": { "type": "integer" } }, "required": ["seenB"] }
+      }
+    }
+  }`);
+  const valid = { mode: "full", token: "t", a: "a", pair: { first: "x", second: 2 }, note: null, alt: 7 };
+  const bads = [{ mode: "fast" }, { mode: "full", a: "a" }, { a: "a", pair: { first: "x" } }];
+
+  const effectOut = join(folder, "effect.ts");
+  const tsOut = join(folder, "ts.ts");
+  assert.equal(generate(file, "effect", effectOut).status, 0);
+  assert.equal(generate(file, "ts", tsOut).status, 0);
+  const effectSource = readFileSync(effectOut, "utf-8");
+  const jobRunDecl = /export const JobRunInput =[\s\S]*?export type JobRunInput =/u.exec(effectSource)?.[0] ?? "";
+  assert.match(jobRunDecl, /checked\([\s\S]*Schema\.Struct\(/u);
+  assert.doesNotMatch(jobRunDecl, /Schema\.Union\(\[Schema\.Struct/u);
+  assert.match(jobRunDecl, /"note": Schema\.optionalKey\(Schema\.Union\(\[Schema\.String, Schema\.Null\]\)\)/u);
+  assert.match(jobRunDecl, /"alt": Schema\.optionalKey\(Schema\.Union\(\[Schema\.Int, Schema\.Null\], \{ mode: "oneOf" \}\)\)/u);
+  assert.match(effectSource, /"b": Schema\.Int/u);
+
+  const effectProgram = runInExample(effectSource + `
+import assert from "node:assert/strict";
+import { App, Capability, Session } from "@acid-cat/core-effect";
+import { Effect } from "effect";
+const runJob = Capability.make({ ...jobRun, run: (i) => Effect.succeed({ summary: \`\${i.a ?? i.b ?? ""}:\${i.pair?.first ?? ""}:\${i.note ?? ""}\` }) });
+const extJob = Capability.make({ ...jobExt, run: (i) => Effect.succeed({ seenB: i.b }) });
+await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+  const s = yield* Session.make(App.make({ ...application, capabilities: [runJob, extJob] }), { target: "app" });
+  assert.deepEqual(yield* s.invoke(jobRun.id, ${JSON.stringify(valid)}), { ok: true, value: { summary: "a:x:" } });
+  for (const bad of ${JSON.stringify(bads)}) assert.equal((yield* s.invoke(jobRun.id, bad)).kind, "invalid-input");
+  assert.deepEqual(yield* s.invoke(jobExt.id, { a: "hi", b: 9 }), { ok: true, value: { seenB: 9 } });
+})));
+`);
+  assert.equal(effectProgram.status, 0, effectProgram.stderr);
+
+  const tsProgram = runInExample(readFileSync(tsOut, "utf-8") + `
+import assert from "node:assert/strict";
+import { createSession, defineApp, defineCapability, ok } from "@acid-cat/core-ts";
+const app = defineApp({ ...application, capabilities: [
+  defineCapability({ ...jobRun, run: (i) => ok({ summary: \`\${i.a ?? ""}:\${i.pair?.first ?? ""}\` }) }),
+  defineCapability({ ...jobExt, run: (i) => ok({ seenB: i.b }) }),
+] });
+await using s = createSession(app, { target: "app", context: {} });
+assert.deepEqual(await s.invoke(jobRun.id, ${JSON.stringify(valid)}), { ok: true, value: { summary: "a:x" } });
+for (const bad of ${JSON.stringify(bads)}) { const r = await s.invoke(jobRun.id, bad); assert.equal("kind" in r && r.kind, "invalid-input"); }
+assert.deepEqual(await s.invoke(jobExt.id, { a: "hi", b: 9 }), { ok: true, value: { seenB: 9 } });
+`);
+  assert.equal(tsProgram.status, 0, tsProgram.stderr);
+
+  const rustFolder = join(folder, "rust");
+  mkdirSync(join(rustFolder, "src"), { recursive: true });
+  const rustOut = join(rustFolder, "src", "catalog.rs");
+  assert.equal(generate(file, "rust", rustOut).status, 0);
+  const rustSource = readFileSync(rustOut, "utf-8");
+  for (const pat of [/pub struct Pair \{/u, /pub struct JobRunInput \{/u, /pub note: Option<String>,/u, /pub alt: Option<i64>,/u, /pub type JobExtInput = serde_json::Value;/u]) {
+    assert.match(rustSource, pat);
+  }
+  const rustProgram = runRust(rustFolder, `mod catalog;
+use std::sync::Arc;
+use acid_cat_core::{Kind, Outcome, Session};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+#[tokio::main]
+async fn main() {
+    let run = catalog::job_run::<()>().run(|i: catalog::JobRunInput, _| async move {
+        Ok(catalog::JobRunOutput { summary: format!("{}:{}", i.a.unwrap_or_default(), i.pair.and_then(|p| p.first).unwrap_or_default()) })
+    });
+    let ext = catalog::job_ext::<()>().run(|i: catalog::JobExtInput, _| async move {
+        Ok(catalog::JobExtOutput { seen_b: i["b"].as_i64().unwrap() })
+    });
+    let app = catalog::application().capability(run).capability(ext).build().unwrap();
+    let (s, c) = (Session::open(&app, "app", Arc::new(())), CancellationToken::new());
+    let valid: Value = serde_json::from_str(${JSON.stringify(JSON.stringify(valid))}).unwrap();
+    assert_eq!(s.invoke("job.run", valid, &c).await, Outcome::Value(json!({ "summary": "a:x" })));
+    let bads: Vec<Value> = serde_json::from_str(${JSON.stringify(JSON.stringify(bads))}).unwrap();
+    for bad in bads {
+        assert!(matches!(s.invoke("job.run", bad, &c).await, Outcome::CallFailure(f) if f.kind == Kind::InvalidInput));
+    }
+    assert_eq!(s.invoke("job.ext", json!({ "a": "hi", "b": 9 }), &c).await, Outcome::Value(json!({ "seenB": 9 })));
+}`);
+  assert.equal(rustProgram.status, 0, rustProgram.stderr);
+
+  const goFolder = join(folder, "go");
+  mkdirSync(join(goFolder, "catalog"), { recursive: true });
+  const goOut = join(goFolder, "catalog", "catalog_generated.go");
+  assert.equal(generate(file, "go", goOut).status, 0);
+  assert.equal(spawnSync("gofmt", ["-l", goOut], { encoding: "utf-8" }).stdout.trim(), "");
+  const goSource = readFileSync(goOut, "utf-8");
+  for (const pat of [/type Pair struct \{/u, /type JobRunInput struct \{/u, /Note\s+acidcat\.Nullable\[string\]/u, /Alt\s+acidcat\.Nullable\[int64\]/u, /type JobExtInput = any/u]) {
+    assert.match(goSource, pat);
+  }
+  const goProgram = runGo(goFolder, `package main
+import (
+	"context"
+	"encoding/json"
+	"os"
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"generated/catalog"
+)
+func main() {
+	run := catalog.JobRun[struct{}]().Run(func(_ context.Context, i catalog.JobRunInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (catalog.JobRunOutput, error) {
+		a, p := "", ""
+		if i.A != nil { a = *i.A }
+		if i.Pair != nil && i.Pair.First != nil { p = *i.Pair.First }
+		return catalog.JobRunOutput{Summary: a + ":" + p}, nil
+	})
+	ext := catalog.JobExt[struct{}]().Run(func(_ context.Context, i catalog.JobExtInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (catalog.JobExtOutput, error) {
+		return catalog.JobExtOutput{SeenB: int64(i.(map[string]any)["b"].(float64))}, nil
+	})
+	app, err := catalog.Application[struct{}]().Capability(run).Capability(ext).Build()
+	if err != nil { os.Exit(1) }
+	s := acidcat.OpenSession(app, "app", struct{}{})
+	defer s.Close()
+	var valid map[string]any
+	var bads []map[string]any
+	_ = json.Unmarshal([]byte(${JSON.stringify(JSON.stringify(valid))}), &valid)
+	_ = json.Unmarshal([]byte(${JSON.stringify(JSON.stringify(bads))}), &bads)
+	if r := s.Invoke(context.Background(), "job.run", valid); r.Kind != acidcat.OutcomeValue || !acidcat.JSONEqual(r.Value, map[string]any{"summary": "a:x"}) { os.Exit(2) }
+	for _, bad := range bads {
+		if r := s.Invoke(context.Background(), "job.run", bad); r.Kind != acidcat.OutcomeCallFailure || r.CallFailure.Kind != acidcat.KindInvalidInput { os.Exit(3) }
+	}
+	if r := s.Invoke(context.Background(), "job.ext", map[string]any{"a": "hi", "b": 9}); r.Kind != acidcat.OutcomeValue || !acidcat.JSONEqual(r.Value, map[string]any{"seenB": 9}) { os.Exit(4) }
+}`);
+  assert.equal(goProgram.status, 0, goProgram.stderr);
+
+  const undeclared: Catalog = {
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript", "rust", "go"] } },
+    capabilities: {
+      "job.const": { description: "Const extra key.", audience: ["app"], input: { type: "object", properties: { a: { type: "string" } }, allOf: [{ const: { a: "a", c: 1 } }] } },
+      "job.enum": { description: "Enum extra key.", audience: ["app"], input: { type: "object", properties: { a: { type: "string" } }, allOf: [{ enum: [{ a: "a", c: 1 }] }] } },
+    },
+  };
+  for (const name of ["JobConstInput", "JobEnumInput"]) {
+    assert.match(generateGo(undeclared), new RegExp(`type ${name} = any`, "u"));
+    assert.match(generateRust(undeclared), new RegExp(`pub type ${name} = serde_json::Value;`, "u"));
+    assert.match(generateEffect(undeclared), new RegExp(`export const ${name} = app\\.withJsonSchema\\(\\s*checked\\(Schema\\.Json`, "u"));
+  }
+});
+
+test("generate --core effect auto-fills _tag on failure .make() for plain, empty, checked, and checkedFailure schemas while requiring _tag on decode", (t) => {
+  const { folder, file } = folderOf(t);
+  const closed = (properties: object, required: readonly string[]) => ({ type: "object", properties, required, additionalProperties: false });
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript"] } },
+    capabilities: {
+      "files.read": {
+        description: "Read a file.",
+        audience: ["app"],
+        failures: {
+          UnreadableFile: {
+            type: "object",
+            properties: {
+              file: { type: "string" },
+              reason: { type: "string" },
+              nested: { type: "object", properties: { _tag: { const: "UnreadableFile" } }, required: ["_tag"] },
+            },
+            required: ["file", "reason"],
+          },
+          Offline: { type: "object" },
+          NotFound: closed({ _tag: { const: "NotFound" }, id: { type: "string" } }, ["_tag", "id"]),
+          Busy: closed({ retryAfter: { type: "integer" } }, ["retryAfter"]),
+        },
+      },
+    },
+  }));
+  assert.equal(spawnSync(process.execPath, [bundledProgram("src/main.ts"), "format", "--write", file], { encoding: "utf-8" }).status, 0);
+  const canonical = readFileSync(file, "utf-8");
+
+  const effectOut = join(folder, "effect.ts");
+  assert.equal(generate(file, "effect", effectOut).status, 0);
+  const effectSource = readFileSync(effectOut, "utf-8");
+  for (const tag of ["UnreadableFile", "Offline", "NotFound", "Busy"]) {
+    assert.match(effectSource, new RegExp(`"_tag": Schema\\.tag\\("${tag}"\\)`, "u"));
+  }
+  assert.match(effectSource, /"nested": Schema\.optionalKey\([\s\S]*"_tag": Schema\.Literal\("UnreadableFile"\)/u);
+
+  writeFileSync(join(folder, "use-effect.ts"), `import { FailureBusy, FailureNotFound, FailureOffline, FailureUnreadableFile } from "./effect.ts";
+
+export const unreadable: FailureUnreadableFile = FailureUnreadableFile.make({ file: "a.json", reason: "ENOENT" });
+export const unreadableTagged: FailureUnreadableFile = FailureUnreadableFile.make({ _tag: "UnreadableFile", file: "a.json", reason: "ENOENT" });
+export const offline: FailureOffline = FailureOffline.make({});
+export const offlineTagged: FailureOffline = FailureOffline.make({ _tag: "Offline" });
+export const notFound: FailureNotFound = FailureNotFound.make({ id: "a" });
+export const notFoundTagged: FailureNotFound = FailureNotFound.make({ _tag: "NotFound", id: "a" });
+export const busy: FailureBusy = FailureBusy.make({ retryAfter: 3 });
+export const busyTagged: FailureBusy = FailureBusy.make({ _tag: "Busy", retryAfter: 3 });
+// @ts-expect-error UnreadableFile requires file and reason.
+export const missingFields = FailureUnreadableFile.make({ file: "a.json" });
+// @ts-expect-error NotFound rejects a wrong _tag.
+export const wrongTag = FailureNotFound.make({ _tag: "Other", id: "a" });
+`);
+  symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));
+  writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({
+    extends: fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url)),
+    include: ["effect.ts", "use-effect.ts"],
+  }));
+  const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
+  assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
+
+  const program = runInExample(effectSource + `
+import assert from "node:assert/strict";
+import { App, Capability } from "@acid-cat/core-effect";
+import { Effect } from "effect";
+
+assert.deepEqual(FailureUnreadableFile.make({ file: "a.json", reason: "ENOENT" }), { _tag: "UnreadableFile", file: "a.json", reason: "ENOENT" });
+assert.deepEqual(FailureUnreadableFile.make({ _tag: "UnreadableFile", file: "a.json", reason: "ENOENT" }), { _tag: "UnreadableFile", file: "a.json", reason: "ENOENT" });
+assert.deepEqual(FailureOffline.make({}), { _tag: "Offline" });
+assert.deepEqual(FailureOffline.make({ _tag: "Offline" }), { _tag: "Offline" });
+assert.deepEqual(FailureNotFound.make({ id: "a" }), { _tag: "NotFound", id: "a" });
+assert.deepEqual(FailureNotFound.make({ _tag: "NotFound", id: "a" }), { _tag: "NotFound", id: "a" });
+assert.deepEqual(FailureBusy.make({ retryAfter: 3 }), { _tag: "Busy", retryAfter: 3 });
+assert.deepEqual(FailureBusy.make({ _tag: "Busy", retryAfter: 3 }), { _tag: "Busy", retryAfter: 3 });
+
+for (const [schema, valid, missing, wrong] of [
+  [FailureUnreadableFile, { _tag: "UnreadableFile", file: "a.json", reason: "ENOENT" }, { file: "a.json", reason: "ENOENT" }, { _tag: "Other", file: "a.json", reason: "ENOENT" }],
+  [FailureOffline, { _tag: "Offline" }, {}, { _tag: "Other" }],
+  [FailureNotFound, { _tag: "NotFound", id: "a" }, { id: "a" }, { _tag: "Other", id: "a" }],
+  [FailureBusy, { _tag: "Busy", retryAfter: 3 }, { retryAfter: 3 }, { _tag: "Other", retryAfter: 3 }],
+] as const) {
+  assert.deepEqual(Schema.decodeUnknownSync(schema)(valid), valid);
+  assert.throws(() => Schema.decodeUnknownSync(schema)(missing));
+  assert.throws(() => Schema.decodeUnknownSync(schema)(wrong));
+}
+
+const built = App.make({ ...application, capabilities: [Capability.make({ ...filesRead, run: () => Effect.fail(FailureUnreadableFile.make({ file: "a.json", reason: "ENOENT" })) })] });
+assert.equal(App.render(built), ${JSON.stringify(canonical)});
+`);
+  assert.equal(program.status, 0, program.stderr);
 });

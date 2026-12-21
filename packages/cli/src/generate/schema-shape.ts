@@ -12,6 +12,17 @@ export const VALUE_ONLY_KEYWORDS = new Set([
 
 export const SHAPE_KEYWORDS = new Set(["$ref", "type", "enum", "properties", "required", "items", "additionalProperties"]);
 
+export const CONSTRAINT_KEYWORDS = new Set([
+  "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "dependentRequired", "dependentSchemas",
+]);
+
+const SUBSCHEMA_SINGLE = [
+  "items", "contains", "additionalProperties", "propertyNames", "if", "then", "else", "not",
+  "unevaluatedItems", "unevaluatedProperties", "contentSchema",
+] as const;
+const SUBSCHEMA_ARRAY = ["prefixItems", "allOf", "anyOf", "oneOf"] as const;
+const SUBSCHEMA_RECORD = ["properties", "patternProperties", "dependentSchemas"] as const;
+
 export const TAG = "_tag";
 export const WHERE = "where";
 
@@ -31,8 +42,172 @@ export function isPlain(schema: JsonObject): boolean {
   return Object.keys(schema).every((keyword) => SHAPE_KEYWORDS.has(keyword) || VALUE_ONLY_KEYWORDS.has(keyword) || keyword.startsWith("x-"));
 }
 
+function hasDisallowedConstraintKeyword(sub: JsonObject): boolean {
+  return (
+    sub.$ref !== undefined ||
+    sub.$dynamicRef !== undefined ||
+    sub.patternProperties !== undefined ||
+    (sub.additionalProperties !== undefined && typeof sub.additionalProperties !== "boolean") ||
+    (sub.unevaluatedProperties !== undefined && typeof sub.unevaluatedProperties !== "boolean")
+  );
+}
+
+function isSafeObjectLiteral(value: unknown, declaredProperties: JsonObject): boolean {
+  if (!isJsonObject(value)) return true;
+  for (const [key, entry] of Object.entries(value)) {
+    if (!Object.hasOwn(declaredProperties, key)) return false;
+    const declared = declaredProperties[key];
+    if (isJsonObject(entry)) {
+      if (!isJsonObject(declared) || declared.$ref !== undefined || declared.$dynamicRef !== undefined || !isJsonObject(declared.properties)) return false;
+      if (!isSafeObjectLiteral(entry, declared.properties)) return false;
+    }
+  }
+  return true;
+}
+
+function isSafePropertyConstraint(sub: unknown, declared: unknown): boolean {
+  if (typeof sub === "boolean") return true;
+  if (!isJsonObject(sub) || hasDisallowedConstraintKeyword(sub)) return false;
+  if (Object.hasOwn(sub, "const") && isJsonObject(sub.const)) {
+    if (!isJsonObject(declared) || declared.$ref !== undefined || declared.$dynamicRef !== undefined || !isJsonObject(declared.properties)) return false;
+    if (!isSafeObjectLiteral(sub.const, declared.properties)) return false;
+  }
+  if (Array.isArray(sub.enum) && sub.enum.some((entry) => isJsonObject(entry))) {
+    if (!isJsonObject(declared) || declared.$ref !== undefined || declared.$dynamicRef !== undefined || !isJsonObject(declared.properties)) return false;
+    const { properties: declaredProps } = declared;
+    if (sub.enum.some((entry) => !isSafeObjectLiteral(entry, declaredProps))) return false;
+  }
+  if (sub.properties !== undefined || sub.required !== undefined || sub.dependentRequired !== undefined || sub.dependentSchemas !== undefined) {
+    if (!isJsonObject(declared) || declared.$ref !== undefined || declared.$dynamicRef !== undefined || !isJsonObject(declared.properties)) return false;
+    return isSafeConstraintSubschema(sub, declared.properties);
+  }
+  const declaredItems = isJsonObject(declared) ? declared.items : undefined;
+  if (sub.items !== undefined && !isSafePropertyConstraint(sub.items, declaredItems)) return false;
+  if (sub.contains !== undefined && !isSafePropertyConstraint(sub.contains, declaredItems)) return false;
+  if (sub.prefixItems !== undefined && (!Array.isArray(sub.prefixItems) || !sub.prefixItems.every((item) => isSafePropertyConstraint(item, undefined)))) return false;
+  for (const keyword of ["allOf", "anyOf", "oneOf"] as const) {
+    const list = sub[keyword];
+    if (list !== undefined && (!Array.isArray(list) || !list.every((item) => isSafePropertyConstraint(item, declared)))) return false;
+  }
+  for (const keyword of ["not", "if", "then", "else"] as const) {
+    if (sub[keyword] !== undefined && !isSafePropertyConstraint(sub[keyword], declared)) return false;
+  }
+  return true;
+}
+
+function isSafeConstraintSubschema(sub: unknown, declaredProperties: JsonObject): boolean {
+  if (typeof sub === "boolean") return true;
+  if (!isJsonObject(sub) || hasDisallowedConstraintKeyword(sub)) return false;
+  if (Object.hasOwn(sub, "const") && !isSafeObjectLiteral(sub.const, declaredProperties)) return false;
+  if (Array.isArray(sub.enum) && sub.enum.some((entry) => !isSafeObjectLiteral(entry, declaredProperties))) return false;
+  if (sub.required !== undefined) {
+    if (!Array.isArray(sub.required) || sub.required.some((name) => typeof name !== "string" || !Object.hasOwn(declaredProperties, name))) return false;
+  }
+  if (sub.dependentRequired !== undefined) {
+    if (!isJsonObject(sub.dependentRequired)) return false;
+    for (const [key, value] of Object.entries(sub.dependentRequired)) {
+      if (!Object.hasOwn(declaredProperties, key)) return false;
+      if (!Array.isArray(value) || value.some((name) => typeof name !== "string" || !Object.hasOwn(declaredProperties, name))) return false;
+    }
+  }
+  if (sub.dependentSchemas !== undefined) {
+    if (!isJsonObject(sub.dependentSchemas)) return false;
+    for (const [key, child] of Object.entries(sub.dependentSchemas)) {
+      if (!Object.hasOwn(declaredProperties, key) || !isSafeConstraintSubschema(child, declaredProperties)) return false;
+    }
+  }
+  if (sub.properties !== undefined) {
+    if (!isJsonObject(sub.properties)) return false;
+    for (const [key, child] of Object.entries(sub.properties)) {
+      if (!Object.hasOwn(declaredProperties, key) || !isSafePropertyConstraint(child, declaredProperties[key])) return false;
+    }
+  }
+  for (const keyword of ["allOf", "anyOf", "oneOf"] as const) {
+    const list = sub[keyword];
+    if (list !== undefined && (!Array.isArray(list) || !list.every((child) => isSafeConstraintSubschema(child, declaredProperties)))) return false;
+  }
+  for (const keyword of ["not", "if", "then", "else"] as const) {
+    if (sub[keyword] !== undefined && !isSafeConstraintSubschema(sub[keyword], declaredProperties)) return false;
+  }
+  return true;
+}
+
+export function isConstraintOnlyObject(schema: JsonObject): boolean {
+  if (typeName(schema) !== "object" || !isJsonObject(schema.properties)) return false;
+  const { properties } = schema;
+  if (schema.$ref !== undefined || schema.enum !== undefined || Object.hasOwn(schema, "const")) return false;
+  if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== "boolean") return false;
+  const keys = Object.keys(schema);
+  if (!keys.some((keyword) => CONSTRAINT_KEYWORDS.has(keyword))) return false;
+  if (!keys.every((keyword) => SHAPE_KEYWORDS.has(keyword) || VALUE_ONLY_KEYWORDS.has(keyword) || CONSTRAINT_KEYWORDS.has(keyword) || keyword.startsWith("x-"))) return false;
+  const required = schema.required === undefined ? [] : Array.isArray(schema.required) ? schema.required : undefined;
+  if (required === undefined || required.some((name) => typeof name !== "string" || !Object.hasOwn(properties, name))) return false;
+  const constraints: Record<string, unknown> = {};
+  for (const keyword of CONSTRAINT_KEYWORDS) {
+    if (Object.hasOwn(schema, keyword)) constraints[keyword] = schema[keyword];
+  }
+  return isSafeConstraintSubschema(constraints, properties);
+}
+
+export function stripObjectConstraints(schema: JsonObject): { readonly schema: JsonObject; readonly stripped: boolean } {
+  const dropConstraints = isConstraintOnlyObject(schema);
+  let stripped = dropConstraints;
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (dropConstraints && CONSTRAINT_KEYWORDS.has(key)) continue;
+    result[key] = value;
+  }
+  for (const keyword of SUBSCHEMA_SINGLE) {
+    const child = result[keyword];
+    if (!isJsonObject(child)) continue;
+    const next = stripObjectConstraints(child);
+    if (next.stripped) {
+      stripped = true;
+      result[keyword] = next.schema;
+    }
+  }
+  for (const keyword of SUBSCHEMA_ARRAY) {
+    const list = result[keyword];
+    if (!Array.isArray(list)) continue;
+    let changed = false;
+    const mapped = list.map((item: unknown): unknown => {
+      if (!isJsonObject(item)) return item;
+      const next = stripObjectConstraints(item);
+      if (next.stripped) {
+        changed = true;
+        return next.schema;
+      }
+      return item;
+    });
+    if (changed) {
+      stripped = true;
+      result[keyword] = mapped;
+    }
+  }
+  for (const keyword of SUBSCHEMA_RECORD) {
+    const map = result[keyword];
+    if (!isJsonObject(map)) continue;
+    let changed = false;
+    const mapped: Record<string, unknown> = {};
+    for (const [entryKey, child] of Object.entries(map)) {
+      if (isJsonObject(child)) {
+        const next = stripObjectConstraints(child);
+        if (next.stripped) changed = true;
+        mapped[entryKey] = next.schema;
+      } else {
+        mapped[entryKey] = child;
+      }
+    }
+    if (changed) {
+      stripped = true;
+      result[keyword] = mapped;
+    }
+  }
+  return { schema: stripped ? result : schema, stripped };
+}
+
 export function objectShape(schema: JsonObject): { readonly properties: JsonObject; readonly required: readonly unknown[] } | undefined {
-  if (typeName(schema) !== "object" || !isPlain(schema)) return undefined;
+  if (typeName(schema) !== "object" || (!isPlain(schema) && !isConstraintOnlyObject(schema))) return undefined;
   if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== "boolean") return undefined;
   const properties = schema.properties === undefined ? {} : isJsonObject(schema.properties) ? schema.properties : undefined;
   const required = Array.isArray(schema.required) ? schema.required : [];

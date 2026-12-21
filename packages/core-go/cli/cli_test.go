@@ -132,4 +132,17 @@ func TestCLIHumanFormatsAndAliasesBuilder(t *testing.T) {
 	if !strings.Contains(prob, "two formats") || !strings.Contains(prob, "does.not.exist") {
 		t.Fatalf("expected format problems, got %q", prob)
 	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"hi", "--name", "--json"}, "GREETING: hello --json"},
+		{[]string{"hi", "--format", "--help"}, "Usage: greeter hi"},
+	} {
+		code, out, errOut, prob = run(tc.args, cli.OutputFormHuman, false)
+		if prob != "" || code != cli.ExitValue || errOut != "" || !strings.Contains(out, tc.want) {
+			t.Fatalf("%v: code=%d prob=%q out=%q err=%q", tc.args, code, prob, out, errOut)
+		}
+	}
 }
