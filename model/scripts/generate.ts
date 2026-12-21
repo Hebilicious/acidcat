@@ -289,7 +289,7 @@ async function modelState(file: string, main: string): Promise<unknown> {
   }
 }
 
-const [state, verdictState, audienceState, viewsState, accessState, refreshState, factsState, aliasState, filterState] = await Promise.all([
+const [state, verdictState, audienceState, viewsState, accessState, refreshState, factsState, aliasState, filterState, flagSetsState] = await Promise.all([
   modelState("cli-output-cases.qnt", "cliOutputCases"),
   modelState("verdict.qnt", "verdict"),
   modelState("input-property-audience.qnt", "inputPropertyAudience"),
@@ -299,6 +299,7 @@ const [state, verdictState, audienceState, viewsState, accessState, refreshState
   modelState("facts.qnt", "factsData"),
   modelState("cli-alias-cases.qnt", "cliAliasCases"),
   modelState("cli-filter-cases.qnt", "cliFilterCases"),
+  modelState("cli-flagsets-cases.qnt", "cliFlagSetsCases"),
 ]);
 
 const MESSAGE_KEYS = [
@@ -1457,6 +1458,47 @@ const accessCases = JSON.stringify({
   })),
 }, null, 2) + "\n";
 
+const flagSetsCasesJson = JSON.stringify({
+  validationCases: list(field(flagSetsState, "validationCases")).map((each) => {
+    const input = field(each, "input");
+    return {
+      input: {
+        inTarget: boolean(field(input, "inTarget")),
+        propVisible: boolean(field(input, "propVisible")),
+        isObjectWithProps: boolean(field(input, "isObjectWithProps")),
+        hasForbiddenChild: boolean(field(input, "hasForbiddenChild")),
+        hasPrimary: boolean(field(input, "hasPrimary")),
+        primaryInProps: boolean(field(input, "primaryInProps")),
+        primaryRequired: boolean(field(input, "primaryRequired")),
+        primaryIsBool: boolean(field(input, "primaryIsBool")),
+        hasCollision: boolean(field(input, "hasCollision")),
+        inAliasArguments: boolean(field(input, "inAliasArguments")),
+      },
+      valid: boolean(field(each, "valid")),
+      reason: string(field(each, "reason")),
+    };
+  }),
+  runtimeCases: list(field(flagSetsState, "runtimeCases")).map((each) => {
+    const input = field(each, "input");
+    const result = field(each, "result");
+    return {
+      input: {
+        topRequired: boolean(field(input, "topRequired")),
+        hasRequiredChild: boolean(field(input, "hasRequiredChild")),
+        requiredChildGiven: boolean(field(input, "requiredChildGiven")),
+        optionalChildGiven: boolean(field(input, "optionalChildGiven")),
+        stdinRequested: boolean(field(input, "stdinRequested")),
+      },
+      result: {
+        outcome: string(field(result, "outcome")),
+        exitCode: integer(field(result, "exitCode")),
+        readsStdin: boolean(field(result, "readsStdin")),
+        includeProperty: boolean(field(result, "includeProperty")),
+      },
+    };
+  }),
+}, null, 2) + "\n";
+
 const outputs: readonly (readonly [string, string])[] = [
   ["test-support/output-views.json", JSON.stringify(list(field(viewsState, "cases")).map((item) => ({
     request: string(field(item, "request")), first: boolean(field(item, "first")), second: boolean(field(item, "second")), selected: string(field(item, "selected")),
@@ -1482,6 +1524,7 @@ const outputs: readonly (readonly [string, string])[] = [
   ["packages/core-rust/tests/fixtures/cli_alias_cases.json", aliasCasesJson],
   ["packages/spec-ts/test/fixtures/cli-filter-cases.json", filterCasesJson],
   ["packages/core-rust/tests/fixtures/cli_filter_cases.json", filterCasesJson],
+  ["packages/spec-ts/test/fixtures/cli-flagsets-cases.json", flagSetsCasesJson],
   ["model/lifecycle/Facts.tla", tlaFacts],
 ];
 

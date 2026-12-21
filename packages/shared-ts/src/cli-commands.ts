@@ -1,13 +1,14 @@
 import {
   CLI_GENERIC_COMMANDS,
   CLI_RESUME_FLAGS,
+  cliAliasFlagSets,
   cliAliasInput,
   cliAliasOfArgs,
-  cliFlagSpellings,
+  cliFlagSetsOf,
+  cliInputFlagNames,
   cliInputSchema,
   cliValueFlags,
   commandPath,
-  isJsonObject,
   ownMember,
 } from "@acid-cat/spec-ts";
 import type { CatalogDocument, CliAliases, CliFlagCase } from "@acid-cat/spec-ts";
@@ -27,7 +28,12 @@ export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases
     .map(([id, capability]) => ({
       path: commandPath(id),
       flags: withoutViews(
-        cliValueFlags({ kind: "capability" }, capability.input === undefined ? undefined : cliInputSchema(capability.input, types), flagCase),
+        cliValueFlags(
+          { kind: "capability" },
+          capability.input === undefined ? undefined : cliInputSchema(capability.input, types),
+          flagCase,
+          cliFlagSetsOf(catalog, undefined, id),
+        ),
         capability.views !== undefined,
       ),
     }))
@@ -43,7 +49,7 @@ export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases
   const aliasFlags = new Map(
     declared.aliases.map((alias) => {
       const hasViews = alias.kind === "capability" && ownMember(catalog.capabilities, alias.id)?.views !== undefined;
-      return [alias.name, withoutViews(cliValueFlags(alias, cliAliasInput(catalog, alias), flagCase), hasViews)] as const;
+      return [alias.name, withoutViews(cliValueFlags(alias, cliAliasInput(catalog, alias), flagCase, cliAliasFlagSets(catalog, undefined, alias)), hasViews)] as const;
     }),
   );
   const defaultFlags = declared.default === undefined ? [] : (aliasFlags.get(declared.default.name) ?? []);
@@ -88,9 +94,9 @@ export function takenFlags(catalog: CatalogDocument, aliases: readonly { readonl
     ...Object.entries(catalog.events ?? {}).map(([id, { input }]) => ({ member: "event", id, input })),
   ];
   for (const { member, id, input } of members) {
-    const properties = input === undefined ? undefined : cliInputSchema(input, types).properties;
-    for (const property of Object.keys(isJsonObject(properties) ? properties : {})) {
-      for (const spelling of cliFlagSpellings(property, flagCase)) take(`--${spelling}`, `a flag of the ${member} ${id}`);
+    const schema = input === undefined ? undefined : cliInputSchema(input, types);
+    for (const flag of cliInputFlagNames(schema, flagCase, member === "capability" ? cliFlagSetsOf(catalog, undefined, id) : undefined)) {
+      take(`--${flag}`, `a flag of the ${member} ${id}`);
     }
   }
   return taken;

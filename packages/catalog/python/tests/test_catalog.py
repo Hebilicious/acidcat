@@ -86,6 +86,47 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaisesRegex(CatalogError, "no filterable field"):
             Catalog().where({"type": "object", "properties": {"tags": {"type": "array"}}})
 
+    def test_writes_options_cli_flag_sets_in_canonical_form(self) -> None:
+        catalog = Catalog()
+        catalog.target(
+            "cli",
+            surfaces=["cli"],
+            options={
+                "cli": {
+                    "flagSets": {
+                        "implementation.conform": {
+                            "webhook": {},
+                            "capnp": {"primary": "address"},
+                        }
+                    }
+                }
+            },
+        )
+        catalog.capability(
+            "implementation.conform",
+            description="Run conformance checks.",
+            audience=["cli"],
+            input={
+                "type": "object",
+                "properties": {
+                    "capnp": {
+                        "type": "object",
+                        "title": "Cap'n Proto",
+                        "required": ["address"],
+                        "properties": {"address": {"type": "string"}, "tls": {"type": "boolean"}},
+                    },
+                    "webhook": {
+                        "type": "object",
+                        "title": "Webhook",
+                        "required": ["cert"],
+                        "properties": {"cert": {"type": "string"}, "minTtlMs": {"type": "integer"}},
+                    },
+                },
+            },
+        )
+        expected = (TESTDATA / "flagsets.acidcat.json").read_text(encoding="utf-8")
+        self.assertEqual(catalog.render(), expected)
+
     def test_reports_the_shared_invalid_catalog_cases(self) -> None:
         cases = json.loads((TESTDATA / "invalid.json").read_text(encoding="utf-8"))["cases"]
         for entry in cases:

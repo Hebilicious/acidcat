@@ -220,6 +220,45 @@ test("the library refuses filters for an item schema with no filterable field", 
   assert.throws(() => catalog.where({ type: "object", properties: { tags: { type: "array" } } }), /no filterable field/);
 });
 
+test("the library writes options.cli.flagSets in canonical form", () => {
+  const catalog = new Catalog()
+    .target("cli", {
+      surfaces: ["cli"],
+      options: {
+        cli: {
+          flagSets: {
+            "implementation.conform": {
+              webhook: {},
+              capnp: { primary: "address" },
+            },
+          },
+        },
+      },
+    })
+    .capability("implementation.conform", {
+      description: "Run conformance checks.",
+      audience: ["cli"],
+      input: {
+        type: "object",
+        properties: {
+          capnp: {
+            type: "object",
+            title: "Cap'n Proto",
+            required: ["address"],
+            properties: { address: { type: "string" }, tls: { type: "boolean" } },
+          },
+          webhook: {
+            type: "object",
+            title: "Webhook",
+            required: ["cert"],
+            properties: { cert: { type: "string" }, minTtlMs: { type: "integer" } },
+          },
+        },
+      },
+    });
+  assert.equal(catalog.render(), expected("../testdata/flagsets.acidcat.json"));
+});
+
 for (const entry of readInvalidCases()) {
   test(`the library rejects ${entry.name}`, () => {
     if (entry.ops !== undefined) {

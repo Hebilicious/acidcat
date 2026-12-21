@@ -1,9 +1,10 @@
 import { viewErrors } from "@acid-cat/spec-ts";
-import type { OutputViews } from "@acid-cat/spec-ts";
+import type { CliFlagSet, CliFlagSets, OutputViews } from "@acid-cat/spec-ts";
 import { byCodePoint, canonicalText } from "./canonical.ts";
 import { isJsonObject, reference, Schemas, type SchemaSource } from "./standard.ts";
 
 export { canonicalText } from "./canonical.ts";
+export type { CliFlagSet, CliFlagSets };
 
 /** A JSON Schema 2020-12 schema, written as a plain object. */
 export type Schema = { readonly [keyword: string]: unknown };

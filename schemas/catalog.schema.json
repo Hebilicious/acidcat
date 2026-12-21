@@ -148,6 +148,30 @@
           "description": "The name of the default alias: a command alias that runs when the command line gets no command.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+        },
+        "flagSets": {
+          "description": "Top-level object input properties of capabilities whose child properties appear as command-line flags. See spec/surfaces/cli.md#flag-sets.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "$ref": "#/$defs/cliFlagSet"
+            }
+          }
+        }
+      }
+    },
+    "cliFlagSet": {
+      "description": "A flag-set definition for one top-level object input property. Other members start with x-; acid-cat check rejects other members.",
+      "type": "object",
+      "properties": {
+        "primary": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },

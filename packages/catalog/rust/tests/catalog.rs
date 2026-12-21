@@ -320,3 +320,61 @@ fn writes_canonical_json_with_no_spaces_and_every_key_sorted() {
         r#"{"a":{"c":true,"d":null},"b":[1,"x\u0001\"\n"]}"#
     );
 }
+
+#[test]
+fn writes_options_cli_flag_sets_in_canonical_form() {
+    let mut catalog = Catalog::new(None, None);
+    catalog
+        .target(
+            "cli",
+            Target {
+                surfaces: vec!["cli".into()],
+                options: Some(json!({
+                    "cli": {
+                        "flagSets": {
+                            "implementation.conform": {
+                                "webhook": {},
+                                "capnp": { "primary": "address" }
+                            }
+                        }
+                    }
+                })),
+                ..Target::default()
+            },
+        )
+        .capability(
+            "implementation.conform",
+            Capability {
+                description: "Run conformance checks.".into(),
+                audience: vec!["cli".into()],
+                input: Some(json!({
+                    "type": "object",
+                    "properties": {
+                        "capnp": {
+                            "type": "object",
+                            "title": "Cap'n Proto",
+                            "required": ["address"],
+                            "properties": {
+                                "address": { "type": "string" },
+                                "tls": { "type": "boolean" }
+                            }
+                        },
+                        "webhook": {
+                            "type": "object",
+                            "title": "Webhook",
+                            "required": ["cert"],
+                            "properties": {
+                                "cert": { "type": "string" },
+                                "minTtlMs": { "type": "integer" }
+                            }
+                        }
+                    }
+                })),
+                ..Capability::default()
+            },
+        );
+    assert_eq!(
+        catalog.render().expect("valid catalog"),
+        testdata("flagsets.acidcat.json")
+    );
+}

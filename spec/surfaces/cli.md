@@ -65,13 +65,14 @@ A protocol surface that serves the catalog of a target as a command line. The co
   1. `Usage: ` and the **synopsis**. If the input schema has no top-level `properties` member, the synopsis is the full usage (`<program> call <id> '<json>'`, `<program> <alias> '<json>'`, or `<program> watch <id> '<json>' [--cursor <string>] [--max-age-ms <integer>]`). Otherwise, the synopsis is `<program>`, the command path or alias name, any positional arguments of the alias, each required flag in usage order, and `[flags]` when the command, alias or event has at least one optional flag. For an event, `--cursor` and `--max-age-ms` are optional flags, so an event with top-level `properties` or no input schema ends with `[flags]`.
   2. The description.
   3. `Arguments:`, when an alias has [positional arguments](#positional-arguments). List each positional argument in the order of `arguments`. For each argument, write two spaces and its exact positional usage token (for example `  <path>`, `  [<path>]`, `  <catalog>...`, or `  <a|b>`). When the property schema (or the type its `$ref` refers to) has a non-empty `description` or a `default` annotation, write one more line indented with six spaces using the same format as `Flags:` (`      <description> (default: <canonical-json>)`, `      <description>`, or `      Default: <canonical-json>`).
-  4. `Flags:`, when the command, alias or event has at least one flag (excluding positional arguments of an alias, and including `--cursor` and `--max-age-ms` for an event). List the required flags first, then the optional flags, each in code point order of derived flag name, with `--cursor` and `--max-age-ms` at the end for an event. For each flag, write two spaces and its exact usage token (for example `  --on`, `  [--strict]`, `  [--deadline <integer>]`, `  [--cursor <string>]` or `  [--max-age-ms <integer>]`). When the property schema (or the type its `$ref` refers to) has a non-empty `description` or a `default` annotation, write one more line indented with six spaces:
+  4. `Flags:`, when the command, alias or event has at least one flag outside [flag sets](#flag-sets) (excluding positional arguments of an alias, and including `--cursor` and `--max-age-ms` for an event). List the required flags first, then the optional flags, each in code point order of derived flag name, with `--cursor` and `--max-age-ms` at the end for an event. For each flag, write two spaces and its exact usage token (for example `  --on`, `  [--strict]`, `  [--deadline <integer>]`, `  [--cursor <string>]` or `  [--max-age-ms <integer>]`). When the property schema (or the type its `$ref` refers to) has a non-empty `description` or a `default` annotation, write one more line indented with six spaces:
      - Both present: `      <description> (default: <canonical-json>)`
      - Only `description`: `      <description>`
      - Only `default`: `      Default: <canonical-json>`
 
      Format `<canonical-json>` in compact [canonical JSON](../catalog.md#canonical-form) with no spaces. A `default` annotation in JSON Schema is documentation only; the CLI surface does not inject defaults at run time. For an event, `--cursor` has the description `Resume after this cursor of an occurrence.` and `--max-age-ms` has the description `Do not replay occurrences older than this number of milliseconds.`
-  5. The [filter list](#filters), when the flags include a [filter flag](#filters).
+  5. One section for each [flag set](#flag-sets), in code point order of its derived CLI flag name, when the capability command or alias has flag sets.
+  6. The [filter list](#filters), when the flags include a [filter flag](#filters).
 
   For example: `aircon power set --help` writes:
 
@@ -214,7 +215,7 @@ If an alias breaks a rule of this section, the program MUST stop with an error w
 
 A **positional argument** is a property of the input that an alias takes as a value with no flag name: `aircon export status.json` is `aircon export --path status.json`. `arguments` of an alias gives the names of these properties, in the order of the values. An empty list is the same as no `arguments`.
 
-- **Properties.** Each name in `arguments` MUST be a top-level property of the input schema. It MUST NOT be in the fixed input, and it MUST NOT be in the list two times. If the property schema is a `$ref`, use the type that it refers to. The property schema MUST be an `enum` of strings, `integer`, `number`, `string`, or an `array` with simple items, as in [Commands](#commands). A `boolean` is a switch and takes no value. Other schemas take JSON text. Thus neither can be a positional argument.
+- **Properties.** Each name in `arguments` MUST be a top-level property of the input schema. It MUST NOT be in the fixed input, MUST NOT name a [flag set](#flag-sets) property, and MUST NOT be in the list two times. If the property schema is a `$ref`, use the type that it refers to. The property schema MUST be an `enum` of strings, `integer`, `number`, `string`, or an `array` with simple items, as in [Commands](#commands). A `boolean` is a switch and takes no value. Other schemas take JSON text. Thus neither can be a positional argument.
 - **Order.** An `array` with simple items is a **repeated argument**. It takes one value or more. Only the last positional argument can be a repeated argument. A property in `required` is a required argument. An optional argument MUST NOT come before a required argument. These two rules give each list of values one reading.
 - **Aliases.** A flag alias, a prefix default, and the default alias MUST NOT have positional arguments. A flag alias has the form of a switch, and a switch takes no value. After a prefix default, a word is a command, or the arguments are an unknown command, as **Dispatch** tells. The default alias runs with no command word, so a positional value of the default alias and a mistyped command would look the same. The input schema of an alias with positional arguments MUST have a top-level `properties` member. An alias of an event takes positional arguments with the same rules.
 - **Reading.** The program reads the arguments after the name of the alias in order. A flag that takes a value, with no `=`, takes the next argument as its value, as in [Commands](#commands). For an alias of an event, `--cursor` and `--max-age-ms` take a value. A single `-` that is not the value of a flag is a positional value. Each other argument that starts with `-` is a flag. Each other argument is a **positional value**. Each property of a positional argument stays a flag. The positional values fill, in order, the positional arguments whose properties do not occur as flags. A repeated argument takes each value that remains. Thus flags can come before, between and after the positional values: with `"arguments": ["from", "to"]` and a boolean property `force`, `copy a b`, `copy --to b a` and `copy a --force b` give `a` to `from` and `b` to `to`.
@@ -232,6 +233,52 @@ A **positional argument** is a property of the input that an alias takes as a va
   | `array` with simple items | `<value>...`, with `<value>` as above for the `items` schema, for example `<name>...` or `<a\|b>...` | `[<value>...]` |
 
   For example, with `"arguments": ["catalog"]` for a required `array` of strings, and an optional boolean `strict`: `acid-cat check <catalog>... [--strict]`.
+
+## Flag sets
+
+A **flag set** flattens a top-level object property of a capability's input schema into command-line flags under the property's derived CLI name. Declare flag sets in `targets.<target>.options.cli.flagSets`. Each key is the id of a capability in the target. Each value is a non-empty object mapping top-level input property names to flag-set definitions.
+
+```json
+{
+  "targets": {
+    "cli": {
+      "surfaces": ["cli"],
+      "options": {
+        "cli": {
+          "flagSets": {
+            "implementation.conform": {
+              "capnp": { "primary": "address" },
+              "mcp": { "primary": "url" },
+              "pollLease": {},
+              "webhook": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Each flag-set definition is an object with an optional string member `primary`. It MAY also have members whose names start with `x-`; a program ignores them. It MUST NOT have other members.
+
+- **Validation.** `acid-cat check` rejects a catalog that breaks any rule below, and a program MUST stop with an error when it starts:
+  1. Each capability id in `flagSets` MUST exist in the catalog of the target, and its mapping MUST have at least one property.
+  2. Each flag-set property MUST exist in the top-level `properties` of the resolved input schema of the capability in the catalog of the target (after `inputPropertyAudience` projection).
+  3. The resolved schema of each flag-set property MUST have `type: "object"` (not an array of types) and a non-empty `properties` object.
+  4. A flag-set property MUST NOT have a child property that is a [filter flag](#filters) or an [attachment input](#attachments).
+  5. The **prefix** is the derived CLI flag name of the flag-set property under the target's `options.cli.flagCase` (`"exact"` uses the property name verbatim; `"kebab"` and `"any"` convert it to kebab-case). Under `"kebab"` or `"any"`, the prefix MUST match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. Under `"exact"`, the prefix MUST be non-empty, contain no whitespace, and MUST NOT start with `-`.
+  6. If `primary` is set, it MUST name a property in the flag set's `properties`, MUST be in the flag set's `required` list, and its resolved schema MUST NOT have `type: "boolean"`. Its canonical CLI flag name is the prefix (for example `capnp.address` becomes `--capnp`, and `pollLease.mcp` becomes `--pollLease` under `"exact"` or `--poll-lease` under `"kebab"` and `"any"`).
+  7. Each other child property derives a child flag segment under the target's `options.cli.flagCase` (`"exact"` uses the child property name verbatim; `"kebab"` and `"any"` convert it to kebab-case). Under `"kebab"` or `"any"`, the derived segment MUST match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. Under `"exact"`, the child property name MUST be non-empty, contain no whitespace, and MUST NOT start with `-`. Its canonical CLI flag name is `<prefix>-<child-flag-name>` (for example `webhook.minTtlMs` becomes `--webhook-minTtlMs` under `"exact"` or `--webhook-min-ttl-ms` under `"kebab"` and `"any"`).
+  8. All accepted CLI flag spellings under the target's `options.cli.flagCase` across a capability or alias (regular top-level properties, all flag-set child flags, `--help` and `--version`, output flags, flag aliases on the default alias, and `--view` and `--json` when the capability declares output views) MUST be distinct.
+  9. An alias's `arguments` MUST NOT name a flag-set property. An alias's fixed `input` MAY fix a whole flag-set property, which removes all of that flag set's flags from the alias.
+- **Target projection.** When projecting a catalog to a target, keep `options.cli.flagSets` entries only for capabilities present in that target.
+- **Usage and help.** A flag-set property does not get its own `--<name> <json>` flag on the capability command or alias. `call <id> '<json>'` continues to take nested JSON directly.
+  - In `usage`, `list`, and the `Usage:` synopsis of `--help`: when the flag-set property is required at top level, its required child flags are required flags (`--flag <type>`) and its optional child flags are optional flags (`[--flag <type>]`); when the flag-set property is optional at top level, all of its child flags are optional flags (`[--flag <type>]`). Required flags come first, then optional flags, each in code point order of their derived CLI flag name.
+  - In `--help`: top-level (non-flag-set) flags appear under `Flags:` (omitted when there are no top-level flags). Each flag set then renders its own section after `Flags:` and before `Filters (...):`, in code point order of the flag-set prefix. Its heading label is the flag-set schema's `title` if present and non-empty, otherwise its prefix. When the flag-set property is optional at top level and has at least one required child property, the heading is `<Label> (requires <flags> when set):`, where `<flags>` is the comma-space-separated list of required child flags in code point order of their derived CLI flag names (for example `Webhook (requires --webhook-cert, --webhook-key, --webhook-principal when set):`). Otherwise, the heading is `<Label>:`. Under the heading, list the flag set's required child flags first, then its optional child flags, each in code point order of derived CLI flag name, using the same two-space usage token and six-space description or canonical JSON default line format as `Flags:`.
+- **Parsing and reconstruction.** Each flattened child flag parses according to its child schema (including repeated flags and `-` standard input for JSON or document child schemas). Under `options.cli.flagCase: "any"`, each flag-set child flag accepts the same case spellings as any CLI flag of that canonical name (kebab-case, camelCase, and snake_case — for example `webhook.minTtlMs` accepts `--webhook-min-ttl-ms`, `--webhookMinTtlMs`, and `--webhook_min_ttl_ms`, and a primary `pollLease.mcp` accepts `--poll-lease`, `--pollLease`, and `--poll_lease`). Passing two different spellings of the same non-repeated child flag on one invocation is rejected as a duplicate flag (exit code 3, empty standard output); for repeated child flags, spellings accumulate in argument order.
+  - **Pre-stdin validation.** Before reading standard input (`-`) or opening any attachment file, the program MUST verify required child flags: if an optional flag set has at least one child flag provided on the command line (including falsy values such as a boolean switch, `0`, or `""`), every required child flag of that flag set MUST also be provided; if a required flag set is missing any required child flag, it fails the same way. On a missing required child flag, the program writes an error naming `--<flag>` to standard error, writes nothing to standard output, does not call the capability, and exits with code 3 (`invalid-input`). Schema `default` annotations never activate a flag set.
+  - **Object reconstruction.** After resolving any `-` standard input value: omit an optional flag set with zero flags provided; set `<prop>: {}` for a required flag set with zero flags provided; set `<prop>: { <child>: <value>, ... }` using the original schema property names when one or more child flags are provided.
 
 ## Events
 

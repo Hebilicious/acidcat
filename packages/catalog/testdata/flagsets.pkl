@@ -1,0 +1,45 @@
+amends "../pkl/Catalog.pkl"
+
+targets {
+  ["cli"] {
+    surfaces { "cli" }
+    cli {
+      flagSets {
+        ["implementation.conform"] {
+          ["capnp"] { primary = "address" }
+          ["webhook"] {}
+        }
+      }
+    }
+  }
+}
+
+capabilities {
+  ["implementation.conform"] {
+    description = "Run conformance checks."
+    audience { "cli" }
+    input {
+      type = "object"
+      properties {
+        capnp {
+          type = "object"
+          title = "Cap'n Proto"
+          required { "address" }
+          properties {
+            address { type = "string" }
+            tls { type = "boolean" }
+          }
+        }
+        webhook {
+          type = "object"
+          title = "Webhook"
+          required { "cert" }
+          properties {
+            cert { type = "string" }
+            minTtlMs { type = "integer" }
+          }
+        }
+      }
+    }
+  }
+}

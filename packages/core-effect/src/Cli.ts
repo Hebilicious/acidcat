@@ -14,11 +14,13 @@ import {
   CLI_WATCH_EXIT_CODES,
   cliAfterPage,
   cliAliases,
-  cliAliasOfArgs,
   cliAliasFlagNames,
+  cliAliasFlagSets,
   cliAliasInput,
+  cliAliasOfArgs,
   cliAliasSynopsis,
   cliAliasUsage,
+  cliCheckFlagSets,
   cliCommandList,
   cliEventSynopsis,
   cliEventUsage,
@@ -29,6 +31,7 @@ import {
   cliFlagCase,
   cliFlagErrors,
   cliFlagName,
+  cliFlagSetsOf,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
@@ -37,6 +40,7 @@ import {
   cliPages,
   cliPositions,
   cliReadArguments,
+  cliReconstructFlagSets,
   cliRepeatedItems,
   cliResolve,
   cliStandardInput,
@@ -50,10 +54,11 @@ import {
   isJsonObject,
   MISSING_CAPABILITY_MESSAGE,
   ownMember,
+  resolveCliFlagSets,
   targetCatalog,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CliFilterField, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume, ViewRequest } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CliAlias, CliFilterField, CliFlagSets, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, ResolvedCliFlagSet, Resume, ViewRequest } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
 import type { HelpDoc } from "effect/cli";
@@ -497,11 +502,14 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
   });
   const openProvider: Effect.Effect<Provider.Shape, never, R | Scope.Scope> = openSession;
-  const catalog = targetCatalog(App.document(app), target);
-  const types = catalog.$defs ?? {};
-  const cliFlagProblems = cliFlagErrors(catalog, target);
+  const fullCatalog = App.document(app);
+  const cliFlagProblems = cliFlagErrors(fullCatalog, target);
   if (cliFlagProblems.length > 0) throw new Error(cliFlagProblems.join("\n"));
+  const catalog = targetCatalog(fullCatalog, target);
+  const types = catalog.$defs ?? {};
   const flagCase = cliFlagCase(catalog, target);
+  const flagSetsOf = (id: string): CliFlagSets | undefined => cliFlagSetsOf(catalog, target, id);
+  const aliasFlagSets = (alias: CliAlias): CliFlagSets | undefined => cliAliasFlagSets(catalog, target, alias);
 
   const formats = new Map<string, App.Format>();
   const failureFormats = new Map<string, App.Format>();
@@ -626,32 +634,53 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, (outcome) => print(id, outcome, true)));
   };
 
-  const flagsOf = (input: JsonObject | undefined) => flagsOfBundled(cliInputSchema(input ?? { type: "object" }, types));
+  const flagsOf = (input: JsonObject | undefined, flagSets?: CliFlagSets) =>
+    flagsOfBundled(cliInputSchema(input ?? { type: "object" }, types), flagSets);
 
-  const flagsOfBundled = (schema: JsonObject) => {
+  const flagsOfBundled = (schema: JsonObject, flagSets?: CliFlagSets) => {
     const properties = schemasIn(schema.properties);
     const required = new Set(isStrings(schema.required) ? schema.required : []);
     const definitions = isJsonObject(schema.$defs) ? schema.$defs : {};
-    return Object.fromEntries(
-      Object.entries(properties).map(([name, property]) => [name, flagFor(name, cliFlagName(name, flagCase), property, definitions, required.has(name))]),
-    );
+    const resolvedSets = resolveCliFlagSets(schema, flagSets, flagCase);
+    const flagSetProps = new Set(resolvedSets.map((fs) => fs.property));
+    const entries: [string, Flag.Flag<unknown> | Record<string, Flag.Flag<unknown>>][] = [];
+    for (const [name, property] of Object.entries(properties)) {
+      if (flagSetProps.has(name)) continue;
+      entries.push([name, flagFor(name, cliFlagName(name, flagCase), property, definitions, required.has(name))]);
+    }
+    for (const fs of resolvedSets) {
+      const childFlags = Object.fromEntries(
+        fs.children.map((child) => [
+          child.property,
+          flagFor(child.property, child.flagName, child.declared, definitions, fs.required && child.required, fs.property),
+        ]),
+      );
+      entries.push([fs.property, childFlags]);
+    }
+    return Object.fromEntries(entries);
   };
 
-  const usageOf = (id: string, input: JsonObject | undefined) => cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase);
+  const usageOf = (id: string, input: JsonObject | undefined) =>
+    cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase, flagSetsOf(id));
   const usages = Object.entries(catalog.capabilities).map(([id, capability]) => ({ id, usage: usageOf(id, capability.input) }));
 
   const leaves = Object.entries(catalog.capabilities).map(([id, capability]) => {
-    const flags = flagsOf(capability.input);
+    const capFlagSets = flagSetsOf(id);
+    const inputSchema = capability.input === undefined ? undefined : cliInputSchema(capability.input, types);
+    const resolvedSets = resolveCliFlagSets(inputSchema, capFlagSets, flagCase);
+    const flags = flagsOf(capability.input, capFlagSets);
     const path = commandPath(id);
     const name = path.at(-1);
     if (name === undefined) throw new Error(`The capability id ${id} has no words.`);
-    const inputSchema = capability.input === undefined ? undefined : cliInputSchema(capability.input, types);
-    const leaf: AppCommand<R> = Command.make(name, flags, (parsed: Record<string, unknown>) => resolveAttachmentsAndInvoke(id, inputFrom(parsed))).pipe(
+    const leaf: AppCommand<R> = Command.make(name, flags, (parsed: Record<string, unknown>) => {
+      const prepared = prepareFlagSetInput(parsed, resolvedSets);
+      return prepared.ok ? resolveAttachmentsAndInvoke(id, prepared.input) : invalidInput(prepared.error);
+    }).pipe(
       Command.withDescription(capability.description),
-      Command.annotate(HelpText, cliHelp(cliSynopsis(options.name, id, inputSchema, flagCase), capability.description, inputSchema, { flagCase })),
+      Command.annotate(HelpText, cliHelp(cliSynopsis(options.name, id, inputSchema, flagCase, capFlagSets), capability.description, inputSchema, { flagCase, flagSets: capFlagSets })),
     );
-    const valueFlags = cliValueFlags({ kind: "capability" }, inputSchema, flagCase);
-    const normalize = (args: readonly string[]) => cliNormalizeFlagArgs(args, inputSchema, flagCase);
+    const valueFlags = cliValueFlags({ kind: "capability" }, inputSchema, flagCase, capFlagSets);
+    const normalize = (args: readonly string[]) => cliNormalizeFlagArgs(args, inputSchema, flagCase, { flagSets: capFlagSets });
     return { path, leaf, valueFlags, normalize };
   });
 
@@ -781,7 +810,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
         )
       : finish(
           Command.make(name, { input: flagsOfBundled(schema ?? { type: "object" }), ...resumeFlags }, ({ input, cursor, "max-age-ms": maxAgeMs }) =>
-            withStandardInput(inputFrom(input), (flags) => followWith(id, { ...fixed, ...flags }, cursor, maxAgeMs)),
+            withStandardInput(Object.fromEntries(inputFrom(input)), (flags) => followWith(id, { ...fixed, ...flags }, cursor, maxAgeMs)),
           ),
         );
 
@@ -810,18 +839,20 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const described = alias.kind === "event" ? catalog.events?.[alias.id] : catalog.capabilities[alias.id];
     if (described === undefined) throw new Error(`The alias ${alias.name} refers to ${alias.id}, which is not in the target.`);
     const schema = cliAliasInput(catalog, alias);
-    const synopsis = cliAliasSynopsis(options.name, alias, schema, flagCase);
+    const currentFlagSets = aliasFlagSets(alias);
+    const resolvedSets = resolveCliFlagSets(schema, currentFlagSets, flagCase);
+    const synopsis = cliAliasSynopsis(options.name, alias, schema, flagCase, currentFlagSets);
     const entry: AliasEntry = {
       name: alias.name,
       arguments: alias.arguments ?? [],
-      usage: cliAliasUsage(options.name, alias, schema, flagCase),
+      usage: cliAliasUsage(options.name, alias, schema, flagCase, currentFlagSets),
       synopsis,
-      help: cliHelp(synopsis, described.description, schema, { event: alias.kind === "event", positional: alias.arguments, flagCase }),
+      help: cliHelp(synopsis, described.description, schema, { event: alias.kind === "event", positional: alias.arguments, flagCase, flagSets: currentFlagSets }),
       default: alias.name === defaultAlias?.name,
-      flags: cliAliasFlagNames(catalog, alias, flagCase),
+      flags: cliAliasFlagNames(catalog, alias, flagCase, target),
       positions: cliPositions(alias, schema, flagCase),
-      valueFlags: cliValueFlags(alias, schema, flagCase),
-      normalize: (args) => cliNormalizeFlagArgs(args, schema, flagCase, { event: alias.kind === "event" }),
+      valueFlags: cliValueFlags(alias, schema, flagCase, currentFlagSets),
+      normalize: (args) => cliNormalizeFlagArgs(args, schema, flagCase, { event: alias.kind === "event", flagSets: currentFlagSets }),
     };
     const finish: Finish = (made) => made.pipe(Command.withDescription(described.description), Command.unlisted);
     const name = aliasSubcommandName(alias.name);
@@ -831,9 +862,12 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
         : schema !== undefined && schema.properties === undefined
           ? finish(Command.make(name, jsonInput, ({ input }) => invokeJson(alias.id, input)))
           : finish(
-              Command.make(name, flagsOfBundled(schema ?? { type: "object" }), (parsed: Record<string, unknown>) =>
-                resolveAttachmentsAndInvoke(alias.id, { ...alias.input, ...inputFrom(parsed) }),
-              ),
+              Command.make(name, flagsOfBundled(schema ?? { type: "object" }, currentFlagSets), (parsed: Record<string, unknown>) => {
+                const prepared = prepareFlagSetInput(parsed, resolvedSets);
+                return prepared.ok
+                  ? resolveAttachmentsAndInvoke(alias.id, { ...alias.input, ...prepared.input })
+                  : invalidInput(prepared.error);
+              }),
             );
     return { kind: alias.kind, id: alias.id, entry, subcommand };
   });
@@ -903,13 +937,20 @@ function schemasIn(value: unknown): { readonly [name: string]: JsonObject } {
   return Object.fromEntries(Object.entries(value).map(([name, schema]) => [name, Predicate.isReadonlyObject(schema) ? schema : {}]));
 }
 
-function flagFor(propertyName: string, flagName: string, declared: JsonObject, definitions: JsonObject, required: boolean) {
+function flagFor(
+  propertyName: string,
+  flagName: string,
+  declared: JsonObject,
+  definitions: JsonObject,
+  required: boolean,
+  flagSet?: string,
+) {
   const property = cliResolve(declared, definitions);
   const items = cliRepeatedItems(property, definitions);
-  const filterFields = cliFilterFields(propertyName, declared, definitions);
+  const filterFields = flagSet === undefined ? cliFilterFields(propertyName, declared, definitions) : undefined;
   const reads = cliStandardInput(declared, definitions);
-  const attachment = isAttachmentSchema(declared, definitions);
-  const attachmentArray = items !== undefined && isAttachmentSchema(items, definitions);
+  const attachment = flagSet === undefined && isAttachmentSchema(declared, definitions);
+  const attachmentArray = flagSet === undefined && items !== undefined && isAttachmentSchema(items, definitions);
   const read =
     filterFields !== undefined
       ? filterFlag(flagName, filterFields)
@@ -926,7 +967,7 @@ function flagFor(propertyName: string, flagName: string, declared: JsonObject, d
               }),
             )
           : items === undefined
-            ? scalarFlag(propertyName, flagName, property, reads)
+            ? scalarFlag(propertyName, flagName, property, reads, flagSet)
             : repeatedFlag(flagName, items);
   const flag = describe(read, property);
   return required ? flag : flag.pipe(Flag.optional);
@@ -938,11 +979,13 @@ class FromStandardInput {
   readonly name: string;
   readonly flagName: string;
   readonly reads: Exclude<CliStandardInput, "none">;
+  readonly flagSet?: string;
 
-  constructor(name: string, flagName: string, reads: Exclude<CliStandardInput, "none">) {
+  constructor(name: string, flagName: string, reads: Exclude<CliStandardInput, "none">, flagSet?: string) {
     this.name = name;
     this.flagName = flagName;
     this.reads = reads;
+    if (flagSet !== undefined) this.flagSet = flagSet;
   }
 }
 
@@ -960,17 +1003,17 @@ class FromAttachment {
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
-function scalarFlag(propertyName: string, flagName: string, property: JsonObject, reads: CliStandardInput): Flag.Flag<unknown> {
+function scalarFlag(propertyName: string, flagName: string, property: JsonObject, reads: CliStandardInput, flagSet?: string): Flag.Flag<unknown> {
   if (isStringEnum(property.enum)) return Flag.Literals(flagName, property.enum);
   if (property.type === "integer") return Flag.Int(flagName);
   if (property.type === "number") return Flag.Finite(flagName);
   if (property.type === "boolean") return Flag.Boolean(flagName);
   if (reads === "none") return Flag.String(flagName);
-  if (reads === "document") return Flag.String(flagName).pipe(Flag.map((text) => (text === STANDARD_INPUT ? new FromStandardInput(propertyName, flagName, reads) : text)));
+  if (reads === "document") return Flag.String(flagName).pipe(Flag.map((text) => (text === STANDARD_INPUT ? new FromStandardInput(propertyName, flagName, reads, flagSet) : text)));
   return Flag.String(flagName).pipe(
     Flag.mapEffect((text): Effect.Effect<unknown, CliError.CliError> =>
       text === STANDARD_INPUT
-        ? Effect.succeed(new FromStandardInput(propertyName, flagName, reads))
+        ? Effect.succeed(new FromStandardInput(propertyName, flagName, reads, flagSet))
         : Effect.mapError(
             decodeJson(text),
             (error) => new CliError.InvalidValue({ option: flagName, value: text, expected: `Schema validation failed: ${error.message}`, kind: "flag" }),
@@ -1016,13 +1059,51 @@ function itemPrimitive(items: JsonObject): Primitive.Primitive<unknown> {
 const describe = (flag: Flag.Flag<unknown>, property: JsonObject): Flag.Flag<unknown> =>
   typeof property.description === "string" ? flag.pipe(Flag.withDescription(property.description)) : flag;
 
-function inputFrom(parsed: Record<string, unknown>): Record<string, unknown> {
-  // The entries go through `Object.fromEntries`, so that a flag name such as `__proto__` is an ordinary key.
-  const entries = Object.entries(parsed).flatMap(([name, value]): [string, unknown][] => {
+function inputFrom(parsed: Record<string, unknown>, excluded?: ReadonlySet<string>): [string, unknown][] {
+  return Object.entries(parsed).flatMap(([name, value]): [string, unknown][] => {
+    if (excluded?.has(name) === true) return [];
     if (Option.isOption(value)) return Option.isSome(value) ? [[name, value.value]] : [];
     return value === undefined ? [] : [[name, value]];
   });
-  return Object.fromEntries(entries);
+}
+
+function prepareFlagSetInput(
+  parsed: Record<string, unknown>,
+  resolvedSets: readonly ResolvedCliFlagSet[],
+): { readonly ok: true; readonly input: Record<string, unknown> } | { readonly ok: false; readonly error: string } {
+  if (resolvedSets.length === 0) return { ok: true, input: Object.fromEntries(inputFrom(parsed)) };
+  const flagSetProps = new Set(resolvedSets.map((fs) => fs.property));
+  const providedByFlagSet = new Map<string, Set<string>>();
+  const valuesByFlagSet = new Map<string, Map<string, unknown>>();
+  for (const fs of resolvedSets) {
+    const rawGroup = ownMember(parsed, fs.property);
+    if (!isJsonObject(rawGroup)) continue;
+    const provided = new Set<string>();
+    const values = new Map<string, unknown>();
+    for (const child of fs.children) {
+      const rawValue = ownMember(rawGroup, child.property);
+      if (Option.isOption(rawValue)) {
+        if (Option.isSome(rawValue)) {
+          provided.add(child.property);
+          values.set(child.property, rawValue.value);
+        }
+      } else if (rawValue !== undefined) {
+        provided.add(child.property);
+        values.set(child.property, rawValue);
+      }
+    }
+    if (provided.size > 0) {
+      providedByFlagSet.set(fs.property, provided);
+      valuesByFlagSet.set(fs.property, values);
+    }
+  }
+  const error = cliCheckFlagSets(resolvedSets, providedByFlagSet);
+  if (error !== undefined) return { ok: false, error };
+  const entries = inputFrom(parsed, flagSetProps);
+  for (const [prop, value] of cliReconstructFlagSets(resolvedSets, valuesByFlagSet)) {
+    entries.push([prop, value]);
+  }
+  return { ok: true, input: Object.fromEntries(entries) };
 }
 
 const invalidInput = (message: string) =>
@@ -1068,7 +1149,15 @@ const valueFromStandardInput = (from: FromStandardInput, text: string): Effect.E
   from.reads === "document" ? Effect.succeed(text) : Effect.mapError(decodeJson(text), () => `The flag --${from.flagName} must be JSON.`);
 
 const withStandardInput = <A, E, R>(input: Record<string, unknown>, run: (input: Record<string, unknown>) => Effect.Effect<A, E, R>) => {
-  const reading = Object.values(input).filter((value) => value instanceof FromStandardInput);
+  const reading: FromStandardInput[] = [];
+  for (const value of Object.values(input)) {
+    if (value instanceof FromStandardInput) reading.push(value);
+    else if (isJsonObject(value)) {
+      for (const nested of Object.values(value)) {
+        if (nested instanceof FromStandardInput) reading.push(nested);
+      }
+    }
+  }
   const attachmentStds = Object.values(input)
     .filter((value): value is FromAttachment => value instanceof FromAttachment)
     .reduce((count, item) => count + item.paths.filter((path) => path === STANDARD_INPUT).length, 0);
@@ -1077,7 +1166,14 @@ const withStandardInput = <A, E, R>(input: Record<string, unknown>, run: (input:
   if (from === undefined) return Effect.suspend(() => run(input));
   return orInvalidInput(
     Effect.flatMap(standardInputText, (text) => valueFromStandardInput(from, text)),
-    (value) => run(Object.fromEntries([...Object.entries(input), [from.name, value]])),
+    (value) => {
+      if (from.flagSet === undefined) {
+        return run(Object.fromEntries([...Object.entries(input), [from.name, value]]));
+      }
+      const group = ownMember(input, from.flagSet);
+      const updatedGroup = isJsonObject(group) ? Object.fromEntries([...Object.entries(group), [from.name, value]]) : { [from.name]: value };
+      return run(Object.fromEntries([...Object.entries(input), [from.flagSet, updatedGroup]]));
+    },
   );
 };
 

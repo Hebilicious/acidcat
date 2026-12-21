@@ -22,7 +22,7 @@ const KNOWN_MEMBERS = {
   target: ["surfaces", "description", "options"],
   capability: ["description", "audience", "access", "input", "output", "views", "failures", "readOnly", "destructive", "idempotent", "state", "inputPropertyAudience"],
   event: ["description", "audience", "access", "input", "payload"],
-  cliOptions: ["aliases", "default", "flagCase", "preferredViews"],
+  cliOptions: ["aliases", "default", "flagCase", "preferredViews", "flagSets"],
   mcpOptions: ["skills"],
 };
 
