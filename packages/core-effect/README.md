@@ -774,7 +774,7 @@ const provider = Provider.lazyWith(
   (reason, call) =>
     new Session.CallFailed({
       kind: "unavailable",
-      message: `Cannot reach the server: ${reason}.${call.operation === "invoke" ? ` Call the MCP tool \`${call.id}\` instead.` : ""}`,
+      message: `Cannot reach the server: ${reason}.${call.operation === "invoke" ? ` Call the MCP tool \`${call.id.replaceAll(".", "_")}\` instead.` : ""}`,
     }),
 );
 ```

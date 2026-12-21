@@ -28,7 +28,7 @@ An operation in the catalog is a **capability**. This table shows one capability
 | --- | --- |
 | Command line | `home aircon power set --on` |
 | MCP server | The tool `aircon_power_set` |
-| WebMCP | A tool that a browser agent calls in your web page, as the signed-in user |
+| WebMCP | The browser tool `aircon.power.set`, called in your web page as the signed-in user |
 | HTTP | `POST /capabilities/aircon.power.set` |
 | Cap'n Proto | `Session.startCall("aircon.power.set", ...)` over binary Cap'n Proto RPC |
 | Code | A handle, for example `execute({ on: true })` in TypeScript |

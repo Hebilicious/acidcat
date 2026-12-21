@@ -40,7 +40,7 @@ export const surfaces: readonly Surface[] = [
     id: "webmcp",
     label: "WebMCP",
     kind: "Tool in your web page",
-    output: "modelContext.registerTool",
+    output: "registerTool('aircon.power.set')",
     name: "WebMCP",
     who: "Agents in the browser",
     text: "The page registers a tool for each available capability with registerTool, including its hint annotations. A browser agent calls it with the session of the signed-in user.",

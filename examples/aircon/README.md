@@ -12,7 +12,7 @@ The same application exists on all four cores, so you can compare them:
 | [`core-effect/`](core-effect) | The same files on [`@acid-cat/core-effect`](../../packages/core-effect), written entirely in Effect. |
 | [`core-rust/`](core-rust) | The application on [`acid-cat-core`](../../packages/core-rust), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
 | [`core-go/`](core-go) | The application on [`core-go`](../../packages/core-go), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
-| [`skills/`](skills) | The skill `aircon`, which the MCP servers of the `mcp` target serve: a `SKILL.md` and one reference file. |
+| [`mcp-skills/`](mcp-skills) | The skill `aircon`, which the MCP servers of the `mcp` target serve: a `SKILL.md` and one reference file. |
 | [`web/`](web) | The page markup and controls that both TypeScript cores use. |
 | [`apis/`](apis) | Hand-written APIs: GraphQL, Cap'n Web, Elysia and an MCP server. |
 | [`test/`](test) | The tests for every part. |

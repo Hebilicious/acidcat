@@ -33,7 +33,7 @@ AcidCat lists those operations once, in a **catalog**, and serves that one catal
 | --- | --- |
 | 💻 Command line | `home aircon power set --on` |
 | 🤖 MCP server | the tool `aircon_power_set` |
-| 🌐 WebMCP | a tool that a browser agent calls in your web page, as the signed-in user |
+| 🌐 WebMCP | the browser tool `aircon.power.set`, called in your web page as the signed-in user |
 | 🔌 HTTP | `POST /capabilities/aircon.power.set` |
 | ⚡ Cap'n Proto | `Session.startCall("aircon.power.set", …)` over binary RPC (or typed `ApiService.airconPowerSet(…)` from `acid-cat generate capnp`) |
 | 🧩 Your language | a handle, for example `execute({ on: true })` in TypeScript, `session.invoke("aircon.power.set", input, &cancel)` in Rust, or `session.Invoke(ctx, "aircon.power.set", input)` in Go |

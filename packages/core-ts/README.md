@@ -654,7 +654,7 @@ const provider = lazyProviderWith(
     const started = await startServer();
     return started.ok ? ok(httpClient(started.url)) : { ok: false, error: started.reason };
   },
-  (reason, call) => callFailure("unavailable", `Cannot reach the server: ${reason}.${call.operation === "invoke" ? ` Call the MCP tool \`${call.id}\` instead.` : ""}`),
+  (reason, call) => callFailure("unavailable", `Cannot reach the server: ${reason}.${call.operation === "invoke" ? ` Call the MCP tool \`${call.id.replaceAll(".", "_")}\` instead.` : ""}`),
 );
 ```
 
