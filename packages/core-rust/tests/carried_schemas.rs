@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-const CATALOG: &str = include_str!("../../../test-support/carried-schemas.acidcat.json");
+const CATALOG: &str = include_str!("../../../test-support/acidcatgen/carried-schemas.acidcat.json");
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Settings {

@@ -39,16 +39,16 @@ Each library tests its example catalog, and all libraries share the test files i
 
 | Library | Example catalog |
 | --- | --- |
-| TypeScript | A lending library: [`typescript/examples/library.acidcat.json`](typescript/examples/library.acidcat.json) |
-| Python | A weather station: [`python/examples/weather.acidcat.json`](python/examples/weather.acidcat.json) |
-| Go | A garage door: [`go/examples/garage/garage.acidcat.json`](go/examples/garage/garage.acidcat.json) |
-| Rust | A music player: [`rust/examples/player.acidcat.json`](rust/examples/player.acidcat.json) |
-| Pkl | A greenhouse: [`pkl/examples/greenhouse.acidcat.json`](pkl/examples/greenhouse.acidcat.json) |
+| TypeScript | A lending library: [`typescript/examples/acidcatgen/library.acidcat.json`](typescript/examples/acidcatgen/library.acidcat.json) |
+| Python | A weather station: [`python/examples/acidcatgen/weather.acidcat.json`](python/examples/acidcatgen/weather.acidcat.json) |
+| Go | A garage door: [`go/examples/garage/acidcatgen/garage.acidcat.json`](go/examples/garage/acidcatgen/garage.acidcat.json) |
+| Rust | A music player: [`rust/examples/acidcatgen/player.acidcat.json`](rust/examples/acidcatgen/player.acidcat.json) |
+| Pkl | A greenhouse: [`pkl/examples/acidcatgen/greenhouse.acidcat.json`](pkl/examples/acidcatgen/greenhouse.acidcat.json) |
 
 - An example catalog's test builds the catalog with the library and compares the output with the committed file, byte for byte.
-- Each library reads [`testdata/canonical.json`](testdata/canonical.json), writes its canonical form, and compares the output with [`testdata/canonical.acidcat.json`](testdata/canonical.acidcat.json), byte for byte. The input holds values that languages write differently by default: numbers with a zero fraction, very small and very large numbers, integers above 2^53, negative zero, escapes and control characters in strings, non-ASCII keys, and members out of order.
-- Each library builds a capability with every hint and compares the output with [`testdata/hints.acidcat.json`](testdata/hints.acidcat.json).
-- Each library writes the [filters](../../spec/extensions/filters.md) of an item schema and compares the output with [`testdata/where.acidcat.json`](testdata/where.acidcat.json). The item schema has each kind of filterable field (scalar, nullable scalar and array), a reference to a type, and six fields that are not filterable. Pkl writes this file from [`testdata/where.pkl`](testdata/where.pkl).
+- Each library reads [`testdata/canonical.json`](testdata/canonical.json), writes its canonical form, and compares the output with [`testdata/acidcatgen/canonical.acidcat.json`](testdata/acidcatgen/canonical.acidcat.json), byte for byte. The input holds values that languages write differently by default: numbers with a zero fraction, very small and very large numbers, integers above 2^53, negative zero, escapes and control characters in strings, non-ASCII keys, and members out of order.
+- Each library builds a capability with every hint and compares the output with [`testdata/acidcatgen/hints.acidcat.json`](testdata/acidcatgen/hints.acidcat.json).
+- Each library writes the [filters](../../spec/extensions/filters.md) of an item schema and compares the output with [`testdata/acidcatgen/where.acidcat.json`](testdata/acidcatgen/where.acidcat.json). The item schema has each kind of filterable field (scalar, nullable scalar and array), a reference to a type, and six fields that are not filterable. Pkl writes this file from [`testdata/where.pkl`](testdata/where.pkl).
 - Each library and `acid-cat check` read [`testdata/invalid.json`](testdata/invalid.json) and reject its invalid catalogs with the listed errors.
 - A library that has integer types that JSON parsing does not give, such as `int64` in Go, tests them in its own test.
 - Each committed catalog file in the repository MUST be in canonical form, and the root `moon run check` checks this.

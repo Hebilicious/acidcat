@@ -648,7 +648,7 @@ func TestConformCatalogShapeAndCheckStrict(t *testing.T) {
 	if err := json.Unmarshal(out, &generated); err != nil {
 		t.Fatalf("unmarshal generated catalog: %v", err)
 	}
-	conformBytes, err := os.ReadFile(filepath.Join(repoRoot(t), "packages", "cli", "conformance", "fixture.acidcat.json"))
+	conformBytes, err := os.ReadFile(filepath.Join(repoRoot(t), "packages", "cli", "conformance", "acidcatgen", "fixture.acidcat.json"))
 	if err != nil {
 		t.Fatalf("read fixture.acidcat.json: %v", err)
 	}

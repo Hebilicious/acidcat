@@ -660,7 +660,7 @@ fn the_fixture_writes_a_catalog_that_conforms_and_agrees_with_the_catalog_of_con
     let catalog: Value = serde_json::from_slice(&output.stdout).expect("the catalog is JSON");
     let conform_catalog: Value = serde_json::from_str(
         &std::fs::read_to_string(
-            repository().join("packages/cli/conformance/fixture.acidcat.json"),
+            repository().join("packages/cli/conformance/acidcatgen/fixture.acidcat.json"),
         )
         .expect("the catalog of conform"),
     )

@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 
 cd $env.FILE_PWD
-node ../../packages/cli/src/main.ts generate capnp parcel.acidcat.json --out parcel.capnp --bindings parcel.bindings.json
+node ../../packages/cli/src/main.ts generate capnp acidcatgen/parcel.acidcat.json --out acidcatgen/parcel.capnp --bindings acidcatgen/parcel.bindings.json
 
 mkdir ../../.tmp capnpgen
 let work = mktemp --directory --tmpdir-path ("../../.tmp" | path expand) parcel.XXXXXX
@@ -11,7 +11,7 @@ try {
     go build -o $plugin capnproto.org/go/capnp/v3/capnpc-go
     let std = go list -m -f '{{.Dir}}/std' capnproto.org/go/capnp/v3
 
-    cp parcel.capnp $schema
+    cp acidcatgen/parcel.capnp $schema
     'using Go = import "/go.capnp";
 $Go.package("capnpgen");
 $Go.import("github.com/Hebilicious/acidcat/benchmarks/capnp/capnpgen");

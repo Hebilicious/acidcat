@@ -3,7 +3,7 @@ import { request as httpsRequest } from "node:https";
 import { availableParallelism } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 
-import fixtureJson from "../../../cli/conformance/fixture.acidcat.json" with { type: "json" };
+import fixtureJson from "../../../cli/conformance/acidcatgen/fixture.acidcat.json" with { type: "json" };
 import { CALL_FAILURE_KINDS, isOccurrence, targetCatalog } from "@acid-cat/spec-ts";
 import type { CatalogDocument, Occurrence, Outcome } from "@acid-cat/spec-ts";
 import { Schema, SchemaRepresentation } from "effect";

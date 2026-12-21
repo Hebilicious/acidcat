@@ -153,7 +153,7 @@ func gateShipments(tb testing.TB, cert *httptest.Server, list shipmentList) *cap
 }
 
 func shipmentDialer(tb testing.TB, cert *httptest.Server, list shipmentList, finish bool, framing string, probe *cancelProbe) func(context.Context) (*capnpapi.Client, error) {
-	data, err := os.ReadFile("parcel.bindings.json")
+	data, err := os.ReadFile("acidcatgen/parcel.bindings.json")
 	if err != nil {
 		tb.Fatal(err)
 	}

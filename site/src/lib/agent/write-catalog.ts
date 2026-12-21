@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { canonicalText } from "@acid-cat/catalog";
 
-export const catalogPath = new URL("../../../site.acidcat.json", import.meta.url);
+export const catalogPath = new URL("../../../acidcatgen/site.acidcat.json", import.meta.url);
 const workerPath = new URL("../../../node_modules/.vaporpress/worker/worker.js", import.meta.url);
 
 const hasFetch = (module: unknown): module is { readonly default: { readonly fetch: (request: Request) => Promise<Response> } } =>

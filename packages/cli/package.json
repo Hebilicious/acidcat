@@ -21,7 +21,7 @@
   },
   "files": [
     "dist",
-    "conformance/fixture.acidcat.json",
+    "conformance/acidcatgen/fixture.acidcat.json",
     "conformance/mcp-skills",
     "conformance/server-card.LICENSE",
     "conformance/server-card.schema.json"
@@ -32,7 +32,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./conform-primitives": "./src/conform-primitives.ts",
-    "./conformance/fixture.acidcat.json": "./conformance/fixture.acidcat.json"
+    "./conformance/fixture.acidcat.json": "./conformance/acidcatgen/fixture.acidcat.json"
   },
   "publishConfig": {
     "access": "public",
@@ -45,7 +45,7 @@
         "types": "./dist/conform-primitives.d.ts",
         "default": "./dist/conform-primitives.js"
       },
-      "./conformance/fixture.acidcat.json": "./conformance/fixture.acidcat.json"
+      "./conformance/fixture.acidcat.json": "./conformance/acidcatgen/fixture.acidcat.json"
     },
     "bin": {
       "acid-cat": "./dist/main.js"

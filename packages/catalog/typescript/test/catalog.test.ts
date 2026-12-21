@@ -155,12 +155,12 @@ function applyOps(ops: readonly BuilderOp[]): Catalog {
 }
 
 test("the library writes the lending-library catalog in canonical form", () => {
-  assert.equal(libraryCatalog().render(), expected("examples/library.acidcat.json"));
+  assert.equal(libraryCatalog().render(), expected("examples/acidcatgen/library.acidcat.json"));
 });
 
 test("the canonical form writes every value of the shared test catalog", () => {
   const input: unknown = JSON.parse(expected("../testdata/canonical.json"));
-  assert.equal(canonicalText(input), expected("../testdata/canonical.acidcat.json"));
+  assert.equal(canonicalText(input), expected("../testdata/acidcatgen/canonical.acidcat.json"));
 });
 
 test("the library writes the hints of a capability in canonical order", () => {
@@ -172,7 +172,7 @@ test("the library writes the hints of a capability in canonical order", () => {
     audience: ["agents"],
     description: "Read the number of notes.",
   });
-  assert.equal(catalog.render(), expected("../testdata/hints.acidcat.json"));
+  assert.equal(catalog.render(), expected("../testdata/acidcatgen/hints.acidcat.json"));
 });
 
 test("the library writes the filters of an item schema", () => {
@@ -212,7 +212,7 @@ test("the library writes the filters of an item schema", () => {
     input: { type: "object", properties: { where: catalog.where(part) } },
     output: { type: "array", items: part },
   });
-  assert.equal(catalog.render(), expected("../testdata/where.acidcat.json"));
+  assert.equal(catalog.render(), expected("../testdata/acidcatgen/where.acidcat.json"));
 });
 
 test("the library refuses filters for an item schema with no filterable field", () => {
@@ -256,7 +256,7 @@ test("the library writes options.cli.flagSets in canonical form", () => {
         },
       },
     });
-  assert.equal(catalog.render(), expected("../testdata/flagsets.acidcat.json"));
+  assert.equal(catalog.render(), expected("../testdata/acidcatgen/flagsets.acidcat.json"));
 });
 
 for (const entry of readInvalidCases()) {

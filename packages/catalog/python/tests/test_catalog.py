@@ -16,12 +16,12 @@ TESTDATA = PACKAGE.parent / "testdata"
 
 class CatalogTest(unittest.TestCase):
     def test_writes_the_weather_catalog_in_canonical_form(self) -> None:
-        expected = (PACKAGE / "examples" / "weather.acidcat.json").read_text(encoding="utf-8")
+        expected = (PACKAGE / "examples" / "acidcatgen" / "weather.acidcat.json").read_text(encoding="utf-8")
         self.assertEqual(weather_catalog().render(), expected)
 
     def test_writes_every_value_of_the_shared_test_catalog(self) -> None:
         catalog = json.loads((TESTDATA / "canonical.json").read_text(encoding="utf-8"))
-        expected = (TESTDATA / "canonical.acidcat.json").read_text(encoding="utf-8")
+        expected = (TESTDATA / "acidcatgen" / "canonical.acidcat.json").read_text(encoding="utf-8")
         self.assertEqual(canonical_text(catalog), expected)
 
     def test_writes_the_hints_of_a_capability_in_canonical_order(self) -> None:
@@ -35,7 +35,7 @@ class CatalogTest(unittest.TestCase):
             audience=["agents"],
             description="Read the number of notes.",
         )
-        expected = (TESTDATA / "hints.acidcat.json").read_text(encoding="utf-8")
+        expected = (TESTDATA / "acidcatgen" / "hints.acidcat.json").read_text(encoding="utf-8")
         self.assertEqual(catalog.render(), expected)
 
     def test_writes_the_filters_of_an_item_schema(self) -> None:
@@ -79,7 +79,7 @@ class CatalogTest(unittest.TestCase):
             input={"type": "object", "properties": {"where": catalog.where(part)}},
             output={"type": "array", "items": part},
         )
-        expected = (TESTDATA / "where.acidcat.json").read_text(encoding="utf-8")
+        expected = (TESTDATA / "acidcatgen" / "where.acidcat.json").read_text(encoding="utf-8")
         self.assertEqual(catalog.render(), expected)
 
     def test_refuses_filters_for_an_item_schema_with_no_filterable_field(self) -> None:
@@ -124,7 +124,7 @@ class CatalogTest(unittest.TestCase):
                 },
             },
         )
-        expected = (TESTDATA / "flagsets.acidcat.json").read_text(encoding="utf-8")
+        expected = (TESTDATA / "acidcatgen" / "flagsets.acidcat.json").read_text(encoding="utf-8")
         self.assertEqual(catalog.render(), expected)
 
     def test_reports_the_shared_invalid_catalog_cases(self) -> None:

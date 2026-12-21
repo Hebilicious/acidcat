@@ -879,7 +879,7 @@ func startParcelServer(tb testing.TB, transport string, app *acidcat.Application
 	}
 	var bindings *capnpapi.Bindings
 	if transport == "CapnpTyped" || transport == "CapnpTypedActiveCall" {
-		data, err := os.ReadFile("parcel.bindings.json")
+		data, err := os.ReadFile("acidcatgen/parcel.bindings.json")
 		if err != nil {
 			tb.Fatal(err)
 		}
