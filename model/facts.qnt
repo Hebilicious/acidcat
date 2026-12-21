@@ -177,6 +177,12 @@ module facts {
 
   pure val MCP_UNKNOWN_TOOL: int = -32602
 
+  pure val MCP_TOOL_NAME_PATTERN: str = "^[a-zA-Z0-9_-]{1,64}$"
+
+  pure val MCP_TOOL_NAME_MAX_LENGTH: int = 64
+
+  pure val MCP_TOOL_NAME_TOO_LONG: str = "{id}: the MCP tool name {name} must have at most {maxLength} characters"
+
   pure val MCP_HEADER_MISMATCH: int = -32020
 
   pure val MCP_NAMED_METHODS: List[str] = ["tools/call", "events/stream", "events/poll", "events/subscribe", "events/unsubscribe"]
@@ -407,6 +413,9 @@ module factsData {
     mcpEventsExtension: str,
     mcpSubscriptionId: str,
     mcpUnknownTool: int,
+    mcpToolNamePattern: str,
+    mcpToolNameMaxLength: int,
+    mcpToolNameTooLong: str,
     mcpHeaderMismatch: int,
     mcpNamedMethods: List[str],
     mcpUriNamedMethods: List[str],
@@ -516,6 +525,9 @@ module factsData {
     mcpEventsExtension: MCP_EVENTS_EXTENSION,
     mcpSubscriptionId: MCP_SUBSCRIPTION_ID,
     mcpUnknownTool: MCP_UNKNOWN_TOOL,
+    mcpToolNamePattern: MCP_TOOL_NAME_PATTERN,
+    mcpToolNameMaxLength: MCP_TOOL_NAME_MAX_LENGTH,
+    mcpToolNameTooLong: MCP_TOOL_NAME_TOO_LONG,
     mcpHeaderMismatch: MCP_HEADER_MISMATCH,
     mcpNamedMethods: MCP_NAMED_METHODS,
     mcpUriNamedMethods: MCP_URI_NAMED_METHODS,

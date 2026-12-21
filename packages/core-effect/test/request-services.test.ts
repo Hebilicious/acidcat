@@ -352,7 +352,7 @@ test("HTTP and MCP onResponse decorates headers from per-request services before
   );
   assert.deepEqual(Array.from(wsItems, (item) => item.data), [{ bookmark: "ws-e9" }]);
 
-  const mcpAnswer = await mcp(mcpRequest("tools/call", { name: "bookmark.advance", arguments: {} }, { headers: { "x-d1-bookmark": "m1", "X-Request-Id": "r-mcp" } }));
+  const mcpAnswer = await mcp(mcpRequest("tools/call", { name: "bookmark_advance", arguments: {} }, { headers: { "x-d1-bookmark": "m1", "X-Request-Id": "r-mcp" } }));
   assert.equal(mcpAnswer.status, 200);
   assert.equal(mcpAnswer.headers.get("Content-Type"), "application/json");
   assert.equal(mcpAnswer.headers.get("x-d1-bookmark"), "m1-next");
@@ -363,7 +363,7 @@ test("HTTP and MCP onResponse decorates headers from per-request services before
     new Request("https://bm.example/mcp", {
       method: "POST",
       headers: { Origin: ORIGIN, "Content-Type": "application/json", "MCP-Protocol-Version": "2025-11-25", "x-d1-bookmark": "h1", "X-Request-Id": "r-hs" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bookmark.advance", arguments: {} } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bookmark_advance", arguments: {} } }),
     }),
   );
   assert.equal(handshakeAnswer.status, 200);
@@ -490,7 +490,7 @@ test("mixed-visibility target returns 401/403/429 per capability without blockin
 
   const mcpList = await mcp(mcpRequest("tools/list", {}));
   assert.equal(mcpList.status, 200);
-  const mcpLimited = await mcp(mcpRequest("tools/call", { name: "mixed.limited", arguments: {} }));
+  const mcpLimited = await mcp(mcpRequest("tools/call", { name: "mixed_limited", arguments: {} }));
   assert.equal(mcpLimited.status, 200);
   const mcpBody = await json(mcpLimited);
   const ToolError = Schema.Struct({

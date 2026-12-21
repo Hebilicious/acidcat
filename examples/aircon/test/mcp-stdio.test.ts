@@ -32,27 +32,27 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
     const client = await connect(core);
     try {
       const { tools } = await client.listTools();
-      assert.deepEqual(tools.map((tool) => tool.name).sort(), ["aircon.diagnostics.attach", "aircon.diagnostics.capture", "aircon.fan.set", "aircon.mode.set", "aircon.power.set", "aircon.readings.list", "aircon.schedule.set", "aircon.status.get", "aircon.temperature.check", "aircon.temperature.set"]);
-      const report = await client.callTool({ name: "aircon.temperature.check", arguments: { celsius: 40 } });
+      assert.deepEqual(tools.map((tool) => tool.name).sort(), ["aircon_diagnostics_attach", "aircon_diagnostics_capture", "aircon_fan_set", "aircon_mode_set", "aircon_power_set", "aircon_readings_list", "aircon_schedule_set", "aircon_status_get", "aircon_temperature_check", "aircon_temperature_set"]);
+      const report = await client.callTool({ name: "aircon_temperature_check", arguments: { celsius: 40 } });
       assert.equal(report.isError, true);
       assert.deepEqual(report.structuredContent, { celsius: 40, passed: false });
-      const powerSet = tools.find((tool) => tool.name === "aircon.power.set");
+      const powerSet = tools.find((tool) => tool.name === "aircon_power_set");
       assert.equal(powerSet?.annotations?.destructiveHint, true);
       assert.deepEqual(powerSet?.inputSchema.properties?.["on"], { type: "boolean", "x-mcp-header": "On" });
       assert.equal(powerSet?.annotations?.idempotentHint, true);
-      const poweredOff = await client.callTool({ name: "aircon.mode.set", arguments: { mode: "heat" } });
+      const poweredOff = await client.callTool({ name: "aircon_mode_set", arguments: { mode: "heat" } });
       assert.equal(poweredOff.isError, true);
-      await client.callTool({ name: "aircon.power.set", arguments: { on: true } });
-      const status = await client.callTool({ name: "aircon.status.get", arguments: {} });
+      await client.callTool({ name: "aircon_power_set", arguments: { on: true } });
+      const status = await client.callTool({ name: "aircon_status_get", arguments: {} });
       assert.deepEqual(status.structuredContent, { power: true, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 });
-      const captured = await client.callTool({ name: "aircon.diagnostics.capture", arguments: {} });
+      const captured = await client.callTool({ name: "aircon_diagnostics_capture", arguments: {} });
       const capturedContent = captured.structuredContent;
       const file = typeof capturedContent === "object" && capturedContent !== null && "file" in capturedContent && typeof capturedContent.file === "string" ? capturedContent.file : "";
       assert.ok(file.length > 0);
       const resource = await client.readResource({ uri: `attachment://${file}` });
       const part = resource.contents[0];
       assert.ok(part !== undefined && "text" in part && part.text.startsWith("power: on\n"));
-      const attached = await client.callTool({ name: "aircon.diagnostics.attach", arguments: { file } });
+      const attached = await client.callTool({ name: "aircon_diagnostics_attach", arguments: { file } });
       assert.equal(attached.isError ?? false, false);
       const attachedContent = attached.structuredContent;
       assert.equal(typeof attachedContent === "object" && attachedContent !== null && "name" in attachedContent ? attachedContent.name : undefined, "diagnostics.txt");
@@ -68,7 +68,7 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
     try {
       const { tools } = await client.listTools();
       assert.deepEqual(tools.flatMap((tool) => (tool.outputSchema === undefined ? [] : [tool.name])), []);
-      const status = await client.callTool({ name: "aircon.status.get", arguments: {} });
+      const status = await client.callTool({ name: "aircon_status_get", arguments: {} });
       assert.equal("structuredContent" in status, false);
       const [part, ...others] = status.content;
       assert.ok(part?.type === "text" && others.length === 0);
@@ -104,7 +104,7 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
     const server = await startServer(t, program(core));
     const client = await connect(core, { AIRCON_URL: server.url });
     try {
-      await client.callTool({ name: "aircon.power.set", arguments: { on: true } });
+      await client.callTool({ name: "aircon_power_set", arguments: { on: true } });
     } finally {
       await client.close();
     }

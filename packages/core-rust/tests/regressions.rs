@@ -252,7 +252,7 @@ async fn a_cancellation_on_the_line_after_its_request_cancels_the_call() {
         let mut client = Client::start(context.clone(), 64 * 1024);
         client
             .write(&[
-                request(1, "tools/call", json!({ "name": "test.hold" })),
+                request(1, "tools/call", json!({ "name": "test_hold" })),
                 json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } }),
                 request(2, "ping", json!({})),
             ])
@@ -639,7 +639,7 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
         mcp.write(&[request(
             1,
             "tools/call",
-            json!({"name":"test.echo","arguments":{"text":input}}),
+            json!({"name":"test_echo","arguments":{"text":input}}),
         )])
         .await;
         let answer = mcp.read().await;

@@ -308,14 +308,14 @@ function wrapRunBeforeValidateMcp(inner: WebHandler, starts: Starts): WebHandler
       return inner(request);
     }
     const mcpName = request.headers.get("Mcp-Name");
-    if (mcpName !== "fixture.echo" && mcpName !== "fixture.ticks") return inner(request);
+    if (mcpName !== "fixture_echo" && mcpName !== "fixture.ticks") return inner(request);
     const bytes = new Uint8Array(await request.arrayBuffer());
     const parsed = parseJsonBody(new TextDecoder().decode(bytes));
     if (isObject(parsed) && isObject(parsed.params)) {
       const method = parsed.method;
       const name = parsed.params.name;
       const args = parsed.params.arguments;
-      if (method === "tools/call" && name === "fixture.echo" && isObject(args) && typeof args.text !== "string") {
+      if (method === "tools/call" && name === "fixture_echo" && isObject(args) && typeof args.text !== "string") {
         starts.echo += 1;
       } else if ((method === "events/stream" || method === "events/poll") && name === "fixture.ticks" && isObject(args)) {
         const count = args.count;
@@ -502,7 +502,7 @@ function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly clo
   if (fault === "cancel-other-call") {
     handler = wrapCancelOtherHold(
       inner,
-      (_request, parsed) => isObject(parsed) && parsed.method === "tools/call" && isObject(parsed.params) && parsed.params.name === "fixture.hold",
+      (_request, parsed) => isObject(parsed) && parsed.method === "tools/call" && isObject(parsed.params) && parsed.params.name === "fixture_hold",
     );
   } else if (fault === "wrong-heartbeat-grant") {
     handler = wrapWrongHeartbeatGrant(inner);
@@ -525,9 +525,9 @@ function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly clo
   } else if (fault === "skip-integer-mcp-param") {
     handler = wrapRewriteMcpHeaders(
       inner,
-      (request) => request.headers.get("Mcp-Method") === "tools/call" && request.headers.get("Mcp-Name") === "fixture.pages",
+      (request) => request.headers.get("Mcp-Method") === "tools/call" && request.headers.get("Mcp-Name") === "fixture_pages",
       (parsed, headers) => {
-        if (parsed.method === "tools/call" && isObject(parsed.params) && parsed.params.name === "fixture.pages" && isObject(parsed.params.arguments)) {
+        if (parsed.method === "tools/call" && isObject(parsed.params) && parsed.params.name === "fixture_pages" && isObject(parsed.params.arguments)) {
           const count = parsed.params.arguments.count;
           if (typeof count === "number" && Number.isSafeInteger(count)) {
             headers.set("Mcp-Param-Count", String(count));

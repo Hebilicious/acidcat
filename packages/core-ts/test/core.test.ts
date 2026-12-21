@@ -250,17 +250,23 @@ function countedContexts() {
 test("with createContext, each MCP request that passes the screening has its own context", async () => {
   const { counts, createContext } = countedContexts();
   const handler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], toJsonSchema, createContext });
-  const rpc = (method: string, params: object = {}) =>
+  const rpc = (method: string, params: Record<string, unknown> = {}, extra: Record<string, string> = {}) =>
     handler(
       new Request("https://fixture.example/mcp", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "mcp-method": method, "mcp-protocol-version": "2026-07-28" },
+        headers: {
+          "Content-Type": "application/json",
+          "mcp-method": method,
+          "mcp-protocol-version": "2026-07-28",
+          ...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
+          ...extra,
+        },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }),
       }),
     );
-  await rpc("tools/call", { name: "fixture.switch.set", arguments: { on: false } });
+  await rpc("tools/call", { name: "fixture_switch_set", arguments: { on: false } }, { "mcp-param-on": "false" });
   const { result } = await readJson(await rpc("tools/list"), z.object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) }));
-  assert.ok(result.tools.some((tool) => tool.name === "fixture.toggle"));
+  assert.ok(result.tools.some((tool) => tool.name === "fixture_toggle"));
   assert.deepEqual(counts, { created: 2, released: 2 });
 
   assert.equal((await handler(new Request("https://fixture.example/mcp"))).status, 405);

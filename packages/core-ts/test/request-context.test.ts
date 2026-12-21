@@ -404,7 +404,7 @@ test("HTTP and MCP onResponse decorates headers after execution and before conte
       headers: {
         "Content-Type": "application/json",
         "MCP-Protocol-Version": "2026-07-28",
-        ...mcpHeaders("tools/call", { name: "bookmark.advance" }),
+        ...mcpHeaders("tools/call", { name: "bookmark_advance" }),
         Origin: origin,
         "x-d1-bookmark": "m1",
         "X-Request-Id": "r-mcp",
@@ -413,7 +413,7 @@ test("HTTP and MCP onResponse decorates headers after execution and before conte
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "bookmark.advance", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+        params: { name: "bookmark_advance", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
       }),
     }),
   );
@@ -427,7 +427,7 @@ test("HTTP and MCP onResponse decorates headers after execution and before conte
     new Request("https://bm.example/mcp", {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json", "MCP-Protocol-Version": "2025-11-25", "x-d1-bookmark": "h1", "X-Request-Id": "r-hs" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bookmark.advance", arguments: {} } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bookmark_advance", arguments: {} } }),
     }),
   );
   assert.equal(handshakeAnswer.status, 200);
@@ -555,12 +555,12 @@ test("mixed-visibility target returns 401/403/429 per capability without blockin
   const mcpLimited = await mcp(
     new Request("https://mixed.example/mcp", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", ...mcpHeaders("tools/call", { name: "mixed.limited" }) },
+      headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", ...mcpHeaders("tools/call", { name: "mixed_limited" }) },
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 2,
         method: "tools/call",
-        params: { name: "mixed.limited", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+        params: { name: "mixed_limited", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
       }),
     }),
   );

@@ -1674,6 +1674,30 @@
       "libraryErrors": [
         "target cli has invalid flagCase"
       ]
+    },
+    {
+      "name": "mcp-tool-name-too-long",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "mcp": {
+            "surfaces": [
+              "mcp"
+            ]
+          }
+        },
+        "capabilities": {
+          "acme.abcdefghijklmnopqrstuvwxyz0123456789.abcdefghijklmnopqrstuvwx": {
+            "description": "Capability whose MCP tool name exceeds 64 characters.",
+            "audience": [
+              "mcp"
+            ]
+          }
+        }
+      },
+      "checkErrors": [
+        "acme.abcdefghijklmnopqrstuvwxyz0123456789.abcdefghijklmnopqrstuvwx: the MCP tool name acme_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwx must have at most 64 characters"
+      ]
     }
   ]
 }

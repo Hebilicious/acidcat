@@ -52,5 +52,5 @@ test("the bundled program finds the lifecycle model from an isolated directory: 
   assert.equal(memberOf(check("a value is a tool result with structured content"), "passed"), true);
   const sessions = check("each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows");
   assert.equal(memberOf(sessions, "passed"), false);
-  assert.match(String(memberOf(sessions, "detail")), /^a request \(c1 = tools\/call fixture\.echo with the id \d+\):\n {2}1\. Call\(c1\)\n {2}2\. CallEnds\(c1, "value"\)\n> 3\. CallEnds\(c1, "value"\)\neverystate: mismatch: CallEnds cannot happen here: .*\nSteps that the model allows there: StartClosing\.$/m);
+  assert.match(String(memberOf(sessions, "detail")), /^a request \(c1 = tools\/call fixture_echo with the id \d+\):\n {2}1\. Call\(c1\)\n {2}2\. CallEnds\(c1, "value"\)\n> 3\. CallEnds\(c1, "value"\)\neverystate: mismatch: CallEnds cannot happen here: .*\nSteps that the model allows there: StartClosing\.$/m);
 });

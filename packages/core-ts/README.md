@@ -260,7 +260,7 @@ Options that tune event delivery:
 
 ### MCP headers
 
-`mcpHandler` checks the [headers](../../spec/surfaces/mcp.md#headers) of each request of revision `2026-07-28` against its body: `Mcp-Method`, `Mcp-Name`, and an `Mcp-Param-*` header for each property of the input schema of the tool or the event that has `x-mcp-header`. A mismatch gets 400 and `-32020`. To annotate a property with Zod, use `.meta({ "x-mcp-header": "Region" })`.
+MCP tools replace `.` with `_` in capability ids (for example `aircon.power.set` becomes `aircon_power_set`, max 64 characters). `mcpHandler` checks the [headers](../../spec/surfaces/mcp.md#headers) of each request of revision `2026-07-28` against its body: `Mcp-Method`, `Mcp-Name` (the underscore tool name for `tools/call`, the dotted event id for `events/*`, or `params.uri` for `resources/read`), and an `Mcp-Param-*` header for each property of the input schema of the tool or the event that has `x-mcp-header`. A mismatch gets 400 and `-32020`. To annotate a property with Zod, use `.meta({ "x-mcp-header": "Region" })`.
 
 ### MCP poll and webhook delivery
 

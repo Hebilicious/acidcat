@@ -13,13 +13,13 @@ async function checkTextOnly(checks: Checks, channel: Channel): Promise<void> {
     const message = await channel.request("tools/list", {}, signal);
     const tools = memberOf(memberOf(message, "result"), "tools");
     if (!isArrayOf(tools, isObject)) throw new Error(`tools/list must give a list of tools, got ${JSON.stringify(message)}`);
-    expect(tools.some((tool) => tool.name === "fixture.echo"), `tools/list must include fixture.echo, got ${JSON.stringify(tools)}`);
+    expect(tools.some((tool) => tool.name === "fixture_echo"), `tools/list must include fixture_echo, got ${JSON.stringify(tools)}`);
     const withOutputSchema = tools.filter((tool) => "outputSchema" in tool).map((tool) => String(tool.name));
     expectEqual(withOutputSchema, [], "tools with outputSchema");
   });
 
   await checks.run("textOnly keeps a negative verdict and the report text", RULE, async (signal) => {
-    const message = await channel.request("tools/call", { name: "fixture.check", arguments: { path: "bad" } }, signal);
+    const message = await channel.request("tools/call", { name: "fixture_check", arguments: { path: "bad" } }, signal);
     const result = memberOf(message, "result");
     expectEqual(memberOf(result, "isError"), true, "negative verdict");
     expectEqual(memberOf(result, "structuredContent"), undefined, "text only");
@@ -28,7 +28,7 @@ async function checkTextOnly(checks: Checks, channel: Channel): Promise<void> {
     expectEqual(parseJson(content[0].text), negativeReport, "report");
   });
   await checks.run("with textOnly, tools/call gives no structuredContent and returns JSON text", RULE, async (signal) => {
-    const message = await channel.request("tools/call", { name: "fixture.echo", arguments: { text: "hi" } }, signal);
+    const message = await channel.request("tools/call", { name: "fixture_echo", arguments: { text: "hi" } }, signal);
     const result = memberOf(message, "result");
     if (!isObject(result)) throw new Error(`tools/call must give a result object, got ${JSON.stringify(message)}`);
     expect(!("structuredContent" in result), `tools/call with textOnly must not include structuredContent, got ${JSON.stringify(result)}`);

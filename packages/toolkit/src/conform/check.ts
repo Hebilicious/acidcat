@@ -245,12 +245,14 @@ export interface AnnotatedTool {
 export function expectToolHints(
   tools: readonly AnnotatedTool[],
   target: string,
-  options?: { readonly requireWriteHints?: boolean },
+  options?: { readonly requireWriteHints?: boolean; readonly toolName?: (id: string) => string },
 ): void {
   const requireWriteHints = options?.requireWriteHints ?? true;
+  const nameOf = options?.toolName ?? ((id: string) => id);
   for (const id of idsOf(target)) {
-    const tool = tools.find((entry) => entry.name === id);
-    expect(tool !== undefined, `missing tool ${id}`);
+    const expectedName = nameOf(id);
+    const tool = tools.find((entry) => entry.name === expectedName);
+    expect(tool !== undefined, `missing tool ${expectedName}`);
     const capability = fixture.capabilities[id];
     expect(capability !== undefined, `the fixture has no capability ${id}`);
     const hints = tool.annotations;

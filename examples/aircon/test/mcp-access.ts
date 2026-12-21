@@ -29,7 +29,7 @@ export function mcpCaller(url: string, send: (request: Request) => Promise<Respo
 
 export async function assertMcpAccess(call: ReturnType<typeof mcpCaller>) {
   const admin = { Authorization: "Bearer admin-secret" };
-  const name = "aircon.schedule.set";
+  const name = "aircon_schedule_set";
   const listed = async (headers?: Record<string, string>) => {
     const response = await call("tools/list", {}, headers);
     const tools = z.object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) });
@@ -42,7 +42,7 @@ export async function assertMcpAccess(call: ReturnType<typeof mcpCaller>) {
     const response = await call("tools/call", { ...schedule, name: tool });
     return z.object({ error: z.object({ code: z.number() }) }).parse(await response.json()).error.code;
   };
-  assert.equal(await error(name), await error("aircon.unknown"));
+  assert.equal(await error(name), await error("aircon_unknown"));
   const response = await call("tools/call", schedule, admin);
   const { result } = z.object({ result: z.object({ isError: z.boolean().optional() }) }).parse(await response.json());
   assert.equal(result.isError ?? false, false);

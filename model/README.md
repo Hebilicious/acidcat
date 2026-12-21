@@ -128,6 +128,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `MCP_EVENTS_EXTENSION` | Name of the MCP events extension | same | same |
 | `MCP_SUBSCRIPTION_ID` | Key of the subscription id in `_meta` | same | same |
 | `MCP_UNKNOWN_TOOL` | JSON-RPC error for an unknown tool | same | same |
+| `MCP_TOOL_NAME_PATTERN`, `MCP_TOOL_NAME_MAX_LENGTH`, `MCP_TOOL_NAME_TOO_LONG` | Regular expression, maximum length and error template of an MCP tool name | same | same |
 | `MCP_HEADER_MISMATCH` | JSON-RPC error `HeaderMismatch`, for a header that does not agree with the body | same | same |
 | `MCP_NAMED_METHODS` | Methods whose requests have an `Mcp-Name` header that mirrors `params.name` | same | same |
 | `MCP_URI_NAMED_METHODS` | Methods whose requests have an `Mcp-Name` header that mirrors `params.uri` | same | same |

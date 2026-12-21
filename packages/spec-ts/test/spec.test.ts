@@ -68,6 +68,10 @@ import {
   isOccurrence,
   isId,
   isJsonObject,
+  MCP_TOOL_NAME_MAX_LENGTH,
+  mcpCapabilityId,
+  mcpToolName,
+  mcpToolNameErrors,
   mcpToolResult,
   objectInput,
   occurrenceOf,
@@ -786,4 +790,19 @@ test("callFailure and parseCallFailure validate retryAfterSeconds and fall back 
   assert.deepEqual(parseCallFailure({ kind: "forbidden", message: "No." }, "45"), { kind: "forbidden", message: "No." });
   assert.equal(parseCallFailure({ kind: "rate-limited", message: "Bad.", retryAfterSeconds: -1 }), undefined);
   assert.equal(parseCallFailure({ kind: "rate-limited", message: "Bad.", retryAfterSeconds: "60" }), undefined);
+});
+
+test("mcpCapabilityId ignores prototype keys and mcpToolNameErrors enforces the 64-character limit on mcp targets only", () => {
+  assert.equal(mcpCapabilityId({ "aircon.power.set": {} }, "constructor"), undefined);
+  const exact = `a.${"b".repeat(MCP_TOOL_NAME_MAX_LENGTH - 2)}`;
+  const tooLong = `a.${"b".repeat(MCP_TOOL_NAME_MAX_LENGTH - 1)}`;
+  const errors = mcpToolNameErrors({
+    targets: { mcp: { surfaces: ["mcp"] }, cli: { surfaces: ["cli"] } },
+    capabilities: {
+      [exact]: { description: "Exact length.", audience: ["mcp"] },
+      [tooLong]: { description: "Too long for MCP.", audience: ["mcp"] },
+      [`c.${"d".repeat(MCP_TOOL_NAME_MAX_LENGTH)}`]: { description: "Long CLI-only id.", audience: ["cli"] },
+    },
+  });
+  assert.deepEqual(errors, [`${tooLong}: the MCP tool name ${mcpToolName(tooLong)} must have at most 64 characters`]);
 });

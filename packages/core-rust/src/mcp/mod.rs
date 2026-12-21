@@ -252,6 +252,22 @@ fn lock_gates<L>(gates: &KeyGates<L>) -> std::sync::MutexGuard<'_, HashMap<Strin
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The MCP tool name of a capability id: each `.` becomes `_` (spec/surfaces/mcp.md#tools).
+pub fn tool_name(id: &str) -> String {
+    id.replace('.', "_")
+}
+
+fn capability_id_by_tool_name<C: Send + Sync + 'static>(
+    session: &Session<C>,
+    name: &str,
+) -> Option<String> {
+    if name.contains('.') || !name.contains('_') {
+        return None;
+    }
+    let id = name.replace('_', ".");
+    session.availability(&id).map(|_| id)
+}
+
 pub(crate) fn list_tools<C: Send + Sync + 'static>(
     session: &Session<C>,
     text_only: bool,
@@ -273,7 +289,7 @@ pub(crate) fn list_tools<C: Send + Sync + 'static>(
         .filter_map(|id| {
             let capability = catalog.get("capabilities")?.get(id.as_str())?;
             let mut tool = json!({
-                "name": id,
+                "name": tool_name(id),
                 "description": capability.get("description").cloned().unwrap_or(Value::Null),
                 "inputSchema": tool_input_schema(capability, types),
             });
@@ -317,13 +333,14 @@ pub(crate) fn input_schema<C: Send + Sync + 'static>(
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     if method == "tools/call" {
+        let id = capability_id_by_tool_name(session, name)?;
         if !session
-            .availability(name)
+            .availability(&id)
             .is_some_and(|availability| availability.is_available())
         {
             return None;
         }
-        let capability = catalog.get("capabilities")?.get(name)?;
+        let capability = catalog.get("capabilities")?.get(&id)?;
         return Some(tool_input_schema(capability, types));
     }
     if !method.starts_with("events/") || !serves_events(session) {
@@ -386,8 +403,14 @@ pub(crate) async fn call_tool<C: Send + Sync + 'static>(
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let Some(id) = capability_id_by_tool_name(session, name) else {
+        return Err(RpcError::new(
+            codes::UNKNOWN_TOOL,
+            format!("Tool '{name}' not found"),
+        ));
+    };
     if !session
-        .availability(name)
+        .availability(&id)
         .is_some_and(|availability| availability.is_available())
     {
         return Err(RpcError::new(
@@ -399,11 +422,11 @@ pub(crate) async fn call_tool<C: Send + Sync + 'static>(
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let outcome = session.invoke(name, input, cancel).await;
+    let outcome = session.invoke(&id, input, cancel).await;
     let catalog = session.catalog();
     let empty = Map::new();
     let types = catalog["$defs"].as_object().unwrap_or(&empty);
-    let output = &catalog["capabilities"][name]["output"];
+    let output = &catalog["capabilities"][&id]["output"];
     let structured = !text_only && bundle(output, types)["type"] == "object";
     Ok(tool_result(&outcome, structured))
 }

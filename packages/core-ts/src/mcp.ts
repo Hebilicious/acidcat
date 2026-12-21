@@ -17,6 +17,7 @@ import {
   MCP_PROTOCOL_VERSION,
   MCP_PROTOCOL_VERSION_KEY,
   MCP_UNKNOWN_TOOL,
+  mcpCapabilityId,
   mcpHeaderMismatch,
   mcpServerCard,
   mcpServerCardIdentity,
@@ -24,6 +25,7 @@ import {
   mcpServerCardSettings,
   mcpServerUrlOfCardRequest,
   mcpToolAnnotations,
+  mcpToolName,
   mcpToolResult,
   parseAttachmentUri,
   SSE_MEDIA_TYPE,
@@ -180,7 +182,8 @@ export function mcpHandler<Context>(
   }
   const [app, options] = args;
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
-  const skills = skillsOrThrow(app, options.target ?? "mcp");
+  const target = options.target ?? "mcp";
+  const skills = skillsOrThrow(app, target);
   const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
   const leases = new PollLeases(options.poll, options.clock);
   const closeAll = async () => {
@@ -385,12 +388,13 @@ async function answer(
       return complete({ tools: listTools(session, options.textOnly === true) }, true);
     case "tools/call": {
       const name = message.name ?? "";
-      const handle = session.handles.get(name);
-      if (handle === undefined || !handle.availability.getSnapshot().available) {
+      const capabilityId = mcpCapabilityId(session.catalog.capabilities, name);
+      const handle = capabilityId === undefined ? undefined : session.handles.get(capabilityId);
+      if (capabilityId === undefined || handle === undefined || !handle.availability.getSnapshot().available) {
         return error(200, id, MCP_UNKNOWN_TOOL, `Tool '${name}' not found`);
       }
-      const outcome = await session.invoke(name, message.arguments ?? {}, { signal });
-      return complete(mcpToolResult(outcome, options.textOnly !== true && hasObjectOutput(session, name)));
+      const outcome = await session.invoke(capabilityId, message.arguments ?? {}, { signal });
+      return complete(mcpToolResult(outcome, options.textOnly !== true && hasObjectOutput(session, capabilityId)));
     }
     case "events/list":
       if (!servesEvents(session)) break;
@@ -418,7 +422,11 @@ async function answer(
 function inputSchemaOf(session: Session, message: JsonRpcRequest): JsonObject | undefined {
   const name = message.name ?? "";
   if (message.method === "tools/call") {
-    const capability = session.handles.get(name)?.availability.getSnapshot().available === true ? session.catalog.capabilities[name] : undefined;
+    const capabilityId = mcpCapabilityId(session.catalog.capabilities, name);
+    const capability =
+      capabilityId !== undefined && session.handles.get(capabilityId)?.availability.getSnapshot().available === true
+        ? session.catalog.capabilities[capabilityId]
+        : undefined;
     return capability === undefined ? undefined : toolInputSchema(session, capability.input);
   }
   const event = message.method?.startsWith("events/") === true && servesEvents(session) && Object.hasOwn(session.catalog.events ?? {}, name) ? session.catalog.events?.[name] : undefined;
@@ -432,7 +440,7 @@ function describeTool(session: Session, id: string, textOnly: boolean) {
   if (capability === undefined) throw new Error(`The catalog of the session has no capability ${id}.`);
   const output = textOnly || capability.output === undefined ? undefined : bundle(capability.output, session.catalog.$defs ?? {});
   return {
-    name: id,
+    name: mcpToolName(id),
     description: capability.description,
     inputSchema: toolInputSchema(session, capability.input),
     ...(output?.type === "object" ? { outputSchema: output } : {}),

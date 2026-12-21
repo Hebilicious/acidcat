@@ -207,7 +207,7 @@ for {
 
 ### MCP (`packages/core-go/mcp`)
 
-- `mcp.NewSurface(app, ctx, options)` serves MCP over HTTP (revision `2026-07-28`, earlier `initialize` handshake, push SSE with heartbeats, poll leases, webhooks with HMAC `v1,` and Ed25519 `v1a,` signing, `Mcp-Param-*` header validation, MCP Skills, `TextOnly` mode and `/server-card`).
+- `mcp.NewSurface(app, ctx, options)` serves MCP over HTTP (provider-safe underscore tool names with max 64 characters, revision `2026-07-28`, earlier `initialize` handshake, push SSE with heartbeats, poll leases, webhooks with HMAC `v1,` and Ed25519 `v1a,` signing, `Mcp-Param-*` header validation, MCP Skills, `TextOnly` mode and `/server-card`).
 - `mcp.ServeStdio(app, ctx, options)` and `mcp.RunStdio(app, ctx, options, r, w)` serve MCP over stdio.
 - Add skills with `app.Skill(skill)` using `acidcat.ReadSkillDir(name, dir)` or `acidcat.NewSkill(name).File(path, bytes)`. `App.Build()` checks `options.mcp` catalog rules; `mcp.NewSurface`, `mcp.WithRequestContext`, `mcp.RunStdio`, and `mcp.ServeStdio` validate the files of the served target's skills when the MCP server starts, so non-MCP targets build and run without skill files for unserved MCP targets.
 

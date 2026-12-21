@@ -627,7 +627,7 @@ async fn http_and_mcp_on_response_and_dynamic_client_headers_propagate_bookmarks
                 .header("content-type", "application/json")
                 .header("mcp-protocol-version", PROTOCOL_VERSION)
                 .header("mcp-method", "tools/call")
-                .header("mcp-name", "bookmark.advance")
+                .header("mcp-name", "bookmark_advance")
                 .header("x-d1-bookmark", "m1")
                 .header("x-request-id", "req-mcp")
                 .body(Full::new(bytes::Bytes::from(
@@ -636,7 +636,7 @@ async fn http_and_mcp_on_response_and_dynamic_client_headers_propagate_bookmarks
                         "id": 1,
                         "method": "tools/call",
                         "params": {
-                            "name": "bookmark.advance",
+                            "name": "bookmark_advance",
                             "arguments": {},
                             "_meta": { "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION }
                         }
@@ -666,7 +666,7 @@ async fn http_and_mcp_on_response_and_dynamic_client_headers_propagate_bookmarks
                         "jsonrpc": "2.0",
                         "id": 2,
                         "method": "tools/call",
-                        "params": { "name": "bookmark.advance", "arguments": {} }
+                        "params": { "name": "bookmark_advance", "arguments": {} }
                     })
                     .to_string(),
                 )))
@@ -965,14 +965,14 @@ async fn mixed_visibility_target_returns_401_403_429_per_capability_without_bloc
                 .header("content-type", "application/json")
                 .header("mcp-protocol-version", "2026-07-28")
                 .header("mcp-method", "tools/call")
-                .header("mcp-name", "mixed.limited")
+                .header("mcp-name", "mixed_limited")
                 .body(Full::new(bytes::Bytes::from(
                     json!({
                         "jsonrpc": "2.0",
                         "id": 2,
                         "method": "tools/call",
                         "params": {
-                            "name": "mixed.limited",
+                            "name": "mixed_limited",
                             "arguments": {},
                             "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
                         }

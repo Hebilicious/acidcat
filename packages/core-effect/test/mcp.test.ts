@@ -58,10 +58,10 @@ test("with per-request services, each request that passes the screening has its 
   const { counts, layer } = countedFixtureLayer();
   const perRequest = Mcp.toWebHandler(fixture, layer, { name: "fixture", version: "0.0.0", allowedOrigins: [ORIGIN], services: "per-request" });
 
-  const set = mcpRequest("tools/call", { name: "fixture.switch.set", arguments: { on: false } }, "fixture.switch.set", { "Mcp-Param-On": "false" });
+  const set = mcpRequest("tools/call", { name: "fixture_switch_set", arguments: { on: false } }, "fixture_switch_set", { "Mcp-Param-On": "false" });
   assert.equal((await perRequest(set)).status, 200);
   const { tools } = resultOf(Tools, await answerOf(await perRequest(mcpRequest("tools/list"))));
-  assert.ok(tools.some((tool) => tool.name === "fixture.toggle"));
+  assert.ok(tools.some((tool) => tool.name === "fixture_toggle"));
   assert.deepEqual(counts, { built: 2, released: 2 });
 
   assert.equal((await perRequest(new Request(`${ORIGIN}/mcp`, { method: "GET" }))).status, 405);
@@ -82,7 +82,7 @@ test("with per-request services, the abort of a request cancels its call", async
   const { app, started, interrupted } = heldApp();
   const handler = Mcp.toWebHandler(app, Layer.empty, { name: "held", version: "0.0.0", allowedOrigins: [ORIGIN], services: "per-request" });
   const controller = new AbortController();
-  const answer = handler(new Request(mcpRequest("tools/call", { name: "held.wait", arguments: {} }, "held.wait"), { signal: controller.signal }));
+  const answer = handler(new Request(mcpRequest("tools/call", { name: "held_wait", arguments: {} }, "held_wait"), { signal: controller.signal }));
 
   await Effect.runPromise(Deferred.await(started));
   controller.abort();
@@ -109,7 +109,7 @@ for (const services of ["shared", "per-request"] as const) {
   test(`with ${services} services, a request that is already aborted does not start its call`, async () => {
     const { app, record } = recordingApp();
     const handler = Mcp.toWebHandler(app, Layer.empty, { name: "recorded", version: "0.0.0", allowedOrigins: [ORIGIN], services });
-    const request = mcpRequest("tools/call", { name: "recorded.run", arguments: {} }, "recorded.run");
+    const request = mcpRequest("tools/call", { name: "recorded_run", arguments: {} }, "recorded_run");
     const result = resultOf(ToolResult, await answerOf(await handler(new Request(request, { signal: AbortSignal.abort() }))));
 
     assert.equal(result.isError, true);

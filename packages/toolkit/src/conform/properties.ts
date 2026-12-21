@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { mcpToolName } from "@acid-cat/spec-ts";
 import type { Outcome } from "@acid-cat/spec-ts";
 import { SdkError } from "@modelcontextprotocol/client";
 import type { Client } from "@modelcontextprotocol/client";
@@ -37,7 +38,7 @@ export async function mcpInvoke(url: string, signal: AbortSignal): Promise<{ rea
 export function clientInvoke(client: Client): Invoke {
   return async (id, input, signal) => {
     try {
-      const result = await client.callTool({ name: id, arguments: input }, signal ? { signal } : undefined);
+      const result = await client.callTool({ name: mcpToolName(id), arguments: input }, signal ? { signal } : undefined);
       const first = result.content[0];
       const body = parseJson(first?.type === "text" ? first.text : "null");
       if (result.isError !== true) return { ok: true, value: result.structuredContent ?? body };

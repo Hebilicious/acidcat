@@ -378,6 +378,9 @@ const mcpProtocolVersionKey = string(field(facts, "mcpProtocolVersionKey"));
 const mcpEventsExtension = string(field(facts, "mcpEventsExtension"));
 const mcpSubscriptionId = string(field(facts, "mcpSubscriptionId"));
 const mcpUnknownTool = integer(field(facts, "mcpUnknownTool"));
+const mcpToolNamePattern = string(field(facts, "mcpToolNamePattern"));
+const mcpToolNameMaxLength = integer(field(facts, "mcpToolNameMaxLength"));
+const mcpToolNameTooLong = string(field(facts, "mcpToolNameTooLong"));
 const mcpHeaderMismatch = integer(field(facts, "mcpHeaderMismatch"));
 const mcpNamedMethods = list(field(facts, "mcpNamedMethods")).map(string);
 const mcpUriNamedMethods = list(field(facts, "mcpUriNamedMethods")).map(string);
@@ -876,6 +879,12 @@ const specFacts = [
   `export const MCP_SUBSCRIPTION_ID = ${JSON.stringify(mcpSubscriptionId)};`,
   "",
   `export const MCP_UNKNOWN_TOOL = ${mcpUnknownTool};`,
+  "",
+  `export const MCP_TOOL_NAME_PATTERN = ${JSON.stringify(mcpToolNamePattern)};`,
+  "",
+  `export const MCP_TOOL_NAME_MAX_LENGTH = ${mcpToolNameMaxLength};`,
+  "",
+  `export const MCP_TOOL_NAME_TOO_LONG = ${JSON.stringify(mcpToolNameTooLong)};`,
   "",
   `export const MCP_HEADER_MISMATCH = ${mcpHeaderMismatch};`,
   "",

@@ -32,7 +32,7 @@ AcidCat lists those operations once, in a **catalog**, and serves that one catal
 | Surface | The capability `aircon.power.set` becomes |
 | --- | --- |
 | 💻 Command line | `home aircon power set --on` |
-| 🤖 MCP server | the tool `aircon.power.set` |
+| 🤖 MCP server | the tool `aircon_power_set` |
 | 🌐 WebMCP | a tool that a browser agent calls in your web page, as the signed-in user |
 | 🔌 HTTP | `POST /capabilities/aircon.power.set` |
 | ⚡ Cap'n Proto | `Session.startCall("aircon.power.set", …)` over binary RPC (or typed `ApiService.airconPowerSet(…)` from `acid-cat generate capnp`) |
@@ -174,7 +174,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 - TCP and Unix sockets support optional [stateless or streaming Zstandard compression](spec/surfaces/capnp.md#zstandard-framing) in all four cores.
 - The [Go client](packages/core-go/README.md) decodes Cap'n Proto results with `InvokeInto` and event payloads with `SubscribeAs`.
 - MCP over HTTP supports [OAuth discovery](spec/surfaces/mcp.md#oauth-discovery) with catalog scopes.
-- MCP servers support [routing headers](spec/surfaces/mcp.md#headers), a [Server Card](spec/surfaces/mcp.md#server-card) with optional signed webhooks, and [text-only tool output](spec/surfaces/mcp.md#tools).
+- MCP servers expose provider-safe underscore tool names (`aircon.power.set` → `aircon_power_set`, max 64 characters), and support [routing headers](spec/surfaces/mcp.md#headers), a [Server Card](spec/surfaces/mcp.md#server-card) with optional signed webhooks, and [text-only tool output](spec/surfaces/mcp.md#tools).
 - HTTP and MCP servers support [CORS](spec/surfaces/README.md#remote-surfaces) with optional credentials and an explicit list of response headers.
 - HTTP and MCP servers can use the [request context](packages/core-ts/README.md#context-per-request) for the MCP principal and attachment owner.
 - HTTP clients can [refresh credentials](spec/surfaces/http.md#credential-refresh) and retry a capability once after a 401.

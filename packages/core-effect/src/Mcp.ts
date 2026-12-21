@@ -13,6 +13,7 @@ import {
   MCP_EVENTS_EXTENSION,
   MCP_HEADER_MISMATCH,
   MCP_PROTOCOL_VERSION,
+  mcpCapabilityId,
   mcpDiscovered,
   mcpHeaderMismatch,
   mcpServerCard,
@@ -22,6 +23,7 @@ import {
   mcpServerCardSettings,
   mcpServerUrlOfCardRequest,
   mcpToolAnnotations,
+  mcpToolName,
   mcpToolResult,
   mcpWrappedRequest,
   publishesOnServerCard,
@@ -328,7 +330,8 @@ const respond = <R, RO>(app: App.App<R>, admitted: Admitted, options: Options<RO
     });
     const { message } = admitted;
     const name = isJsonObject(message) && message.method === "tools/call" && isJsonObject(message.params) ? message.params.name : undefined;
-    const ids = typeof name === "string" && Object.hasOwn(session.catalog.capabilities, name) ? [name] : undefined;
+    const capabilityId = typeof name === "string" ? mcpCapabilityId(session.catalog.capabilities, name) : undefined;
+    const ids = capabilityId === undefined ? undefined : [capabilityId];
     const routes = Layer.effectDiscard(register(session, ids, request.signal, options.textOnly === true)).pipe(Layer.provideMerge(server));
     const answer = yield* HttpRouter.toHttpEffect(routes).pipe(Scope.provide(scope));
     // `toHandled` applies the pre-response handlers of `effect/ai`, which set the status 400 of a HeaderMismatch.
@@ -592,7 +595,7 @@ const describeTool = (session: Session.Session, id: string, textOnly: boolean) =
     const inputSchema = yield* decodeToolInput(bundle(capability.input ?? { type: "object" }, types));
     const outputSchema = hasOutputSchema ? yield* decodeToolOutput(output) : undefined;
     const tool = new McpSchema.Tool({
-      name: id,
+      name: mcpToolName(id),
       description: capability.description,
       inputSchema,
       ...(outputSchema === undefined ? {} : { outputSchema }),

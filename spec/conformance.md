@@ -24,6 +24,7 @@ A catalog conforms if:
 - each schema is a valid JSON Schema 2020-12 schema;
 - each [alias](surfaces/cli.md#aliases) in `options.cli.aliases` follows the rules of the CLI surface;
 - each target with `options.mcp` has the surface `mcp`, and each name in `options.mcp.skills` follows the [rules](surfaces/mcp.md#skills-of-a-target) of the MCP surface;
+- each capability whose audience includes a target with the `mcp` surface has an id of at most 64 characters ([MCP tools](surfaces/mcp.md#tools));
 - each `x-mcp-header` member in an input schema follows the [header annotation](surfaces/mcp.md#header-annotations) rules of the MCP surface.
 
 A catalog that is not in [canonical form](catalog.md#canonical-form) gets a warning. A member that this specification does not define and that does not start with `x-` gets a warning.
@@ -195,7 +196,7 @@ While `acid-cat conform` tests a surface, it records a joint trace for each sess
 At the end of each surface and property suite, conform adds the check `"each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows"`. When a joint trace does not conform, its detail prints the items of the session, each numbered step with `>` on the first disallowed step, the message of everystate, and the steps that the model allows there.
 
 ```text
-a request (c1 = tools/call fixture.echo with the id 2):
+a request (c1 = tools/call fixture_echo with the id 2):
   1. Call(c1)
   2. CallEnds(c1, "value")
 > 3. CallEnds(c1, "value")

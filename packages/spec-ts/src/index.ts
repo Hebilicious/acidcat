@@ -56,6 +56,9 @@ import {
   MCP_SERVER_CARD_SCHEMA,
   MCP_SERVER_CARD_VERSION_MAX_LENGTH,
   MCP_SUBSCRIPTION_ID,
+  MCP_TOOL_NAME_MAX_LENGTH,
+  MCP_TOOL_NAME_PATTERN,
+  MCP_TOOL_NAME_TOO_LONG,
   SSE_MEDIA_TYPE,
 } from "./facts.generated.ts";
 
@@ -143,6 +146,9 @@ export {
   MCP_SKILL_SCHEME,
   MCP_SKILLS_EXTENSION,
   MCP_SUBSCRIPTION_ID,
+  MCP_TOOL_NAME_MAX_LENGTH,
+  MCP_TOOL_NAME_PATTERN,
+  MCP_TOOL_NAME_TOO_LONG,
   MCP_UNKNOWN_TOOL,
   PUBLIC_ACCESS,
   MISSING_CAPABILITY_MESSAGE,
@@ -3378,6 +3384,39 @@ export function targetCatalog(catalog: CatalogDocument, target: string): Catalog
 }
 
 const SKILL_NAME = new RegExp(MCP_SKILL_NAME_PATTERN);
+const MCP_TOOL_NAME = new RegExp(MCP_TOOL_NAME_PATTERN);
+
+/** The MCP tool name of a capability id: each `.` becomes `_` (spec/surfaces/mcp.md#tools). */
+export const mcpToolName = (id: string): string => id.replaceAll(".", "_");
+
+/** True when `name` matches `^[a-zA-Z0-9_-]{1,64}$` (spec/surfaces/mcp.md#tools). */
+export const isMcpToolName = (name: unknown): name is string =>
+  typeof name === "string" && name.length <= MCP_TOOL_NAME_MAX_LENGTH && MCP_TOOL_NAME.test(name);
+
+/** The capability id in `capabilities` whose MCP tool name is `name`, or `undefined` when none matches. */
+export function mcpCapabilityId(capabilities: { readonly [id: string]: unknown }, name: string): string | undefined {
+  if (!name.includes("_") || name.includes(".")) return undefined;
+  const id = name.replaceAll("_", ".");
+  return Object.hasOwn(capabilities, id) ? id : undefined;
+}
+
+export function mcpToolNameErrors(catalog: Pick<CatalogDocument, "targets" | "capabilities">): string[] {
+  const mcpTargets = new Set(
+    Object.entries(catalog.targets)
+      .filter(([, target]) => target.surfaces.includes("mcp"))
+      .map(([name]) => name),
+  );
+  if (mcpTargets.size === 0) return [];
+  const errors: string[] = [];
+  for (const [id, capability] of Object.entries(catalog.capabilities)) {
+    if (!(capability.audience ?? []).some((target) => mcpTargets.has(target))) continue;
+    const name = mcpToolName(id);
+    if (name.length > MCP_TOOL_NAME_MAX_LENGTH) {
+      errors.push(filled(MCP_TOOL_NAME_TOO_LONG, { id, name, maxLength: String(MCP_TOOL_NAME_MAX_LENGTH) }));
+    }
+  }
+  return errors;
+}
 
 /** A skill name has 1 to 64 characters, and matches `[a-z0-9]+(-[a-z0-9]+)*` (spec/surfaces/mcp.md#skills-of-a-target). */
 export const isMcpSkillName = (name: unknown): name is string => typeof name === "string" && name.length <= MCP_SKILL_NAME_MAX_LENGTH && SKILL_NAME.test(name);
