@@ -123,7 +123,7 @@ A problem in the source of the event is not a call failure. Put it in the payloa
 
 | Surface | How a client follows an event |
 | --- | --- |
-| CLI | `watch <id>` writes one line of JSON for each occurrence. In the air conditioner, the alias `follow` does the same |
+| CLI | `_watch <id>` writes one line of JSON for each occurrence. In the air conditioner, the alias `follow` does the same |
 | MCP | The MCP events extension: push, poll and webhook delivery |
 | HTTP | `POST {base}/events/{id}` gives a stream of server-sent events; `GET {base}/events` with `Upgrade: websocket` multiplexes subscriptions on one WebSocket connection |
 | Cap'n Proto | `Session.subscribe` pushes occurrences to a client `EventSink` capability with a bounded slow-client ring buffer |

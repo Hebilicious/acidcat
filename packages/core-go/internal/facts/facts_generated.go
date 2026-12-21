@@ -48,8 +48,6 @@ var WatchExitCodes = map[string]int{
 	"internal":  5,
 }
 
-var GenericCommands = []string{"call", "list", "watch"}
-
 const (
 	KeepaliveMs                      = 15000
 	PublicAccess                     = "public"
@@ -210,8 +208,7 @@ const (
 	AliasMessageNoCLISurface           = "{where}: has options.cli, but not the surface cli"
 	AliasMessageAliasesNotObject       = "{where}: options.cli.aliases must be an object"
 	AliasMessageBadName                = "{where}: the alias {name} must be one word, two words with one space between them, or -- and one word, with the letters a-z, the digits 0-9 and single hyphens in each word"
-	AliasMessageReservedName           = "{where}: the alias {name} has the name of a command or a flag of the command line"
-	AliasMessageReservedFirstWord      = "{where}: the first word of the alias {name} is the name of a command of the command line"
+	AliasMessageReservedName           = "{where}: the alias {name} has the name of a flag of the command line"
 	AliasMessageCommandPath            = "{where}: the alias {name} has the path of the command of a capability"
 	AliasMessageBadTarget              = "{where}: the alias {name} must be an object with the id of a capability in capability, or the id of an event in event"
 	AliasMessageUnknownMember          = "{where}: the alias {name} has the unknown member {members}"

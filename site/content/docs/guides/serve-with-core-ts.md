@@ -234,9 +234,9 @@ The generated declarations keep the catalog’s [output views](/docs/concepts/su
 ```sh
 node cli.ts aircon temperature set --celsius 22
 node cli.ts aircon schedule set --days mon --days fri --hours 7 --hours 18
-node cli.ts list
+node cli.ts _list
 node cli.ts aircon power set --help
-node cli.ts watch aircon.status.changed --cursor 41 --max-age-ms 300000
+node cli.ts _watch aircon.status.changed --cursor 41 --max-age-ms 300000
 ```
 
 Declare aliases in the `cli` member of the `cli` target. `cliAlias(capabilityOrEvent, fixedInput?)` types the fixed input from the input schema, `cliAliasDefault(…)` makes the default alias, and `cliAliasArguments(capabilityOrEvent, ["path"])` makes an alias that takes properties of the input as positional arguments:
@@ -288,7 +288,7 @@ export function forwardedTo(provider: Provider): App<Context> {
 }
 ```
 
-On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.handle` and `session.call`) and typed subscriptions (`session.eventHandle`), the session accepts the generated declarations that were forwarded and validates remote values, failures and payloads against their Standard Schemas. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
+On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.handle` and `session.call`) and typed subscriptions (`session.eventHandle`), the session accepts the generated declarations that were forwarded and validates remote values, failures and payloads against their Standard Schemas. `_list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 ## Serve Cap'n Proto
 

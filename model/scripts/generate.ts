@@ -325,7 +325,7 @@ const programFlags = list(field(data, "programFlags")).map(text);
 const resumeFlags = list(field(data, "resumeFlags")).map(text);
 const reservedFlags = list(field(data, "reservedFlags")).map(named);
 const exitCode = integer(field(data, "invalidInputExitCode"));
-const START_MESSAGE_KEYS = ["genericCommand", "sharedPrefix", "resumeProperty", "badFlagName", "duplicateFlagName", "badFlagCase", "duplicateFlagSpelling"] as const;
+const START_MESSAGE_KEYS = ["sharedPrefix", "resumeProperty", "badFlagName", "duplicateFlagName", "badFlagCase", "duplicateFlagSpelling"] as const;
 
 const facts = field(factsState, "facts");
 const numbered = (value: unknown): readonly (readonly [string, number])[] =>
@@ -334,7 +334,6 @@ const callFailureKinds = list(field(facts, "callFailureKinds")).map(string);
 const exitCodes = numbered(field(facts, "cliExitCodes"));
 const watchExitCodes = numbered(field(facts, "cliWatchExitCodes"));
 const httpStatuses = numbered(field(facts, "httpStatus"));
-const genericCommands = list(field(facts, "cliGenericCommands")).map(text);
 const keepaliveMs = integer(field(facts, "keepaliveMs"));
 const publicAccess = string(field(facts, "publicAccess"));
 const missingCapabilityMessage = string(field(facts, "missingCapabilityMessage"));
@@ -795,8 +794,6 @@ const specFacts = [
   "",
   typescriptRecord("HTTP_STATUS", numbers(httpStatuses)),
   "",
-  typescriptTuple("CLI_GENERIC_COMMANDS", genericCommands),
-  "",
   typescriptTuple("CLI_RESERVED_FLAGS", programFlags),
   "",
   typescriptTuple("CLI_RESUME_FLAGS", resumeFlags.map((flag) => flag.replace(/^--/, ""))),
@@ -1082,8 +1079,6 @@ const rustFacts = [
   ...exitCodes.map(([name, code]) => `    pub const ${screaming(name)}: i32 = ${code};`),
   "}",
   "",
-  rustList("GENERIC_COMMANDS", genericCommands),
-  "",
   rustConst("KEEPALIVE_MS", "u64", String(keepaliveMs)),
   rustConst("PUBLIC_ACCESS", "&str", rustString(publicAccess)),
   rustConst("MISSING_CAPABILITY_MESSAGE", "&str", rustString(missingCapabilityMessage)),
@@ -1310,8 +1305,6 @@ const goFacts = [
   goConstBlock(exitCodes.map(([name, code]) => [`Exit${goExported(name)}`, String(code)] as const)),
   "",
   goMapBlock("WatchExitCodes", "int", watchExitCodes.map(([name, code]) => [name, `${code},`] as const)),
-  "",
-  goList("GenericCommands", genericCommands),
   "",
   goConstBlock([
     ["KeepaliveMs", String(keepaliveMs)],

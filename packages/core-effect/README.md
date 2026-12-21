@@ -556,7 +556,7 @@ Options: `allowedOrigins`, `target`, `maximumBytes`, `services`, `heartbeatMs`, 
 
 #### Events in other surfaces
 
-The command line follows events with `watch <id>` ([Follow an event](#follow-an-event)). WebMCP serves no events; the page uses the event handles.
+The command line follows events with `_watch <id>` ([Follow an event](#follow-an-event)). WebMCP serves no events; the page uses the event handles.
 
 ### Services for each request
 
@@ -596,7 +596,7 @@ Pass `onResponse: ({ request, status, headers }) => Effect.Effect<void, never, R
 
 ### Command line
 
-The command line serves the catalog of the `cli` target as the [CLI surface](../../spec/surfaces/cli.md#commands) defines: command paths, flags, repeated flags, `call`, `list`, usage, help and exit codes. Effect logs go to standard error.
+The command line serves the catalog of the `cli` target as the [CLI surface](../../spec/surfaces/cli.md#commands) defines: command paths, flags, repeated flags, `_call`, `_list`, usage, help and exit codes. Effect logs go to standard error.
 
 For example, with the air conditioner's command line in [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts):
 
@@ -605,7 +605,7 @@ node cli.ts aircon temperature set --celsius 22
 node cli.ts aircon schedule set --days mon --days fri --hours 7 --hours 18   # {"days":["mon","fri"],"hours":[7,18]}
 node cli.ts aircon schedule set --days '["mon","fri"]' --hours '[7,18]'      # the same input, as JSON text
 node cli.ts aircon schedule set --days '[]'                                   # an empty array
-node cli.ts list                                                             # the usage of each command
+node cli.ts _list                                                             # the usage of each command
 node cli.ts aircon power set --help                                          # Usage: aircon aircon power set --on, description, and Flags:
 node cli.ts aircon status --help                                             # Commands:, then the usage of each command under aircon status
 ```
@@ -613,16 +613,16 @@ node cli.ts aircon status --help                                             # C
 Package specifics:
 
 - A command line that breaks a surface rule (a capability path that is a prefix of another, a duplicate path) fails at startup: `Cli.command` throws, `Cli.run` and `Cli.runCommand` die, and `NodeCli.main` and `NodeCli.runCommand` write the message to standard error and exit with 5.
-- The surface's help replaces the `effect/cli` help for capability commands, aliases, events and shared prefixes. The root command, `call`, `list` and `watch` keep the `effect/cli` help.
+- The surface's help replaces the `effect/cli` help for capability commands, aliases, events and shared prefixes. The root command, `_call`, `_list` and `_watch` keep the `effect/cli` help.
 - On `SIGINT`, `NodeCli` interrupts the fiber of the call or subscription. If it has not ended after `INTERRUPT_GRACE_MS` (1 second, from `@acid-cat/spec-ts`), the process exits with 130 and writes nothing more. The option `interruptGraceMs` of `NodeCli.main` and `NodeCli.runCommand` gives a different time. A call that ends in this time, for example a capability with `finishAfterCancel`, writes its outcome, and the process exits with the exit code of that outcome. A second interrupt exits at once. When the run ends with no interrupt, `NodeCli` no longer listens for interrupts.
 
 #### Follow an event
 
-`watch <id>` subscribes and writes each occurrence as one line of JSON. `--cursor` and `--max-age-ms` resume; see [Events](../../spec/surfaces/cli.md#events) for the rules and exit codes.
+`_watch <id>` subscribes and writes each occurrence as one line of JSON. `--cursor` and `--max-age-ms` resume; see [Events](../../spec/surfaces/cli.md#events) for the rules and exit codes.
 
 ```sh
-node cli.ts watch aircon.status.changed | jq .data.celsius
-node cli.ts watch aircon.status.changed --cursor "$(tail -n 1 status.jsonl | jq -r .cursor)" --max-age-ms 600000 >> status.jsonl
+node cli.ts _watch aircon.status.changed | jq .data.celsius
+node cli.ts _watch aircon.status.changed --cursor "$(tail -n 1 status.jsonl | jq -r .cursor)" --max-age-ms 600000 >> status.jsonl
 ```
 
 #### Aliases
@@ -652,7 +652,7 @@ targets: {
 ```sh
 node cli.ts --on      # the same call as: node cli.ts aircon power set --on
 node cli.ts status    # the same call as: node cli.ts aircon status get
-node cli.ts follow    # the same subscription as: node cli.ts watch aircon.status.changed
+node cli.ts follow    # the same subscription as: node cli.ts _watch aircon.status.changed
 node cli.ts           # the default alias: node cli.ts status
 node cli.ts fan high  # the same call as: node cli.ts aircon fan set --speed high
 node cli.ts fan --speed low
@@ -660,7 +660,7 @@ node cli.ts aircon power --on  # a prefix default: aircon power set --on
 node cli.ts export status.json # the same call as: node cli.ts aircon status export --path status.json
 ```
 
-The specification gives the naming, group, prefix default, dispatch and positional argument rules. An alias that breaks one makes `Cli.command` throw at startup. Before `effect/cli` parses the arguments of an alias with positional arguments, the command line puts each positional value in the flag form `--name=value`, so `effect/cli` reads the values as the flags of the alias. `effect/cli` reads each argument that starts with `-` as a flag, so for each command, alias and `watch <id>`, the command line also joins a flag that takes a value and the next argument into `--name=value`: `--text -x` gives the value `-x`, as the specification tells. `Cli.runCommand` stops with a defect at startup when a flag of the default alias has the name of an `effect/cli` or application global flag.
+The specification gives the naming, group, prefix default, dispatch and positional argument rules. An alias that breaks one makes `Cli.command` throw at startup. Before `effect/cli` parses the arguments of an alias with positional arguments, the command line puts each positional value in the flag form `--name=value`, so `effect/cli` reads the values as the flags of the alias. `effect/cli` reads each argument that starts with `-` as a flag, so for each command, alias and `_watch <id>`, the command line also joins a flag that takes a value and the next argument into `--name=value`: `--text -x` gives the value `-x`, as the specification tells. `Cli.runCommand` stops with a defect at startup when a flag of the default alias has the name of an `effect/cli` or application global flag.
 
 In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`. The command `export -` writes a file named `-`. A positional `-` reads standard input for a document input. Plain strings and repeated paths keep the literal value.
 
@@ -670,15 +670,15 @@ Give the capability a `views` map, for example `views: { source: { select: "/tex
 
 Set `cli: { preferredViews: { "file.format": ["source"] } }` on the target to use the first available view in the list. An empty string is available. If no preferred view is available, the command writes the full result as JSON.
 
-Use `list` to find the views and their order. On a command, an alias or `call`, use `--view source` to require that view or `--json` to get the full result. An unknown or unavailable view gives exit code 3. With a named or preferred view, a typed failure goes to standard error as JSON with exit code 1.
+Use `_list` to find the views and their order. On a command, an alias or `_call`, use `--view source` to require that view or `--json` to get the full result. An unknown or unavailable view gives exit code 3. With a named or preferred view, a typed failure goes to standard error as JSON with exit code 1.
 
 #### Flag sets
 
-Set `cli: { flagSets: { "aircon.server.run": { admin: { primary: "token" } } } }` (or `options.cli.flagSets`) on the `cli` target to flatten top-level object properties into command-line flags as the [flag sets](../../spec/surfaces/cli.md#flag-sets) rules define. Each flag set renders its own `--help` section, verifies required child flags before reading standard input (`-`), and reconstructs the nested object for the capability. `call <id> '<json>'` keeps nested JSON directly.
+Set `cli: { flagSets: { "aircon.server.run": { admin: { primary: "token" } } } }` (or `options.cli.flagSets`) on the `cli` target to flatten top-level object properties into command-line flags as the [flag sets](../../spec/surfaces/cli.md#flag-sets) rules define. Each flag set renders its own `--help` section, verifies required child flags before reading standard input (`-`), and reconstructs the nested object for the capability. `_call <id> '<json>'` keeps nested JSON directly.
 
 #### Output for a person
 
-The default form is JSON. A result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. The layout follows the `Cli.Terminal` reference, also without the `output` option.
+The default form is JSON. A result, a failure and the output of `_list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. The layout follows the `Cli.Terminal` reference, also without the `output` option.
 
 The `output` option (a `Cli.Output`) adds a human form, which the [spec](../../spec/surfaces/cli.md#outcomes) leaves to each core. Without it, output is always JSON and there are no output flags.
 
@@ -692,7 +692,7 @@ The root help lists the output flags under `OUTPUT FLAGS`. An output flag may be
 
 `Cli.command` throws at startup when an output flag's name is invalid, duplicated, or taken (`--help`, `--version`, `--cursor`, `--max-age-ms`, a flag alias, an input flag in the target). `runCommand` stops with a defect when it clashes with an `effect/cli` flag (such as `--log-level`) or an application global flag.
 
-In the human form, exit codes and streams stay the same. Text has color only on a terminal without `NO_COLOR`. A call failure is `error (<kind>): <message>` on standard error, `list` is a table, and `watch` writes one block per occurrence. Help, `--version` and usage errors do not change.
+In the human form, exit codes and streams stay the same. Text has color only on a terminal without `NO_COLOR`. A call failure is `error (<kind>): <message>` on standard error, `_list` is a table, and `_watch` writes one block per occurrence. Help, `--version` and usage errors do not change.
 
 Without a formatter, `Cli.layout(value)` writes a generic layout: one line per object member, a table for an array of objects, comma-separated scalars.
 
@@ -724,11 +724,11 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 - `App.format(capability, { value, failures })` takes optional formatters for the value and each failure tag; `App.format(capability, value)` and `App.format(event, payload)` take one. `App.formatFailure(failureSchema, format)` registers a shared formatter for a failure tag across all capabilities in the target; a per-capability failure formatter takes precedence. TypeScript checks the tags and types.
 - Set `options.cli.flagCase` (or `cli: { flagCase }` on a target) to `"exact"` (default, verbatim property names), `"kebab"` (kebab-case only), or `"any"` (kebab-case in help/usage/errors, accepting kebab-case, camelCase, snake_case, and original property names on input).
 - A `null` value writes nothing. If decoding or the formatter fails, the generic layout is written, with the same exit code.
-- In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability.forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
-- A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through the standard output of `Stdio`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword with `App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/csv" })`.
-- A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor`, a [page output](../../spec/surfaces/cli.md#pages), writes every item in one value: the command line calls the capability again with the `nextCursor` of each page, until a page has no string `nextCursor`. `--limit` is the total number of items, and each call asks for the items that are still needed, up to the `maximum` of `limit`. `call` and each alias do the same. MCP, HTTP and WebMCP still give one page for each call.
+- In each form, a capability with no output schema writes nothing for its value, also through an alias, `_call` or `Capability.forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
+- A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through the standard output of `Stdio`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `_list` gives its `mediaType`. Give the keyword with `App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/csv" })`.
+- A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor`, a [page output](../../spec/surfaces/cli.md#pages), writes every item in one value: the command line calls the capability again with the `nextCursor` of each page, until a page has no string `nextCursor`. `--limit` is the total number of items, and each call asks for the items that are still needed, up to the `maximum` of `limit`. `_call` and each alias do the same. MCP, HTTP and WebMCP still give one page for each call.
 - The flag `--where` of the input property `where` is a [filter flag](../../spec/surfaces/cli.md#filters). Each value is one filter: `--where mode=cool,dry` keeps the items whose `mode` is one of the values, and `--where fan!=auto` the items whose `fan` is none of them. All the filters apply. One value that is JSON text of an array gives all the filters. The usage is `[--where <filter>...]`, and the help of a command, of an alias and of an event ends with the filter list: `Filters (--where <field>=<value>,... or <field>!=<value>,...):`, then one line such as `  mode=<cool|heat>` for each field. An operator other than `=` and `!=`, a field that has no filter schema, no values, or a value that the field schema does not accept, such as a value above its `maximum`, stops the command with exit code 3. The message names the field, and the operator or the value. For a value that the field schema does not accept, it also gives the field schema. A page output gives the same `where` to each call.
-- The value `-` reads a value from the standard input of `Stdio` ([standard input](../../spec/surfaces/cli.md#standard-input)): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `call`, `watch` and an alias. Give the keyword on a property with `Schema.String.annotate({ contentMediaType: "text/plain" })`. The command line reads standard input only for such a value `-`.
+- The value `-` reads a value from the standard input of `Stdio` ([standard input](../../spec/surfaces/cli.md#standard-input)): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `_call`, `_watch` and an alias. Give the keyword on a property with `Schema.String.annotate({ contentMediaType: "text/plain" })`. The command line reads standard input only for such a value `-`.
 - `Cli.command` throws at startup on two formats for one id, or a format for an id outside the target.
 
 #### Forward to a provider
@@ -741,7 +741,7 @@ To [forward](../../spec/invocation.md#forwarding) a capability or an event is to
 - Outcome: on external calls (`session.invoke` and `invokeExternal`), the outcome of the provider reaches the client without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.execute`, `session.call`, `session.outcome`, `Handles.PromiseSession.handle` and `call`), the session decodes the value and failures with the declaration's Effect Schemas (or checks `null` when `output` is omitted); a mismatch fails as `internal`.
 - Occurrences: on external subscriptions (`session.subscribe` and `subscribeExternal`), a forwarded event gives the occurrences of the provider with their cursors without payload checks. On typed subscriptions (`session.follow` and `Handles.PromiseSession.event`), the session decodes each payload with the declaration's Effect Schema (or checks `{}` when `payload` is omitted); a mismatch ends the stream with `internal`. The cursor and `maxAgeMs` of the client go to the provider. If the `subscribe` effect of the provider fails, the client gets that call failure with its kind. If its stream fails with a call failure, the client gets `internal` with its message. If the session closes while the provider opens the subscription, the subscription fails as `cancelled`.
 - Cancellation: an interrupt of the call, or the end of the scope of the subscription, reaches the provider.
-- Availability: `session.capabilities` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. When the provider implements `observe` (such as `Http.client` or a `Session`), `session.changes`, `session.availability(id)`, `WebMcp.install`, `Handles` and `GET /capabilities/stream` follow live availability updates from the provider, starting lazily when subscribed and stopping when the last consumer stops. When the provider does not implement `observe`, handles show a forwarded capability as available. A forwarded call delegates its availability check to the provider: if the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: an `availability` of the declaration is dropped.
+- Availability: `session.capabilities` and `_list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. When the provider implements `observe` (such as `Http.client` or a `Session`), `session.changes`, `session.availability(id)`, `WebMcp.install`, `Handles` and `GET /capabilities/stream` follow live availability updates from the provider, starting lazily when subscribed and stopping when the last consumer stops. When the provider does not implement `observe`, handles show a forwarded capability as available. A forwarded call delegates its availability check to the provider: if the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: an `availability` of the declaration is dropped.
 - State: a forwarded capability keeps its state schema in the catalog. When the provider implements `readState` and `observe`, `session.readState(id)` reads the current JSON state from the provider, `session.state(id)` streams live detached JSON copies, and `handle.snapshot` exposes them (returning `undefined` until the first state frame arrives).
 
 `Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration. `App.forwardRest(app, declarations)` gives the application with each capability and event of `declarations` that the application does not have, forwarded. Each one forwards to the service `Provider.Provider`: give it with a layer, and a per-request layer gives each session its own provider. An Effect that gives the provider replaces the service: the second argument of `Capability.forward` and `Event.forward`, and the third argument of `App.forwardRest`. A declaration needs no `run` or `subscribe`: [`acid-cat generate`](#write-the-catalog) writes each declaration, and all of them in `declarations`.
@@ -806,7 +806,7 @@ A program runs some capabilities itself, and [forwards](#forward-to-a-provider) 
 
 The [air conditioner](../../examples/aircon/README.md#serve-the-unit) adds a Cap'n Proto listener on loopback with `aircon serve --capnp 0`. The HTTP listener runs with or without that flag.
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. `NodeServer.serveUntilCancelled(handler, options)` is its work: it serves as `NodeServer.serve` does, runs `listening` with the address when the server listens, waits for `Session.cancelled`, closes the server, and succeeds with `null`. When the port is in use, it fails with the call failure `unavailable` and the message `The port <port> is in use.`, so the process exits with 4. With `finishAfterCancel: true`, Ctrl+C cancels the call, the server closes, and the call ends with its value, so the process exits with 0. The close ends the open subscriptions at once, so the default grace period of one second is enough. `yield* Session.Application` gives the [application of the session](#read-the-sessions-target), so the same capability serves the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) serves the target `api`:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `_list`. `NodeServer.serveUntilCancelled(handler, options)` is its work: it serves as `NodeServer.serve` does, runs `listening` with the address when the server listens, waits for `Session.cancelled`, closes the server, and succeeds with `null`. When the port is in use, it fails with the call failure `unavailable` and the message `The port <port> is in use.`, so the process exits with 4. With `finishAfterCancel: true`, Ctrl+C cancels the call, the server closes, and the call ends with its value, so the process exits with 0. The close ends the open subscriptions at once, so the default grace period of one second is enough. `yield* Session.Application` gives the [application of the session](#read-the-sessions-target), so the same capability serves the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) serves the target `api`:
 
 ```ts
 const serverRun = Capability.make({
@@ -860,7 +860,7 @@ NodeCli.runCommand(command, { version: "0.1.0" });
 
 #### Each command comes from the catalog
 
-Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows. The `description` option sets the top of the help; it defaults to the application's description, then its title, then the program name.
+Each command of the command line is the command of a capability, an alias, `_watch` of an event, or `_call` and `_list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows. The `description` option sets the top of the help; it defaults to the application's description, then its title, then the program name.
 
 ## Attachments
 

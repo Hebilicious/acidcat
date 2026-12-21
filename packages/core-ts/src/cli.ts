@@ -116,7 +116,7 @@ export interface CliIo {
   /** Style the human form with ANSI colors. The default is `false`. */
   readonly color?: boolean | undefined;
   /**
-   * Write a result, a failure and the output of `list` in the JSON form on many lines with an indent of 2. The default
+   * Write a result, a failure and the output of `_list` in the JSON form on many lines with an indent of 2. The default
    * is `false`: one line of JSON. `main` sets it when standard output is a terminal.
    */
   readonly pretty?: boolean | undefined;
@@ -469,7 +469,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       io.stdout(options.version);
       return CLI_EXIT_CODES.value;
     }
-    if (first === "list") {
+    if (first === "_list") {
       const availability = await session.capabilities({ signal: io.signal });
       if (io.signal?.aborted === true) return print({ kind: "cancelled", message: "The call was cancelled." });
       if (output === "human") {
@@ -514,7 +514,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       );
       return CLI_EXIT_CODES.value;
     }
-    if (first === "call") {
+    if (first === "_call") {
       const [id, text = "{}"] = rest;
       if (id === undefined) throw new UsageError("Give the id of a capability.", CLI_EXIT_CODES["invalid-input"]);
       // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
@@ -530,7 +530,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       }
       return await invoke(id, input);
     }
-    if (first === "watch") return await watch(rest);
+    if (first === "_watch") return await watch(rest);
     const named = cliAliasOfArgs(
       aliases,
       commands.map(({ path }) => path),
@@ -831,9 +831,9 @@ function help(
     "",
     "Commands:",
     ...paths.map((path) => `  ${path}`),
-    "  call <id> [input]",
-    "  list",
-    ...(hasEvents ? ["  watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]"] : []),
+    "  _call <id> [input]",
+    "  _list",
+    ...(hasEvents ? ["  _watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]"] : []),
     ...(aliases.length > 0 ? ["", "Aliases:", ...aliases.map((alias) => `  ${alias}`)] : []),
     ...(outputFlags.length > 0 ? ["", "Output:", ...outputFlags.map((flag) => `  ${outputFlagHelp(flag)}`)] : []),
   ].join("\n");

@@ -53,7 +53,6 @@ module cliAliasNames {
         name[0] != " ",
         name[name.length() - 1] != " ",
         spaces(name) <= (if (startsWithDoubleDash(name)) 0 else 1),
-        not(CLI_GENERIC_COMMANDS.includes(leading)),
         not(PROGRAM_FLAGS.includes(leading)),
         name != pathOf(ID),
       }

@@ -186,8 +186,8 @@ test("the command line controls the unit of a server, and watch and follow write
 
   const proxy = await subscriptionProxy(context, url);
   const watcher = client(proxy.url);
-  const watch = watcher("watch", "aircon.status.changed");
-  const [human, follow] = [watcher("--output", "human", "watch", "aircon.status.changed"), watcher("follow")];
+  const watch = watcher("_watch", "aircon.status.changed");
+  const [human, follow] = [watcher("--output", "human", "_watch", "aircon.status.changed"), watcher("follow")];
   const lines = Promise.all([firstLine(watch, watch.stdout, context), firstLine(human, human.stdout, context), firstLine(follow, follow.stdout, context)]);
   await proxy.started(3);
   assert.equal((await finish(remote("aircon", "fan", "set", "--speed", "high"))).code, 0);
@@ -233,14 +233,14 @@ test("the command line writes the human form with its output flags, and on a ter
   const [status, schedule, list, unknown] = await Promise.all([
     run(t, cliPath, "status", "--output", "human"),
     run(t, cliPath, "aircon", "schedule", "set", "--days", "mon", "--days", "fri", "--hours", "7", "--hours", "18", "--output=human"),
-    run(t, cliPath, "list", "-o", "human"),
-    run(t, cliPath, "call", "nope", "-o", "human"),
+    run(t, cliPath, "_list", "-o", "human"),
+    run(t, cliPath, "_call", "nope", "-o", "human"),
   ]);
   assert.deepEqual([status.code, status.stdout], [0, `${STATUS_OFF}\n`]);
   assert.deepEqual([schedule.code, schedule.stdout], [0, `${SCHEDULE_LAYOUT}\n`]);
   assert.equal(list.code, 0);
   assert.ok(list.stdout.startsWith("Capabilities\n  aircon status get "));
-  assert.ok(list.stdout.includes("\nEvents\n  watch aircon.status.changed"));
+  assert.ok(list.stdout.includes("\nEvents\n  _watch aircon.status.changed"));
   assert.equal(unknown.code, 2);
   assert.ok(unknown.stderr.startsWith("error (unknown-capability): "));
 

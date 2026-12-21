@@ -10,7 +10,6 @@ import {
   FILTER_MESSAGES,
   CALL_FAILURE_KINDS,
   CLI_EXIT_CODES,
-  CLI_GENERIC_COMMANDS,
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
   CLI_RESUME_FLAG_DESCRIPTIONS,
@@ -93,7 +92,6 @@ export {
   CAPNP_ZSTD_DELTA_HASH,
   CAPNP_ZSTD_DELTA_BITS,
   CLI_EXIT_CODES,
-  CLI_GENERIC_COMMANDS,
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
   CLI_RESUME_FLAG_DESCRIPTIONS,
@@ -1233,22 +1231,22 @@ function flagValue(property: JsonObject): string {
 }
 
 /**
- * The `usage` of a capability in `list` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`, or
+ * The `usage` of a capability in `_list` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`, or
  * `undefined` when the capability has no input.
  */
 export function cliUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", flagSets?: CliFlagSets): string {
-  if (input !== undefined && input.properties === undefined) return `${program} call ${id} '<json>'`;
+  if (input !== undefined && input.properties === undefined) return `${program} _call ${id} '<json>'`;
   return [program, ...commandPath(id), ...(input === undefined ? [] : cliFlags(input, flagCase, flagSets))].join(" ");
 }
 
 /**
- * The `usage` of an event in `list` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or `undefined`
+ * The `usage` of an event in `_list` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or `undefined`
  * when the event has no input.
  */
 export function cliEventUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
   const resume = "[--cursor <string>] [--max-age-ms <integer>]";
-  if (input !== undefined && input.properties === undefined) return `${program} watch ${id} '<json>' ${resume}`;
-  return [program, "watch", id, ...(input === undefined ? [] : cliFlags(input, flagCase)), resume].join(" ");
+  if (input !== undefined && input.properties === undefined) return `${program} _watch ${id} '<json>' ${resume}`;
+  return [program, "_watch", id, ...(input === undefined ? [] : cliFlags(input, flagCase)), resume].join(" ");
 }
 
 /**
@@ -1256,7 +1254,7 @@ export function cliEventUsage(program: string, id: string, input: JsonObject | u
  * or `undefined` when the capability has no input.
  */
 export function cliSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", flagSets?: CliFlagSets): string {
-  if (input !== undefined && input.properties === undefined) return `${program} call ${id} '<json>'`;
+  if (input !== undefined && input.properties === undefined) return `${program} _call ${id} '<json>'`;
   const entries = cliFlagEntries(input, { flagCase, flagSets });
   const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
   const hasOptional = entries.some((entry) => !entry.required);
@@ -1269,10 +1267,10 @@ export function cliSynopsis(program: string, id: string, input: JsonObject | und
  */
 export function cliEventSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
   const resume = "[--cursor <string>] [--max-age-ms <integer>]";
-  if (input !== undefined && input.properties === undefined) return `${program} watch ${id} '<json>' ${resume}`;
+  if (input !== undefined && input.properties === undefined) return `${program} _watch ${id} '<json>' ${resume}`;
   const entries = cliFlagEntries(input, { event: true, flagCase });
   const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
-  return [program, "watch", id, ...required, "[flags]"].join(" ");
+  return [program, "_watch", id, ...required, "[flags]"].join(" ");
 }
 
 function formatHelpSection(header: string, entries: readonly CliFlagEntry[]): string {
@@ -1337,7 +1335,7 @@ export function cliHelp(
 
 /**
  * The command list of a shared prefix (spec/surfaces/cli.md#commands): the usage of each capability under the prefix,
- * in the order of `capabilities`, the capabilities of `list`. It is `undefined` when `prefix` is not a shared prefix.
+ * in the order of `capabilities`, the capabilities of `_list`. It is `undefined` when `prefix` is not a shared prefix.
  */
 export function cliCommandList(prefix: readonly string[], capabilities: readonly { readonly id: string; readonly usage: string }[]): string | undefined {
   const under = capabilities.filter(({ id }) => {
@@ -1428,9 +1426,8 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
       problem(ALIAS_MESSAGES.badName);
       continue;
     }
-    const [leading = name, second] = name.split(" ");
-    if (name.startsWith("--") ? isOneOf(CLI_RESERVED_FLAGS, name) : isOneOf(CLI_GENERIC_COMMANDS, leading)) {
-      problem(second === undefined ? ALIAS_MESSAGES.reservedName : ALIAS_MESSAGES.reservedFirstWord);
+    if (isOneOf(CLI_RESERVED_FLAGS, name)) {
+      problem(ALIAS_MESSAGES.reservedName);
       continue;
     }
     if (paths.has(name)) {
@@ -1549,7 +1546,7 @@ function withoutProperties(input: JsonObject, names: readonly string[]): JsonObj
 }
 
 /**
- * The `usage` of an alias in `list` (spec/surfaces/cli.md#aliases). `input` is the input schema of the alias, from
+ * The `usage` of an alias in `_list` (spec/surfaces/cli.md#aliases). `input` is the input schema of the alias, from
  * `cliAliasInput`, or `undefined` when it has no input. The positional arguments come after the name, then the flags of
  * the other properties. The usage of an alias of an event ends with the cursor flags.
  */

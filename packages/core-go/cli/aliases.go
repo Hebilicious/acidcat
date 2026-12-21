@@ -249,19 +249,8 @@ func checkAliases(catalog map[string]any, target string) aliasesResult {
 			problem(facts.AliasMessageBadName, nil)
 			continue
 		}
-		leading, _, twoWords := strings.Cut(name, " ")
-		reserved := false
-		if strings.HasPrefix(name, "--") {
-			reserved = slices.Contains(facts.ProgramFlags, name)
-		} else {
-			reserved = slices.Contains(facts.GenericCommands, leading)
-		}
-		if reserved {
-			if twoWords {
-				problem(facts.AliasMessageReservedFirstWord, nil)
-			} else {
-				problem(facts.AliasMessageReservedName, nil)
-			}
+		if slices.Contains(facts.ProgramFlags, name) {
+			problem(facts.AliasMessageReservedName, nil)
 			continue
 		}
 		if slices.Contains(paths, name) {

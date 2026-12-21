@@ -68,8 +68,6 @@ pub mod exit {
     pub const CANCELLED: i32 = 130;
 }
 
-pub(crate) const GENERIC_COMMANDS: [&str; 3] = ["call", "list", "watch"];
-
 pub(crate) const KEEPALIVE_MS: u64 = 15000;
 pub(crate) const PUBLIC_ACCESS: &str = "public";
 pub(crate) const MISSING_CAPABILITY_MESSAGE: &str = "The server does not serve this capability.";
@@ -240,9 +238,7 @@ pub(crate) const ALIASES_NOT_OBJECT_MESSAGE: &str =
     "{where}: options.cli.aliases must be an object";
 pub(crate) const BAD_NAME_MESSAGE: &str = "{where}: the alias {name} must be one word, two words with one space between them, or -- and one word, with the letters a-z, the digits 0-9 and single hyphens in each word";
 pub(crate) const RESERVED_NAME_MESSAGE: &str =
-    "{where}: the alias {name} has the name of a command or a flag of the command line";
-pub(crate) const RESERVED_FIRST_WORD_MESSAGE: &str =
-    "{where}: the first word of the alias {name} is the name of a command of the command line";
+    "{where}: the alias {name} has the name of a flag of the command line";
 pub(crate) const COMMAND_PATH_MESSAGE: &str =
     "{where}: the alias {name} has the path of the command of a capability";
 pub(crate) const BAD_TARGET_MESSAGE: &str = "{where}: the alias {name} must be an object with the id of a capability in capability, or the id of an event in event";

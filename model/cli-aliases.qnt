@@ -57,14 +57,11 @@ module cliAliases {
 
   pure def leadingWord(name: Text): Text = if (startsWithDoubleDash(name)) name else wordsOf(name)[0]
 
-  pure def isTwoWords(name: Text): bool = not(startsWithDoubleDash(name)) and wordsOf(name).length() == 2
-
   pure def pathOf(id: Text): Text = id.foldl([], (path, c) => path.append(if (c == ".") " " else c))
 
   pure def startsWithXDash(name: Text): bool = name.length() >= 2 and name[0] == "x" and name[1] == "-"
 
-  pure def isReserved(name: Text): bool =
-    if (startsWithDoubleDash(name)) PROGRAM_FLAGS.includes(name) else CLI_GENERIC_COMMANDS.includes(name)
+  pure def isReserved(name: Text): bool = PROGRAM_FLAGS.includes(name)
 
   pure def entryOf(entries: List[Entry], id: Text): List[Entry] = entries.select(entry => entry.inTarget and entry.id == id)
 
@@ -132,7 +129,7 @@ module cliAliases {
     val paths = capabilities.select(entry => entry.inTarget).foldl([], (found, entry) => found.append(pathOf(entry.id)))
     val leading = leadingWord(name)
     if (not(isAliasName(name))) Rejected(problem("badName", name, []))
-    else if (isReserved(leading)) Rejected(problem(if (isTwoWords(name)) "reservedFirstWord" else "reservedName", name, []))
+    else if (isReserved(leading)) Rejected(problem("reservedName", name, []))
     else if (paths.includes(name)) Rejected(problem("commandPath", name, []))
     else match value {
       | NotObject => Rejected(problem("badTarget", name, []))
@@ -315,8 +312,7 @@ module cliAliases {
         [problem("commandPath", pathOf(READ), [])]),
       assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([], DefaultName(status))).problems == [{ key: "badDefault", parts: [] }]),
       assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([(["p", "r", "o", "b", "e", " ", "x"], capabilityAlias(READ, NoFixedInput))], NoDefault)).problems == []),
-      assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([(["l", "i", "s", "t", " ", "x"], capabilityAlias(READ, NoFixedInput))], NoDefault)).problems ==
-        [problem("reservedFirstWord", ["l", "i", "s", "t", " ", "x"], [])]),
+      assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([(["l", "i", "s", "t", " ", "x"], capabilityAlias(READ, NoFixedInput))], NoDefault)).problems == []),
       assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([
         (["s", " ", "x"], capabilityAlias(READ, FixedKeys([HELP]))),
         (["s"], capabilityAlias(READ, FixedKeys([HELP]))),

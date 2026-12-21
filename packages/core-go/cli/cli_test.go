@@ -226,7 +226,7 @@ func TestCLIFlagCaseModesAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build bad app: %v", err)
 	}
-	_, prob = cli.RunCLI(badApp, struct{}{}, cli.NewCLIOptions("bad", "1.0.0"), []string{"list"}, &cli.CLIIO{
+	_, prob = cli.RunCLI(badApp, struct{}{}, cli.NewCLIOptions("bad", "1.0.0"), []string{"_list"}, &cli.CLIIO{
 		Stdout: func(string) {},
 		Stderr: func(string) {},
 		Write:  func(string) {},
@@ -256,7 +256,7 @@ func TestCLIFlagCaseModesAndValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build reserved app (%s): %v", flagCase, err)
 		}
-		_, prob = cli.RunCLI(reservedApp, struct{}{}, cli.NewCLIOptions("bad", "1.0.0"), []string{"list"}, &cli.CLIIO{
+		_, prob = cli.RunCLI(reservedApp, struct{}{}, cli.NewCLIOptions("bad", "1.0.0"), []string{"_list"}, &cli.CLIIO{
 			Stdout: func(string) {},
 			Stderr: func(string) {},
 			Write:  func(string) {},
@@ -368,7 +368,7 @@ func TestCLIFlagSetStartupRejection(t *testing.T) {
 		if out != nil {
 			opts = opts.WithOutput(out)
 		}
-		_, prob := cli.RunCLI(app, struct{}{}, opts, []string{"list"}, &cli.CLIIO{Stdout: func(string) {}, Stderr: func(string) {}, Write: func(string) {}, Ctx: context.Background()})
+		_, prob := cli.RunCLI(app, struct{}{}, opts, []string{"_list"}, &cli.CLIIO{Stdout: func(string) {}, Stderr: func(string) {}, Write: func(string) {}, Ctx: context.Background()})
 		return prob
 	}
 	if prob := start("", map[string]any{"probe.missing": map[string]any{"webhook": map[string]any{}}}, nil); !strings.Contains(prob, "not a capability") {

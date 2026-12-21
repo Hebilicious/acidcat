@@ -43,7 +43,7 @@ async function runCliBatch(brokenFault?: string): Promise<void> {
     if (
       brokenFault === "run-before-validate" &&
       args.length === 3 &&
-      ((args[0] === "call" && args[1] === "fixture.hold") || (args[0] === "watch" && args[1] === "fixture.watch"))
+      ((args[0] === "_call" && args[1] === "fixture.hold") || (args[0] === "_watch" && args[1] === "fixture.watch"))
     ) {
       try {
         const input: unknown = JSON.parse(args[2] ?? "");

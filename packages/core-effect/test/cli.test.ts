@@ -39,7 +39,7 @@ describe("the command line of an application", () => {
   test("a repeated flag with a $ref enum item parses its value and shows the enum in usage", async (t) => {
     const [parsed, list] = await Promise.all([
       cliWithRepeated(t, "probe", "plan", "--days", "mon"),
-      cliWithRepeated(t, "list"),
+      cliWithRepeated(t, "_list"),
     ]);
     assert.deepEqual(JSON.parse(parsed.stdout), { days: ["mon"] });
     assert.match(list.stdout, /"usage":"probe probe plan --days <mon\|tue>\.\.\. \[--hours <integer>\.\.\.\]"/);
@@ -47,8 +47,8 @@ describe("the command line of an application", () => {
 
   test("a flag of the application decides the services of the capabilities, and the commands keep their exit codes", async (t) => {
     const [on, off, echo, unknown, missing] = await Promise.all([
-      cliWithFlag(t, "list"),
-      cliWithFlag(t, "--switch", "false", "list"),
+      cliWithFlag(t, "_list"),
+      cliWithFlag(t, "--switch", "false", "_list"),
       cliWithFlag(t, "--switch", "false", "fixture", "echo", "--text", "hi"),
       cliWithFlag(t, "--switch", "false", "nope"),
       cliWithFlag(t, "--switch", "false", "fixture", "echo"),
@@ -58,10 +58,10 @@ describe("the command line of an application", () => {
     assert.deepEqual([echo.code, unknown.code, missing.code], [0, 2, 3]);
   });
 
-  test("call with input that is not JSON gives unavailable before invalid-input", async (t) => {
+  test("_call with input that is not JSON gives unavailable before invalid-input", async (t) => {
     const [unavailable, invalid] = await Promise.all([
-      cliWithFlag(t, "--switch", "false", "call", "fixture.toggle", "{bad"),
-      cliWithFlag(t, "call", "fixture.echo", "{bad"),
+      cliWithFlag(t, "--switch", "false", "_call", "fixture.toggle", "{bad"),
+      cliWithFlag(t, "_call", "fixture.echo", "{bad"),
     ]);
     assert.deepEqual([unavailable.code, invalid.code], [4, 3]);
   });
@@ -112,7 +112,7 @@ describe("the command line of an application", () => {
 
   test("the help lists the aliases concisely, and a flag alias with --help gives the help of the alias", async (t) => {
     const [help, helloHelp] = await Promise.all([cli(t, "--help"), cli(t, "--hello", "--help")]);
-    assert.match(help.stdout, /\nALIASES\n {2}--hello\n {2}broken-ticks \[flags\]\n {2}check <path> \[flags\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[flags\]\n {2}fixture \[flags\]\n {2}flagsets --endpoint <string> \[flags\]\n {2}flagsets-fixed \[flags\]\n {2}fmt <items>\.\.\.\n {2}format <text> \[flags\]\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[flags\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[flags\]\n {2}pick <fast\|slow> \[<label>\] \[flags\]\n {2}quick \[flags\]\n {2}raw '<json>'\n {2}read <text> \[flags\]\n {2}release --key <string>\n {2}review \[<label>\] \[flags\]\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\] \[flags\]\n {2}ticks \[flags\]\n {2}ticks-to <count> \[flags\]\n$/);
+    assert.match(help.stdout, /\nALIASES\n {2}--hello\n {2}broken-ticks \[flags\]\n {2}check <path> \[flags\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[flags\]\n {2}fixture \[flags\]\n {2}flagsets --endpoint <string> \[flags\]\n {2}flagsets-fixed \[flags\]\n {2}fmt <items>\.\.\.\n {2}format <text> \[flags\]\n {2}held-keys\n {2}list --count <integer> \[flags\]\n {2}notes '<json>'\n {2}notes add --text <string> \[flags\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[flags\]\n {2}pick <fast\|slow> \[<label>\] \[flags\]\n {2}quick \[flags\]\n {2}raw '<json>'\n {2}read <text> \[flags\]\n {2}release --key <string>\n {2}review \[<label>\] \[flags\]\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\] \[flags\]\n {2}ticks \[flags\]\n {2}ticks-to <count> \[flags\]\n$/);
     assert.doesNotMatch(help.stdout, /alias --hello/);
     assert.equal(helloHelp.stdout, "Usage: fixture --hello\n\nReturn the input text.\n");
   });
@@ -237,7 +237,7 @@ test("the command line stops when it starts if an alias breaks a rule", () => {
   const appOf = (aliases: { readonly [name: string]: unknown }) =>
     App.make({ targets: { cli: { surfaces: ["cli"], options: { cli: { aliases } } } }, capabilities: [ping] });
   const options = { name: "probe", version: "0.0.0" };
-  assert.throws(() => Cli.command(appOf({ list: { capability: "probe.ping" } }), options), /the alias list has the name of a command/);
+  assert.throws(() => Cli.command(appOf({ "--help": { capability: "probe.ping" } }), options), /the alias --help has the name of a flag/);
   assert.throws(() => Cli.command(appOf({ "probe ping": { capability: "probe.ping" } }), options), /the alias probe ping has the path of the command of a capability/);
   assert.throws(() => Cli.command(appOf({ gone: { capability: "probe.gone" } }), options), /the alias gone refers to probe.gone/);
   assert.doesNotThrow(() => Cli.command(appOf({ ping: { capability: "probe.ping" } }), options));
@@ -272,13 +272,13 @@ test("the path of a capability must not be the start of the path of another capa
   assert.doesNotThrow(() => Cli.command(appOf("aircon.status.get", "aircon.statusbar.get", "aircon.power.set"), options));
 });
 
-test("root --help hides watch when the target has no events, while watch of an unknown event still exits with 2", async () => {
+test("root --help hides _watch when the target has no events, while _watch of an unknown event still exits with 2", async () => {
   const ping = Capability.make({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => Effect.succeed(null) });
   const app = App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [ping] });
   const help = await Effect.runPromise(runInProcess(app, "--help"));
   assert.equal(help.code, 0);
   assert.doesNotMatch(help.stdout, /\bwatch\b/);
-  const unknown = await Effect.runPromise(runInProcess(app, "watch", "probe.missing"));
+  const unknown = await Effect.runPromise(runInProcess(app, "_watch", "probe.missing"));
   assert.equal(unknown.code, 2);
 });
 

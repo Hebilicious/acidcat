@@ -50,8 +50,8 @@ use flagsets::{
 pub(crate) use output::filled;
 use output_generated::{
     BAD_FLAG_CASE_MESSAGE, BAD_FLAG_NAME_MESSAGE, DUPLICATE_FLAG_NAME_MESSAGE,
-    DUPLICATE_FLAG_SPELLING_MESSAGE, GENERIC_COMMAND_MESSAGE, PROGRAM_FLAGS, RESERVED_FLAGS,
-    RESUME_FLAGS, RESUME_PROPERTY_MESSAGE, SHARED_PREFIX_MESSAGE, STANDARD_INPUT_NOT_TEXT_MESSAGE,
+    DUPLICATE_FLAG_SPELLING_MESSAGE, PROGRAM_FLAGS, RESERVED_FLAGS, RESUME_FLAGS,
+    RESUME_PROPERTY_MESSAGE, SHARED_PREFIX_MESSAGE, STANDARD_INPUT_NOT_TEXT_MESSAGE,
     TWO_STANDARD_INPUTS_MESSAGE,
 };
 
@@ -68,11 +68,10 @@ use crate::facts_generated::{
     ARGUMENTS_NOT_LIST_MESSAGE, BAD_DEFAULT_MESSAGE, BAD_NAME_MESSAGE, BAD_TARGET_MESSAGE,
     CLI_RESUME_FLAG_DESCRIPTIONS, COMMAND_PATH_MESSAGE, DEFAULT_ARGUMENTS_MESSAGE,
     DEFAULT_HAS_RESERVED_FLAG_MESSAGE, FLAG_ALIAS_ARGUMENTS_MESSAGE, FLAG_OF_DEFAULT_MESSAGE,
-    GENERIC_COMMANDS, INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE,
-    NO_PROPERTIES_MESSAGE, NOT_A_PROPERTY_MESSAGE, NOT_IN_TARGET_MESSAGE,
-    OPTIONAL_BEFORE_REQUIRED_MESSAGE, PREFIX_DEFAULT_ARGUMENTS_MESSAGE, REPEATED_NOT_LAST_MESSAGE,
-    RESERVED_FIRST_WORD_MESSAGE, RESERVED_NAME_MESSAGE, SETTINGS_NOT_OBJECT_MESSAGE,
-    UNKNOWN_MEMBER_MESSAGE,
+    INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE, NO_PROPERTIES_MESSAGE,
+    NOT_A_PROPERTY_MESSAGE, NOT_IN_TARGET_MESSAGE, OPTIONAL_BEFORE_REQUIRED_MESSAGE,
+    PREFIX_DEFAULT_ARGUMENTS_MESSAGE, REPEATED_NOT_LAST_MESSAGE, RESERVED_NAME_MESSAGE,
+    SETTINGS_NOT_OBJECT_MESSAGE, UNKNOWN_MEMBER_MESSAGE,
 };
 
 /// The default time after the first interrupt at which [`cli_main`] and [`run_cli_process`] exit with code 130.
@@ -370,7 +369,7 @@ pub struct CliOptions {
     /// Color in the human form. With `None`, [`run_cli`] writes no color, and [`cli_main`] and [`run_cli_process`]
     /// write color when standard output is a terminal and `NO_COLOR` is unset or empty.
     pub color: Option<bool>,
-    /// The layout of a result, a failure and the output of `list` in the JSON form: many lines with an indent of 2, or
+    /// The layout of a result, a failure and the output of `_list` in the JSON form: many lines with an indent of 2, or
     /// one line. With `None`, [`run_cli`] writes one line, and [`cli_main`] and [`run_cli_process`] write many lines
     /// when standard output is a terminal.
     pub pretty: Option<bool>,
@@ -636,12 +635,6 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         .collect();
     let paths: Vec<Vec<String>> = commands.iter().map(|(_, path)| path.clone()).collect();
     for (_, path) in &commands {
-        if GENERIC_COMMANDS.contains(&path[0].as_str()) {
-            return Err(filled(
-                GENERIC_COMMAND_MESSAGE,
-                &[("command", &path.join(" "))],
-            ));
-        }
         if let Some((_, longer)) = commands
             .iter()
             .find(|(_, other)| other.len() > path.len() && other.starts_with(path))
@@ -758,10 +751,10 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         let Some(first) = prefix.first().map(String::as_str) else {
             return Vec::new();
         };
-        if first == "call" || first == "list" {
+        if first == "_call" || first == "_list" {
             return Vec::new();
         }
-        if first == "watch" {
+        if first == "_watch" {
             let Some(id) = prefix.get(1) else {
                 return Vec::new();
             };
@@ -862,11 +855,11 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         .iter()
                         .map(|(_, path)| format!("  {}", path.join(" "))),
                 );
-                lines.push("  call <id> [input]".into());
-                lines.push("  list".into());
+                lines.push("  _call <id> [input]".into());
+                lines.push("  _list".into());
                 if !event_ids.is_empty() {
                     lines.push(
-                        "  watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]".into(),
+                        "  _watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]".into(),
                     );
                 }
                 if !aliases.is_empty() {
@@ -894,7 +887,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 (io.stdout)(&options.version);
                 Ok(exit::VALUE)
             }
-            Some("list") => {
+            Some("_list") => {
                 let availability = match provider.capabilities(&io.cancel).await {
                     Ok(_) if io.cancel.is_cancelled() => {
                         return Ok(printer.call_failure(io, &CallFailure::cancelled()));
@@ -952,7 +945,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         .cloned()
                         .unwrap_or_default();
                     event_rows.push([
-                        format!("watch {id}"),
+                        format!("_watch {id}"),
                         event
                             .get("description")
                             .and_then(Value::as_str)
@@ -983,7 +976,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 }
                 Ok(exit::VALUE)
             }
-            Some("call") => {
+            Some("_call") => {
                 let id = args.get(1).ok_or_else(|| {
                     usage_error("Give the id of a capability.", exit::INVALID_INPUT)
                 })?;
@@ -1009,7 +1002,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 let outcome = invoke_pages(provider, &catalog, id, input, &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome, view))
             }
-            Some("watch") => {
+            Some("_watch") => {
                 watch(
                     &session,
                     provider,
@@ -2368,7 +2361,7 @@ fn synopsis(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} call {id} '<json>'");
+        return format!("{program} _call {id} '<json>'");
     }
     let entries = cli_flag_entries(input, false, cfg);
     let has_optional = entries.iter().any(|entry| !entry.required);
@@ -2392,10 +2385,10 @@ fn event_synopsis(program: &str, id: &str, input: Option<&Value>, flag_case: Fla
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} watch {id} '<json>' {resume}");
+        return format!("{program} _watch {id} '<json>' {resume}");
     }
     let entries = cli_flag_entries(input, true, CliFlagConfig::plain(flag_case));
-    let words: Vec<String> = [program.to_owned(), "watch".to_owned(), id.to_owned()]
+    let words: Vec<String> = [program.to_owned(), "_watch".to_owned(), id.to_owned()]
         .into_iter()
         .chain(
             entries
@@ -2431,7 +2424,7 @@ fn usage(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'_>)
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} call {id} '<json>'");
+        return format!("{program} _call {id} '<json>'");
     }
     let words: Vec<String> = std::iter::once(program.to_owned())
         .chain(id.split('.').map(str::to_owned))
@@ -2449,9 +2442,9 @@ fn event_usage(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCa
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} watch {id} '<json>' {resume}");
+        return format!("{program} _watch {id} '<json>' {resume}");
     }
-    let words: Vec<String> = [program.to_owned(), "watch".to_owned(), id.to_owned()]
+    let words: Vec<String> = [program.to_owned(), "_watch".to_owned(), id.to_owned()]
         .into_iter()
         .chain(
             input
@@ -2533,22 +2526,8 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
             problem(BAD_NAME_MESSAGE, &[]);
             continue;
         }
-        let (leading, two_words) = match name.split_once(' ') {
-            Some((leading, _)) => (leading, true),
-            None => (name.as_str(), false),
-        };
-        let reserved = if name.starts_with("--") {
-            PROGRAM_FLAGS.contains(&name.as_str())
-        } else {
-            GENERIC_COMMANDS.contains(&leading)
-        };
-        if reserved {
-            let template = if two_words {
-                RESERVED_FIRST_WORD_MESSAGE
-            } else {
-                RESERVED_NAME_MESSAGE
-            };
-            problem(template, &[]);
+        if PROGRAM_FLAGS.contains(&name.as_str()) {
+            problem(RESERVED_NAME_MESSAGE, &[]);
             continue;
         }
         if paths.contains(name) {

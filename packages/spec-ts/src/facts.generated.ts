@@ -32,8 +32,6 @@ export const HTTP_STATUS = {
   internal: 500,
 } as const;
 
-export const CLI_GENERIC_COMMANDS = ["call", "list", "watch"] as const;
-
 export const CLI_RESERVED_FLAGS = ["--help", "--version"] as const;
 
 export const CLI_RESUME_FLAGS = ["cursor", "max-age-ms"] as const;
@@ -44,9 +42,8 @@ export const CLI_RESUME_FLAG_DESCRIPTIONS = {
 } as const;
 
 export const CLI_START_MESSAGES = {
-  genericCommand: "The command {command} has the same name as a command of the command line.",
   sharedPrefix: "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.",
-  resumeProperty: "The input of the event {id} has a property {flag}, which is a flag of watch.",
+  resumeProperty: "The input of the event {id} has a property {flag}, which is a flag of _watch.",
   badFlagName: "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name.",
   duplicateFlagName: "The input properties {first} and {second} of {id} both give the CLI flag --{flag}.",
   badFlagCase: "{where}: options.cli.flagCase must be exact, kebab or any",
@@ -287,8 +284,7 @@ export const ALIAS_MESSAGES = {
   noCliSurface: "{where}: has options.cli, but not the surface cli",
   aliasesNotObject: "{where}: options.cli.aliases must be an object",
   badName: "{where}: the alias {name} must be one word, two words with one space between them, or -- and one word, with the letters a-z, the digits 0-9 and single hyphens in each word",
-  reservedName: "{where}: the alias {name} has the name of a command or a flag of the command line",
-  reservedFirstWord: "{where}: the first word of the alias {name} is the name of a command of the command line",
+  reservedName: "{where}: the alias {name} has the name of a flag of the command line",
   commandPath: "{where}: the alias {name} has the path of the command of a capability",
   badTarget: "{where}: the alias {name} must be an object with the id of a capability in capability, or the id of an event in event",
   unknownMember: "{where}: the alias {name} has the unknown member {members}",

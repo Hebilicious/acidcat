@@ -276,6 +276,6 @@ export function cliListText(capabilities: readonly ListedCapability[], events: r
       "Capabilities",
       capabilities.map(({ id, description, unavailable }) => [id.split(".").join(" "), unavailable === undefined ? description : `${description} (unavailable: ${unavailable})`]),
     ),
-    ...(events.length === 0 ? [] : section("Events", events.map(({ id, description }) => [`watch ${id}`, description]))),
+    ...(events.length === 0 ? [] : section("Events", events.map(({ id, description }) => [`_watch ${id}`, description]))),
   ].join("\n");
 }

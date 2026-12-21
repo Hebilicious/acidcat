@@ -775,6 +775,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 						"page":           map[string]any{"capability": "fixture.document", "arguments": []any{"text"}},
 						"read":           map[string]any{"capability": "fixture.read", "arguments": []any{"text"}},
 						"pages":          map[string]any{"capability": "fixture.pages"},
+						"list":           map[string]any{"capability": "fixture.pages"},
 						"flagsets":       map[string]any{"capability": "fixture.flagsets"},
 						"flagsets-fixed": map[string]any{"capability": "fixture.flagsets", "input": map[string]any{"label": "fixed", "note": "fixed", "endpoint": map[string]any{"address": "tcp://fixed"}}},
 					},

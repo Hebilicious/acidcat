@@ -332,12 +332,12 @@ test("the command line calls a page output once for each page that --limit needs
   assert.deepEqual({ code: refused.code, stdout: refused.stdout }, { code: 1, stdout: JSON.stringify({ _tag: "Busy" }) });
 });
 
-test("call with input that is not JSON gives unavailable before invalid-input", async () => {
+test("_call with input that is not JSON gives unavailable before invalid-input", async () => {
   const context = options();
   context.context.switch.set(false);
   const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...context }, ...args);
-  assert.equal((await run("call", "fixture.toggle", "{bad")).code, 4);
-  assert.equal((await run("call", "fixture.echo", "{bad")).code, 3);
+  assert.equal((await run("_call", "fixture.toggle", "{bad")).code, 4);
+  assert.equal((await run("_call", "fixture.echo", "{bad")).code, 3);
 });
 
 test("a repeated flag with a $ref enum item parses its value and shows the enum in usage", async () => {
@@ -357,7 +357,7 @@ test("a repeated flag with a $ref enum item parses its value and shows the enum 
   });
   const run = (...args: string[]) => commandLine(app, { name: "probe", version: "0.0.0", context: undefined, toJsonSchema }, ...args);
   assert.deepEqual(JSON.parse((await run("probe", "plan", "--days", "mon")).stdout), { days: ["mon"] });
-  assert.match((await run("list")).stdout, /"usage":"probe probe plan --days <mon\|tue>\.\.\. \[--hours <integer>\.\.\.\]"/);
+  assert.match((await run("_list")).stdout, /"usage":"probe probe plan --days <mon\|tue>\.\.\. \[--hours <integer>\.\.\.\]"/);
 });
 
 test("the help gives the description of the options, else the description of the application, else its title", async () => {
@@ -368,14 +368,14 @@ test("the help gives the description of the options, else the description of the
   assert.equal(await firstLine({ ...fixture, description: undefined }), fixture.title);
 });
 
-test("the path of a capability must not start with a generic command", async () => {
+test("the path of a capability can start with the word of a generic command without its _", async () => {
   const watchCapability = defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [defineCapability({ id: "watch.start", description: "Start.", audience: ["cli"], run: () => ok(null) })] });
-  await assert.rejects(commandLine(watchCapability, { name: "probe", version: "0.0.0", ...options() }, "list"), /watch start/);
+  assert.equal((await commandLine(watchCapability, { name: "probe", version: "0.0.0", ...options() }, "watch", "start")).code, 0);
 });
 
 test("the help lists the aliases concisely, and only the name of a flag alias selects it", async () => {
   const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...options() }, ...args);
-  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[flags\]\n {2}check <path> \[flags\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[flags\]\n {2}fixture \[flags\]\n {2}flagsets --endpoint <string> \[flags\]\n {2}flagsets-fixed \[flags\]\n {2}fmt <items>\.\.\.\n {2}format <text> \[flags\]\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[flags\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[flags\]\n {2}pick <fast\|slow> \[<label>\] \[flags\]\n {2}quick \[flags\]\n {2}raw '<json>'\n {2}read <text> \[flags\]\n {2}release --key <string>\n {2}review \[<label>\] \[flags\]\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\] \[flags\]\n {2}ticks \[flags\]\n {2}ticks-to <count> \[flags\]$/);
+  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[flags\]\n {2}check <path> \[flags\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[flags\]\n {2}fixture \[flags\]\n {2}flagsets --endpoint <string> \[flags\]\n {2}flagsets-fixed \[flags\]\n {2}fmt <items>\.\.\.\n {2}format <text> \[flags\]\n {2}held-keys\n {2}list --count <integer> \[flags\]\n {2}notes '<json>'\n {2}notes add --text <string> \[flags\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[flags\]\n {2}pick <fast\|slow> \[<label>\] \[flags\]\n {2}quick \[flags\]\n {2}raw '<json>'\n {2}read <text> \[flags\]\n {2}release --key <string>\n {2}review \[<label>\] \[flags\]\n {2}review record <text>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\] \[flags\]\n {2}ticks \[flags\]\n {2}ticks-to <count> \[flags\]$/);
   assert.equal((await run("alias --hello")).code, 2);
   assert.equal((await run("--hello", "--text", "x")).code, 3);
 });
@@ -414,8 +414,8 @@ test("the command line stops when it starts if an alias breaks a rule", async ()
       targets: { cli: { surfaces: ["cli"], options: { cli: { aliases } } } },
       capabilities: [defineCapability({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => ok(null) })],
     });
-  const run = (aliases: { readonly [name: string]: unknown }) => commandLine(app(aliases), { name: "probe", version: "0.0.0", ...options() }, "list");
-  await assert.rejects(run({ list: { capability: "probe.ping" } }), /the alias list has the name of a command/);
+  const run = (aliases: { readonly [name: string]: unknown }) => commandLine(app(aliases), { name: "probe", version: "0.0.0", ...options() }, "_list");
+  await assert.rejects(run({ "--help": { capability: "probe.ping" } }), /the alias --help has the name of a flag/);
   await assert.rejects(run({ "probe ping": { capability: "probe.ping" } }), /the alias probe ping has the path of the command of a capability/);
   await assert.rejects(run({ gone: { capability: "probe.gone" } }), /the alias gone refers to probe.gone/);
   assert.equal((await run({ ping: { capability: "probe.ping" } })).code, 0);
@@ -436,7 +436,7 @@ test("cliAlias writes options.cli, with one default command alias at most", () =
 test("the command line stops when it starts if the path of a capability is the start of the path of another", async () => {
   const probe = (id: string) => defineCapability({ id, description: "A probe.", audience: ["cli"], run: () => ok(null) });
   const app = (...ids: string[]) => defineApp<Context>({ targets: { cli: { surfaces: ["cli"] } }, capabilities: ids.map(probe) });
-  const run = (...ids: string[]) => commandLine(app(...ids), { name: "probe", version: "0.0.0", ...options() }, "list");
+  const run = (...ids: string[]) => commandLine(app(...ids), { name: "probe", version: "0.0.0", ...options() }, "_list");
   await assert.rejects(run("aircon.status", "aircon.status.get"), {
     message: "The command aircon status is also the start of the command aircon status get. A shared prefix only contains other commands.",
   });
@@ -455,11 +455,11 @@ test("the command line stops when it starts if a flag set is invalid or collides
   const makeApp = (flagSets: Record<string, Record<string, { readonly primary?: string }>>) =>
     defineApp<Context>({ targets: { cli: { surfaces: ["cli"], cli: { flagSets } } }, capabilities: [cap] });
   await assert.rejects(
-    commandLine(makeApp({ "probe.missing": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options() }, "list"),
+    commandLine(makeApp({ "probe.missing": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options() }, "_list"),
     /not a capability/,
   );
   await assert.rejects(
-    commandLine(makeApp({ "probe.run": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options(), output: { flags: [{ names: ["--webhook-cert"], form: "json" }] } }, "list"),
+    commandLine(makeApp({ "probe.run": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options(), output: { flags: [{ names: ["--webhook-cert"], form: "json" }] } }, "_list"),
     /--webhook-cert/,
   );
 });

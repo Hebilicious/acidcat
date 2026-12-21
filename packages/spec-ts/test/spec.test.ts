@@ -182,7 +182,7 @@ test("cliFlagName, cliFlagSpellings, cliNormalizeFlagArgs and cliFlagErrors resp
   assert.equal(cliFlagCase(exactCatalog, "cli"), "exact");
   assert.deepEqual(cliFlagErrors(exactCatalog, "api"), []);
   assert.deepEqual(cliFlagErrors(exactCatalog, "cli"), [
-    "The input of the event probe.ev has a property cursor, which is a flag of watch.",
+    "The input of the event probe.ev has a property cursor, which is a flag of _watch.",
   ]);
 
   const kebabCatalog: CatalogDocument = {
@@ -214,7 +214,7 @@ test("cliFlagName, cliFlagSpellings, cliNormalizeFlagArgs and cliFlagErrors resp
   assert.deepEqual(cliFlagErrors(kebabCatalog, "cli"), [
     "The input property _leading of probe.bad gives the CLI flag ---leading, which is not a valid flag name.",
     "The input properties maxAge and max_age of probe.bad both give the CLI flag --max-age.",
-    "The input of the event probe.ev has a property maxAgeMs, which is a flag of watch.",
+    "The input of the event probe.ev has a property maxAgeMs, which is a flag of _watch.",
   ]);
 
   for (const flagCase of ["kebab", "any"] as const) {
@@ -325,7 +325,7 @@ test("the help of a command, and the command list of a shared prefix, in the ord
   );
   assert.equal(
     cliEventSynopsis("tool", "tool.tick", undefined),
-    "tool watch tool.tick [flags]",
+    "tool _watch tool.tick [flags]",
   );
   const capabilities = [
     { id: "aircon.status.get", usage: "aircon aircon status get" },
