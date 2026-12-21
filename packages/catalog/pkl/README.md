@@ -13,7 +13,7 @@ Set `scopes { "admin" }` and use `access = "admin"` for protected operations. Se
 ## Example
 
 ```pkl
-amends "package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@0.10.0#/Catalog.pkl"
+amends "package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@0.11.0#/Catalog.pkl"
 
 targets {
   ["panel"] { surfaces { "typescript" } }
