@@ -1224,18 +1224,39 @@ impl<C: Send + Sync + 'static> App<C> {
                     continue;
                 }
             };
-            if options.contains_key("cli") {
-                problems.push(format!("target {name}: give the aliases with App::cli_aliases or in options.cli, not in both"));
+            let mut existing_cli = None;
+            if let Some(existing) = options.shift_remove("cli") {
+                match existing {
+                    Value::Object(cli)
+                        if !cli.contains_key("aliases") && !cli.contains_key("default") =>
+                    {
+                        existing_cli = Some(cli);
+                    }
+                    other => {
+                        problems.push(format!("target {name}: give the aliases with App::cli_aliases or in options.cli, not in both"));
+                        options.insert("cli".into(), other);
+                    }
+                }
             }
             match aliases.into_options() {
+                Ok(Value::Object(cli)) => {
+                    let mut merged = existing_cli.unwrap_or_default();
+                    merged.extend(cli);
+                    options.insert("cli".into(), Value::Object(merged));
+                }
                 Ok(cli) => {
                     options.insert("cli".into(), cli);
                 }
-                Err(alias_problems) => problems.extend(
-                    alias_problems
-                        .into_iter()
-                        .map(|problem| format!("target {name}: {problem}")),
-                ),
+                Err(alias_problems) => {
+                    if let Some(cli) = existing_cli {
+                        options.insert("cli".into(), Value::Object(cli));
+                    }
+                    problems.extend(
+                        alias_problems
+                            .into_iter()
+                            .map(|problem| format!("target {name}: {problem}")),
+                    );
+                }
             }
             target.options = Some(Value::Object(options));
         }

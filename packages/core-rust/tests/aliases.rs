@@ -1,7 +1,7 @@
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use acid_cat_core::cli::{CliAliases, CliIo, CliOptions, exit, run_cli};
+use acid_cat_core::cli::{CliAliases, CliIo, CliOptions, CliOutput, OutputForm, exit, run_cli};
 use acid_cat_core::{App, Application, CapabilityDefinition, Emitted, EventDefinition, Target};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -458,4 +458,135 @@ async fn shared_failure_tag_formatters_and_startup_validation() {
         err.contains("format for Unused, which is not a failure"),
         "{err}"
     );
+}
+
+#[tokio::test]
+async fn flag_set_startup_rejects_unknown_event_and_output_flag_collisions() {
+    let start = |flag_case: Option<&'static str>, flag_sets: Value, output: Option<CliOutput>| async move {
+        let cap = Capability::new("probe.run", "Run.")
+            .audience(["cli"])
+            .input_schema::<Value>(json!({
+                "type": "object",
+                "properties": {
+                    "webhook": { "type": "object", "properties": { "cert": { "type": "string" }, "minTtlMs": { "type": "integer" } } },
+                    "emptyChild": { "type": "object", "properties": { "": { "type": "string" } } },
+                    "dashChild": { "type": "object", "properties": { "-bad": { "type": "string" } } },
+                    "spaceChild": { "type": "object", "properties": { "bad name": { "type": "string" } } }
+                }
+            }))
+            .run(|_: Value, _| async move { Ok(()) });
+        let ev = Event::new("probe.ticks", "Ticks.")
+            .audience(["cli"])
+            .input_schema::<Value>(json!({
+                "type": "object",
+                "properties": { "opts": { "type": "object", "properties": { "x": { "type": "string" } } } }
+            }))
+            .subscribe(|_: Value, _| futures::stream::empty());
+        let mut cli_opts = serde_json::Map::from_iter([("flagSets".into(), flag_sets)]);
+        if let Some(fc) = flag_case {
+            cli_opts.insert("flagCase".into(), json!(fc));
+        }
+        let app = App::new()
+            .target_with(
+                "cli",
+                Target {
+                    surfaces: vec!["cli".into()],
+                    options: Some(json!({ "cli": Value::Object(cli_opts) })),
+                    ..Target::default()
+                },
+            )
+            .capability(cap)
+            .event(ev)
+            .build()
+            .unwrap();
+        let mut opts = CliOptions::new("probe", "0.0.0");
+        if let Some(output) = output {
+            opts = opts.output(output);
+        }
+        run(&app, opts, &["list"]).await.unwrap_err()
+    };
+    assert!(
+        start(None, json!({ "probe.missing": { "webhook": {} } }), None)
+            .await
+            .contains("not a capability")
+    );
+    assert!(
+        start(None, json!({ "probe.ticks": { "opts": {} } }), None)
+            .await
+            .contains("not a capability")
+    );
+    for prop in ["emptyChild", "dashChild", "spaceChild"] {
+        assert!(
+            start(Some("exact"), json!({ "probe.run": { prop: {} } }), None)
+                .await
+                .contains("not a valid flag name")
+        );
+    }
+    assert!(
+        start(
+            Some("any"),
+            json!({ "probe.run": { "webhook": {} } }),
+            Some(CliOutput::new().switch(["--webhookMinTtlMs"], OutputForm::Json)),
+        )
+        .await
+        .contains("--webhookMinTtlMs")
+    );
+}
+
+#[tokio::test]
+async fn flag_sets_follow_exact_and_kebab_flag_case_modes() {
+    let run_mode = |flag_case: Option<&str>, args: &[&str]| {
+        let owned_args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let fc = flag_case.map(str::to_owned);
+        async move {
+            let cap = Capability::new("probe.run", "Run.")
+                .audience(["cli"])
+                .input_schema::<Value>(json!({
+                    "type": "object",
+                    "properties": {
+                        "admin": {
+                            "type": "object",
+                            "properties": { "powerLimit": { "type": "integer" } }
+                        }
+                    }
+                }))
+                .output_schema::<Value>(json!({ "type": "object" }))
+                .run(|input: Value, _| async move { Ok(input) });
+            let mut cli_opts = serde_json::Map::from_iter([(
+                "flagSets".into(),
+                json!({ "probe.run": { "admin": {} } }),
+            )]);
+            if let Some(fc) = fc {
+                cli_opts.insert("flagCase".into(), json!(fc));
+            }
+            let app = App::new()
+                .target_with(
+                    "cli",
+                    Target {
+                        surfaces: vec!["cli".into()],
+                        options: Some(json!({ "cli": Value::Object(cli_opts) })),
+                        ..Target::default()
+                    },
+                )
+                .capability(cap)
+                .build()
+                .unwrap();
+            let refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+            run(&app, CliOptions::new("probe", "0.0.0"), &refs)
+                .await
+                .unwrap()
+        }
+    };
+    let want = json!({ "admin": { "powerLimit": 5 } });
+    let (code, out) = run_mode(None, &["probe", "run", "--admin-powerLimit", "5"]).await;
+    assert_eq!(code, exit::VALUE, "{out}");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), want);
+
+    let (code, out) = run_mode(Some("kebab"), &["probe", "run", "--admin-power-limit", "5"]).await;
+    assert_eq!(code, exit::VALUE, "{out}");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), want);
+
+    let (code, out) = run_mode(Some("kebab"), &["probe", "run", "--admin-powerLimit", "5"]).await;
+    assert_eq!(code, exit::INVALID_INPUT, "{out}");
+    assert!(out.contains("--admin-powerLimit"), "{out}");
 }
