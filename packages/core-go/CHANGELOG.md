@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.20.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.19.0...packages/core-go/v0.20.0) (2026-12-21)
+
+### Features
+
+- add flagCase, descriptive help, and shared failure formatters ([#546](https://github.com/Hebilicious/acidcat/pull/546), [`e185b11`](https://github.com/Hebilicious/acidcat/commit/e185b11fdc2bb71da3ea7d0b68960e9f20e7af51))
+- build acid-cat CLI with @acid-cat/core-effect and its own catalog ([#552](https://github.com/Hebilicious/acidcat/pull/552), [`0407f04`](https://github.com/Hebilicious/acidcat/commit/0407f04a3ce19aa522e834051da47bc0d1130078))
+- add flagSets conformance checks, aircon example, and docs ([#550](https://github.com/Hebilicious/acidcat/pull/550), [`c7dd06d`](https://github.com/Hebilicious/acidcat/commit/c7dd06dbbd489a1daf6ef6495de9880888540f5c))
+- implement options.cli.flagSets on the CLI surface ([#548](https://github.com/Hebilicious/acidcat/pull/548), [`7214d76`](https://github.com/Hebilicious/acidcat/commit/7214d76b26ea388eea731053eedd5e179320069f))
+
+### Fixes
+
+- meta-validate catalog schemas, preserve typed structs, and fix cli-output parsing ([#545](https://github.com/Hebilicious/acidcat/pull/545), [`5dbf4a4`](https://github.com/Hebilicious/acidcat/commit/5dbf4a40dc1c54ca7674ac99cd6526c97437ae4b))
+
 ## [0.19.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.18.0...packages/core-go/v0.19.0) (2026-12-19)
 
 ### Features

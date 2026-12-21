@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/Hebilicious/acidcat/compare/crates/v0.9.0...crates/v0.10.0) (2026-12-21)
+
+### Features
+
+- specify options.cli.flagSets and implement in TypeScript cores ([#547](https://github.com/Hebilicious/acidcat/pull/547), [`637d5b5`](https://github.com/Hebilicious/acidcat/commit/637d5b5a4b1eab7a39296c18335d78443eabd9cb))
+- add flagCase, descriptive help, and shared failure formatters ([#546](https://github.com/Hebilicious/acidcat/pull/546), [`e185b11`](https://github.com/Hebilicious/acidcat/commit/e185b11fdc2bb71da3ea7d0b68960e9f20e7af51))
+
 ## [0.9.0](https://github.com/Hebilicious/acidcat/compare/crates/v0.8.0...crates/v0.9.0) (2026-12-12)
 
 

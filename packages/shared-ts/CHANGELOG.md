@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.53.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.52.0...npm/v0.53.0) (2026-12-21)
+
+### Features
+
+- specify options.cli.flagSets and implement in TypeScript cores ([#547](https://github.com/Hebilicious/acidcat/pull/547), [`637d5b5`](https://github.com/Hebilicious/acidcat/commit/637d5b5a4b1eab7a39296c18335d78443eabd9cb))
+- add flagCase, descriptive help, and shared failure formatters ([#546](https://github.com/Hebilicious/acidcat/pull/546), [`e185b11`](https://github.com/Hebilicious/acidcat/commit/e185b11fdc2bb71da3ea7d0b68960e9f20e7af51))
+- build acid-cat CLI with @acid-cat/core-effect and its own catalog ([#552](https://github.com/Hebilicious/acidcat/pull/552), [`0407f04`](https://github.com/Hebilicious/acidcat/commit/0407f04a3ce19aa522e834051da47bc0d1130078))
+
+### Fixes
+
+- meta-validate catalog schemas, preserve typed structs, and fix cli-output parsing ([#545](https://github.com/Hebilicious/acidcat/pull/545), [`5dbf4a4`](https://github.com/Hebilicious/acidcat/commit/5dbf4a40dc1c54ca7674ac99cd6526c97437ae4b))
+
 ## [0.52.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.51.0...npm/v0.52.0) (2026-12-20)
 
 ## [0.51.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.50.0...@acid-cat/shared-ts@0.51.0) (2026-12-19)
