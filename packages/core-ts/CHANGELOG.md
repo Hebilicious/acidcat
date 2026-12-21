@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.55.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.54.0...npm/v0.55.0) (2026-12-21)
+
+### Features
+
+- make ws and yaml optional peer dependencies of the TypeScript cores ([#562](https://github.com/Hebilicious/acidcat/pull/562), [`17fce30`](https://github.com/Hebilicious/acidcat/commit/17fce3001d64b032903debc075dc4c7d33abf102))
+
 ## [0.54.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.53.0...npm/v0.54.0) (2026-12-21)
 
 ### Features
