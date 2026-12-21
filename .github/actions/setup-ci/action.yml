@@ -42,7 +42,7 @@ runs:
   using: composite
   steps:
     - name: Configure fast APT mirrors
-      if: inputs.rust-workspaces != '' || inputs.playwright == 'all' || inputs.capnp == 'true'
+      if: inputs.rust-workspaces != '' || inputs.playwright != 'none' || inputs.capnp == 'true'
       uses: ./.github/actions/setup-apt-mirrors
 
     - name: Install Cap'n Proto compiler

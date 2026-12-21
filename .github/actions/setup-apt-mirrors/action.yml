@@ -1,5 +1,5 @@
 name: Setup APT mirrors
-description: Configure Ubuntu APT mirror failover, short timeouts, and minimal package indexes.
+description: Configure Ubuntu APT mirror failover, short timeouts, minimal package indexes, and only the Ubuntu sources.
 
 runs:
   using: composite
@@ -16,6 +16,14 @@ runs:
           -exec sed -i -E \
           -e 's#https?://(([^/]+\.)?archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/acidcat-ubuntu-mirrors.txt#g' \
           -e 's/^Components: .*/Components: main universe/' {} +
+
+        sudo mkdir -p /etc/apt/sources.list.d.disabled
+        for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+          if [ -f "$source" ] && ! grep -qE 'ubuntu\.com|mirror\+file:' "$source"; then
+            echo "Turn off the APT source $source: CI installs only Ubuntu packages."
+            sudo mv "$source" /etc/apt/sources.list.d.disabled/
+          fi
+        done
 
         printf '%s\n' \
           'Acquire::http::Timeout "5";' \
