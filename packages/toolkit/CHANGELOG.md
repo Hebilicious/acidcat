@@ -1,5 +1,7 @@
 # @acid-cat/toolkit
 
+## [0.57.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.56.0...npm/v0.57.0) (2026-12-22)
+
 ## [0.56.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.55.0...npm/v0.56.0) (2026-12-22)
 
 ### Features
