@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.39.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.38.0...crates-core/v0.39.0) (2026-12-22)
+
+### Features
+
+- specify options.cli.generic and implement it in the TypeScript cores ([#568](https://github.com/Hebilicious/acidcat/pull/568), [`e02232e`](https://github.com/Hebilicious/acidcat/commit/e02232e9bb1bec6eed4ce0ec1809f8882a9c44c9))
+- name the generic commands callCapability, listCatalog and watchEvent ([#564](https://github.com/Hebilicious/acidcat/pull/564), [`dac55a0`](https://github.com/Hebilicious/acidcat/commit/dac55a054f1fb10601bed6c4cb0eb0e5e8089281))
+- test options.cli.generic, and document it ([#571](https://github.com/Hebilicious/acidcat/pull/571), [`39ddab6`](https://github.com/Hebilicious/acidcat/commit/39ddab68c50af3843e39927bc9ebfb243ee6c98b))
+- serve options.cli.generic ([#570](https://github.com/Hebilicious/acidcat/pull/570), [`b6ed24c`](https://github.com/Hebilicious/acidcat/commit/b6ed24cb2a78c23e37ede8993e1509ad8f42ee4a))
+
 ## [0.38.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.37.0...crates-core/v0.38.0) (2026-12-21)
 
 ### Features
