@@ -210,7 +210,7 @@ const ValueFlagsOfCommands = Context.Reference<ReadonlyArray<ValueFlagsOfCommand
  */
 const aliasSubcommandName = (name: string): string => `\u0000${name}`;
 
-const UNKNOWN_EVENT = aliasSubcommandName("_watch");
+const UNKNOWN_EVENT = aliasSubcommandName("watchEvent");
 
 const withoutAliasMarks = (text: string): string => text.replaceAll("\u0000", "");
 
@@ -266,7 +266,7 @@ const usageErrorsOnStderr = (isSharedPrefix: (commandPath: readonly string[]) =>
 function parentUsageError(commandPath: readonly string[]): { readonly message: string; readonly code: number } | undefined {
   const words = commandPath.slice(1);
   if (words.length === 0) return undefined;
-  return words.join(" ") === "_watch"
+  return words.join(" ") === "watchEvent"
     ? { message: "Give the id of an event.", code: CLI_EXIT_CODES["invalid-input"] }
     : { message: `There is no command ${words.join(" ")}.`, code: CLI_EXIT_CODES["unknown-capability"] };
 }
@@ -295,7 +295,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   const withValuesOfTheCommand = (args: readonly string[]): { readonly args: readonly string[] } | { readonly error: string } => {
     const [first, id] = args;
     const found = valueFlagsOfCommands.find(({ path }) => path.every((word, index) => args[index] === word));
-    if (first === "_watch" && id !== undefined && !id.startsWith("-") && found === undefined) return { args: [UNKNOWN_EVENT, id] };
+    if (first === "watchEvent" && id !== undefined && !id.startsWith("-") && found === undefined) return { args: [UNKNOWN_EVENT, id] };
     if (found === undefined) return { args };
     if (isHelp(args)) return { args: args.filter((arg) => arg !== "--") };
     const normalized = found.normalize(args.slice(found.path.length));
@@ -492,7 +492,7 @@ export function exitCodeOf(error: CliError.CliError): number {
 export type AppCommand<R, E = never> = Command.Command<string, {}, {}, E, R>;
 
 /**
- * The root command: one command for each capability in the target, `_call`, `_list`, and `_watch` with one command for
+ * The root command: one command for each capability in the target, `callCapability`, `listCatalog`, and `watchEvent` with one command for
  * each event in the target. It throws if the path of a capability is the start of the path of another capability.
  */
 export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
@@ -710,7 +710,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const jsonInput = { input: Argument.String("input").pipe(Argument.withDescription("The input as JSON"), Argument.withDefault("{}")) };
 
   const call = Command.make(
-    "_call",
+    "callCapability",
     {
       id: Argument.String("id").pipe(Argument.withDescription("The id of the capability")),
       ...jsonInput,
@@ -721,7 +721,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const aliasUsages = (kind: "capability" | "event", id: string): readonly string[] =>
     aliasCommands.flatMap((alias) => (alias.kind === kind && alias.id === id ? [alias.entry.usage] : []));
 
-  const list = Command.make("_list", {}, () =>
+  const list = Command.make("listCatalog", {}, () =>
     Effect.scoped(
       Effect.gen(function* () {
         const provider = yield* openProvider;
@@ -734,7 +734,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
             const reason = state === undefined || state.available ? "" : ` (unavailable: ${state.reason})`;
             return [commandPath(id).join(" "), `${capability.description}${reason}`] as const;
           });
-          const events = Object.entries(catalog.events ?? {}).map(([id, event]) => [`_watch ${id}`, event.description] as const);
+          const events = Object.entries(catalog.events ?? {}).map(([id, event]) => [`watchEvent ${id}`, event.description] as const);
           return yield* Console.log([...section("Capabilities", listed), ...(events.length === 0 ? [] : section("Events", events))].join("\n"));
         }
         const entries = [];
@@ -819,10 +819,10 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const help = cliHelp(cliEventSynopsis(options.name, id, schema, flagCase), event.description, schema, { event: true, flagCase });
     const watcher = followCommand(id, id, schema, undefined, (made) => made.pipe(Command.withDescription(event.description), Command.annotate(HelpText, help)));
     const normalize = (args: readonly string[]) => cliNormalizeFlagArgs(args, schema, flagCase, { event: true });
-    return { watcher, path: ["_watch", id], valueFlags: cliValueFlags({ kind: "event" }, schema, flagCase), normalize };
+    return { watcher, path: ["watchEvent", id], valueFlags: cliValueFlags({ kind: "event" }, schema, flagCase), normalize };
   });
   const watchUnknownEvent = Command.make(UNKNOWN_EVENT, { id: Argument.String("id") }, ({ id }) => follow(id, {}, {})).pipe(Command.unlisted);
-  const watchBase = Command.make("_watch").pipe(
+  const watchBase = Command.make("watchEvent").pipe(
     Command.withDescription(
       options.output === undefined
         ? "Follow an event by its id. Each occurrence goes to standard output as one line of JSON."
@@ -878,7 +878,12 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
 
   return Command.make(options.name).pipe(
     Command.withDescription(options.description ?? app.description ?? app.title ?? options.name),
-    Command.withSubcommands([call, list, watch, watchUnknownEvent, ...group(leaves, [], usages), ...aliasCommands.map(({ subcommand }) => subcommand)]),
+    Command.withSubcommands([
+      ...group(leaves, [], usages),
+      ...aliasCommands.map(({ subcommand }) => subcommand),
+      watchUnknownEvent,
+      { group: "Generic commands", commands: [call, list, watch] },
+    ]),
     Command.annotate(
       Aliases,
       aliasCommands.map(({ entry }) => entry),

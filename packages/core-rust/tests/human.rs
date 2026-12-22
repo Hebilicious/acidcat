@@ -192,7 +192,7 @@ async fn two_formats_for_one_value_stop_the_command_line_when_it_starts() {
         .capability(&count(), |_: &Count, _| "one".into())
         .capability(&count(), |_: &Count, _| "two".into());
     assert_eq!(
-        run(formats, &["_list"]).await,
+        run(formats, &["listCatalog"]).await,
         Err("The command line has two formats for the value of probe.count.".into())
     );
 }
@@ -222,7 +222,7 @@ async fn the_json_form_writes_a_value_a_failure_and_the_list_on_one_line_and_pre
         (failure.code, failure.stdout.as_str()),
         (exit::FAILURE, r#"{"_tag":"Jammed","at":3}"#)
     );
-    let list = run_with(None, &["_list"], None).await.unwrap();
+    let list = run_with(None, &["listCatalog"], None).await.unwrap();
     let entries: serde_json::Value = serde_json::from_str(&list.stdout).unwrap();
     assert_eq!(list.stdout, entries.to_string());
     let mut options = CliOptions::new("probe", "0.0.0");
@@ -267,7 +267,7 @@ async fn the_command_line_stops_when_it_starts_if_an_output_flag_has_the_name_of
  {
     let fails = async |names: &[&str]| {
         let output = CliOutput::new().switch(names.iter().copied(), OutputForm::Json);
-        run_with(Some(output), &["_list"], None).await.err()
+        run_with(Some(output), &["listCatalog"], None).await.err()
     };
     let expected = [
         (

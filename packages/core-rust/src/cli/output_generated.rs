@@ -51,7 +51,7 @@ pub(crate) const TWO_STANDARD_INPUTS_MESSAGE: &str = "Only one value can come fr
 pub(crate) const STANDARD_INPUT_NOT_TEXT_MESSAGE: &str = "Standard input is not UTF-8 text.";
 pub(crate) const SHARED_PREFIX_MESSAGE: &str = "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.";
 pub(crate) const RESUME_PROPERTY_MESSAGE: &str =
-    "The input of the event {id} has a property {flag}, which is a flag of _watch.";
+    "The input of the event {id} has a property {flag}, which is a flag of watchEvent.";
 pub(crate) const BAD_FLAG_NAME_MESSAGE: &str = "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name.";
 pub(crate) const DUPLICATE_FLAG_NAME_MESSAGE: &str =
     "The input properties {first} and {second} of {id} both give the CLI flag --{flag}.";

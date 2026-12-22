@@ -100,7 +100,7 @@ A message template has a named placeholder for each part, such as `The option {n
 
 ## Shared facts
 
-[`facts.qnt`](facts.qnt) holds facts that most rules do not read, so they need no proofs. `cli-output.qnt` imports it for the program flags, the flags of `_watch` and the exit codes. The generator writes the facts into `packages/spec-ts/src/facts.generated.ts`, which both TypeScript cores import, into `packages/core-rust/src/facts_generated.rs`, and into `packages/core-go/internal/facts/facts_generated.go`. It writes the call failure kinds into `lifecycle/Facts.tla`, which the TLA+ lifecycle models extend.
+[`facts.qnt`](facts.qnt) holds facts that most rules do not read, so they need no proofs. `cli-output.qnt` imports it for the program flags, the flags of `watchEvent` and the exit codes. The generator writes the facts into `packages/spec-ts/src/facts.generated.ts`, which both TypeScript cores import, into `packages/core-rust/src/facts_generated.rs`, and into `packages/core-go/internal/facts/facts_generated.go`. It writes the call failure kinds into `lifecycle/Facts.tla`, which the TLA+ lifecycle models extend.
 
 | Quint name | Fact | spec-ts | acid-cat-core |
 | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `CLI_WATCH_EXIT_CODES` | Exit code of each way a subscription ends | same | `cli::exit` |
 | `HTTP_STATUS` | HTTP status of each call failure kind | same | `Kind::http_status` |
 | `PROGRAM_FLAGS` | Program flags | `CLI_RESERVED_FLAGS` | `PROGRAM_FLAGS` in `cli/output_generated.rs` |
-| `RESUME_FLAGS` | Flags of `_watch` | `CLI_RESUME_FLAGS`, without `--` | `RESUME_FLAGS` in `cli/output_generated.rs` |
+| `RESUME_FLAGS` | Flags of `watchEvent` | `CLI_RESUME_FLAGS`, without `--` | `RESUME_FLAGS` in `cli/output_generated.rs` |
 | `KEEPALIVE_MS` | Time after which a stream sends a keepalive | same | read by `remote::KEEPALIVE` |
 | `INTERRUPT_GRACE_MS` | Default time after an interrupt before the command line exits with code 130. A program can give another time | same | read by `cli::INTERRUPT_GRACE` |
 | `SSE_MEDIA_TYPE` | Media type of server-sent events | same | same |
@@ -185,7 +185,7 @@ The bounds are `MOST_SEGMENTS`, `MOST_AFTER` and `MOST_NAMES` in each module, wi
 | `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/internal/facts/facts_generated.go`, `packages/core-go/internal/facts/cli_output_generated.go` | `packages/core-go/testdata/cli_output_cases.json`, `packages/core-go/testdata/cli_alias_cases.json`, `packages/core-go/testdata/cli_filter_cases.json` |
 | [Lifecycle models](#lifecycle-models) | `model/lifecycle/Facts.tla` | |
 
-The data holds the variables, false values and trim characters of the automatic form, the program, `_watch` and reserved flags, the bad-value exit code, every message and help template, the messages of standard input, the form names, and the list words. The generator fails on a model value it does not know, such as a new variant.
+The data holds the variables, false values and trim characters of the automatic form, the program, `watchEvent` and reserved flags, the bad-value exit code, every message and help template, the messages of standard input, the form names, and the list words. The generator fails on a model value it does not know, such as a new variant.
 
 ## Add a core
 

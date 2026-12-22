@@ -500,7 +500,7 @@ Flags:
 </TabItem>
 </EcosystemTabs>
 
-The command line has one command for each capability in the target of the `cli` target. The segments of the id give the path of the command. The capability has no output schema, so its value is `null`, and the command line writes nothing for it. The command `_list` lists every command.
+The command line has one command for each capability in the target of the `cli` target. The segments of the id give the path of the command. The capability has no output schema, so its value is `null`, and the command line writes nothing for it. The command `listCatalog` lists every command.
 
 ### MCP server through stdio
 

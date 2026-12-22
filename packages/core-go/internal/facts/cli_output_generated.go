@@ -41,7 +41,7 @@ const (
 	TwoStandardInputsMessage     = "Only one value can come from standard input."
 	StandardInputNotTextMessage  = "Standard input is not UTF-8 text."
 	SharedPrefixMessage          = "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands."
-	ResumePropertyMessage        = "The input of the event {id} has a property {flag}, which is a flag of _watch."
+	ResumePropertyMessage        = "The input of the event {id} has a property {flag}, which is a flag of watchEvent."
 	BadFlagNameMessage           = "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name."
 	DuplicateFlagNameMessage     = "The input properties {first} and {second} of {id} both give the CLI flag --{flag}."
 	BadFlagCaseMessage           = "{where}: options.cli.flagCase must be exact, kebab or any"

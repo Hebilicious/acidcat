@@ -139,15 +139,15 @@ async fn cli_for<C: Send + Sync + 'static>(
 
 #[tokio::test]
 async fn the_command_line_checks_the_id_and_the_availability_before_the_json_text() {
-    let (code, text) = cli(&["_call", "no.such", "{bad"]).await;
+    let (code, text) = cli(&["callCapability", "no.such", "{bad"]).await;
     assert_eq!(code, exit::UNKNOWN_CAPABILITY, "{text}");
     assert!(text.contains("unknown-capability"), "{text}");
 
-    let (code, text) = cli(&["_call", "test.off", "{bad"]).await;
+    let (code, text) = cli(&["callCapability", "test.off", "{bad"]).await;
     assert_eq!(code, exit::UNAVAILABLE, "{text}");
     assert!(text.contains("unavailable"), "{text}");
 
-    let (code, text) = cli(&["_call", "test.echo", "{bad"]).await;
+    let (code, text) = cli(&["callCapability", "test.echo", "{bad"]).await;
     assert_eq!(code, exit::INVALID_INPUT, "{text}");
     assert!(text.contains("invalid-input"), "{text}");
 }
@@ -622,12 +622,17 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
             json!({"kind":"unknown-capability","message":"There is no capability test.missing."})
         )
     );
-    let (code, _) = cli_for(&app, context.clone(), &["_call", "test.off", r#"{"x":42}"#]).await;
+    let (code, _) = cli_for(
+        &app,
+        context.clone(),
+        &["callCapability", "test.off", r#"{"x":42}"#],
+    )
+    .await;
     assert_eq!(
         (code, loud.1.lock().unwrap().last().cloned()),
         (4, Some(json!({})))
     );
-    let (code, body) = cli_for(&app, context.clone(), &["_list"]).await;
+    let (code, body) = cli_for(&app, context.clone(), &["listCatalog"]).await;
     assert_eq!(code, 0);
     let list: Vec<Value> = serde_json::from_str(&body).unwrap();
     let off = list.iter().find(|item| item["id"] == "test.off").unwrap();
@@ -650,7 +655,7 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
     let (code, text) = cli_for(
         &app,
         context.clone(),
-        &["_watch", "test.ticks", "--cursor", "2"],
+        &["watchEvent", "test.ticks", "--cursor", "2"],
     )
     .await;
     assert_eq!(code, 0);
@@ -660,7 +665,7 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
     let (code, text) = cli_for(
         &app,
         context.clone(),
-        &["_watch", "test.ticks", "--cursor", "bad"],
+        &["watchEvent", "test.ticks", "--cursor", "bad"],
     )
     .await;
     assert_eq!(code, 3);
@@ -668,7 +673,12 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
         serde_json::from_str::<Value>(&text).unwrap(),
         json!({"kind":"invalid-input","message":"Bad cursor."})
     );
-    let (code, text) = cli_for(&app, context, &["_watch", "test.ticks", "--cursor", "late"]).await;
+    let (code, text) = cli_for(
+        &app,
+        context,
+        &["watchEvent", "test.ticks", "--cursor", "late"],
+    )
+    .await;
     let lines: Vec<Value> = serde_json::Deserializer::from_str(&text)
         .into_iter()
         .map(Result::unwrap)
@@ -732,7 +742,7 @@ async fn a_refusal_at_the_start_keeps_its_kind_and_a_failure_of_the_stream_is_in
         let (exit, _) = cli_for(
             &app,
             context.clone(),
-            &["_watch", "test.pump", "--text", text],
+            &["watchEvent", "test.pump", "--text", text],
         )
         .await;
         let request = http::Request::post("/events/test.pump")

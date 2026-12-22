@@ -84,7 +84,7 @@ describe("a handler that ends with a call failure", () => {
   test("refuses a subscription at its start with its kind, and ends a stream that fails with internal", async () => {
     const http = Http.toWebHandler(pump, Layer.empty, { allowedOrigins: [], target: "cli" });
     const watch = async (input: { readonly refuse?: true }) => {
-      const run = await cli(pump, Layer.empty, ["_watch", "pump.levels", ...(input.refuse === true ? ["--refuse"] : [])]);
+      const run = await cli(pump, Layer.empty, ["watchEvent", "pump.levels", ...(input.refuse === true ? ["--refuse"] : [])]);
       const answer = await http(new Request("https://pump.example/events/pump.levels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }));
       return [run.code, run.stderr, answer.status, await answer.text()];
     };
@@ -153,11 +153,11 @@ describe("a forwarded declaration", () => {
     assert.deepEqual(await outcome(["fixture", "refuse"]), { code: 1, out: [{ _tag: "Refused", reason: "No." }], err: [] });
     assert.deepEqual(await outcome(["fixture", "crash"]), { code: 5, out: [], err: [{ kind: "internal", message: "The capability failed." }] });
     assert.deepEqual(await outcome(["fixture", "hidden"]), { code: 2, out: [], err: [{ kind: "unknown-capability", message: "There is no capability fixture.hidden." }] });
-    assert.partialDeepStrictEqual(await outcome(["_call", "fixture.switch.set", '{"on":"yes"}']), { code: 3, out: [], err: [{ kind: "invalid-input" }] });
-    assert.deepEqual(await outcome(["_call", "fixture.switch.set", '{"on":false}']), { code: 0, out: [], err: [] });
+    assert.partialDeepStrictEqual(await outcome(["callCapability", "fixture.switch.set", '{"on":"yes"}']), { code: 3, out: [], err: [{ kind: "invalid-input" }] });
+    assert.deepEqual(await outcome(["callCapability", "fixture.switch.set", '{"on":false}']), { code: 0, out: [], err: [] });
     assert.deepEqual(await outcome(["fixture", "toggle"]), { code: 4, out: [], err: [{ kind: "unavailable", message: "The switch is off." }] });
 
-    const [listed] = (await outcome(["_list"])).out;
+    const [listed] = (await outcome(["listCatalog"])).out;
     assert.ok(Array.isArray(listed));
     const entry = (id: string): unknown => listed.find((item: unknown) => isJsonObject(item) && item.id === id);
     assert.partialDeepStrictEqual(entry("fixture.echo"), { available: true });
@@ -167,13 +167,13 @@ describe("a forwarded declaration", () => {
 
   test("gives the occurrences of the server with their cursors, and resumes after a cursor", async (context) => {
     const layer = through(Http.client(await server(context)));
-    const all = await cli(forwarding, layer, ["_watch", "fixture.ticks", "--count", "3"]);
+    const all = await cli(forwarding, layer, ["watchEvent", "fixture.ticks", "--count", "3"]);
     assert.equal(all.code, 0);
     assert.partialDeepStrictEqual(
       all.stdout.map(parse),
       [1, 2, 3].map((n) => ({ eventId: String(n), name: "fixture.ticks", data: { n }, cursor: String(n) })),
     );
-    const resumed = await cli(forwarding, layer, ["_watch", "fixture.ticks", "--count", "3", "--cursor", "1"]);
+    const resumed = await cli(forwarding, layer, ["watchEvent", "fixture.ticks", "--count", "3", "--cursor", "1"]);
     assert.deepEqual(
       resumed.stdout.map(parse).map((item) => isJsonObject(item) ? item.cursor : undefined),
       ["2", "3"],
@@ -193,7 +193,7 @@ describe("a forwarded declaration", () => {
     };
     const run = await cli(forwarding, through(shouting), ["fixture", "echo", "--text", "hi"]);
     assert.deepEqual([run.code, run.stdout], [0, [JSON.stringify({ text: "HI" })]]);
-    await cli(forwarding, through(shouting), ["_call", "fixture.refuse", '{"x":42}']);
+    await cli(forwarding, through(shouting), ["callCapability", "fixture.refuse", '{"x":42}']);
     assert.deepEqual(inputs.at(-1), {});
 
     const answer = await Effect.runPromise(
@@ -261,7 +261,7 @@ test("App.forwardRest forwards each declaration that has no handler, and keeps t
   const layer = through(Http.client(await server(context)));
   assert.deepEqual((await cli(app, layer, ["fixture", "echo", "--text", "hi"])).stderr.map(parse), [{ kind: "unavailable", message: "local" }]);
   assert.deepEqual((await cli(app, layer, ["fixture", "refuse"])).stdout.map(parse), [{ _tag: "Refused", reason: "No." }]);
-  assert.partialDeepStrictEqual((await cli(app, layer, ["_watch", "fixture.ticks", "--count", "1"])).stdout.map(parse), [{ name: "fixture.ticks", cursor: "1" }]);
+  assert.partialDeepStrictEqual((await cli(app, layer, ["watchEvent", "fixture.ticks", "--count", "1"])).stdout.map(parse), [{ name: "fixture.ticks", cursor: "1" }]);
 });
 
 const countedLazyProvider = (connected: Session.CallFailed | undefined) =>

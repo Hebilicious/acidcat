@@ -332,12 +332,12 @@ test("the command line calls a page output once for each page that --limit needs
   assert.deepEqual({ code: refused.code, stdout: refused.stdout }, { code: 1, stdout: JSON.stringify({ _tag: "Busy" }) });
 });
 
-test("_call with input that is not JSON gives unavailable before invalid-input", async () => {
+test("callCapability with input that is not JSON gives unavailable before invalid-input", async () => {
   const context = options();
   context.context.switch.set(false);
   const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...context }, ...args);
-  assert.equal((await run("_call", "fixture.toggle", "{bad")).code, 4);
-  assert.equal((await run("_call", "fixture.echo", "{bad")).code, 3);
+  assert.equal((await run("callCapability", "fixture.toggle", "{bad")).code, 4);
+  assert.equal((await run("callCapability", "fixture.echo", "{bad")).code, 3);
 });
 
 test("a repeated flag with a $ref enum item parses its value and shows the enum in usage", async () => {
@@ -357,7 +357,7 @@ test("a repeated flag with a $ref enum item parses its value and shows the enum 
   });
   const run = (...args: string[]) => commandLine(app, { name: "probe", version: "0.0.0", context: undefined, toJsonSchema }, ...args);
   assert.deepEqual(JSON.parse((await run("probe", "plan", "--days", "mon")).stdout), { days: ["mon"] });
-  assert.match((await run("_list")).stdout, /"usage":"probe probe plan --days <mon\|tue>\.\.\. \[--hours <integer>\.\.\.\]"/);
+  assert.match((await run("listCatalog")).stdout, /"usage":"probe probe plan --days <mon\|tue>\.\.\. \[--hours <integer>\.\.\.\]"/);
 });
 
 test("the help gives the description of the options, else the description of the application, else its title", async () => {
@@ -409,7 +409,7 @@ test("the command line stops when it starts if an alias breaks a rule", async ()
       targets: { cli: { surfaces: ["cli"], options: { cli: { aliases } } } },
       capabilities: [defineCapability({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => ok(null) })],
     });
-  const run = (aliases: { readonly [name: string]: unknown }) => commandLine(app(aliases), { name: "probe", version: "0.0.0", ...options() }, "_list");
+  const run = (aliases: { readonly [name: string]: unknown }) => commandLine(app(aliases), { name: "probe", version: "0.0.0", ...options() }, "listCatalog");
   await assert.rejects(run({ "--help": { capability: "probe.ping" } }), /the alias --help has the name of a flag/);
   await assert.rejects(run({ "probe ping": { capability: "probe.ping" } }), /the alias probe ping has the path of the command of a capability/);
   await assert.rejects(run({ gone: { capability: "probe.gone" } }), /the alias gone refers to probe.gone/);
@@ -431,7 +431,7 @@ test("cliAlias writes options.cli, with one default command alias at most", () =
 test("the command line stops when it starts if the path of a capability is the start of the path of another", async () => {
   const probe = (id: string) => defineCapability({ id, description: "A probe.", audience: ["cli"], run: () => ok(null) });
   const app = (...ids: string[]) => defineApp<Context>({ targets: { cli: { surfaces: ["cli"] } }, capabilities: ids.map(probe) });
-  const run = (...ids: string[]) => commandLine(app(...ids), { name: "probe", version: "0.0.0", ...options() }, "_list");
+  const run = (...ids: string[]) => commandLine(app(...ids), { name: "probe", version: "0.0.0", ...options() }, "listCatalog");
   await assert.rejects(run("aircon.status", "aircon.status.get"), {
     message: "The command aircon status is also the start of the command aircon status get. A shared prefix only contains other commands.",
   });
@@ -450,11 +450,11 @@ test("the command line stops when it starts if a flag set is invalid or collides
   const makeApp = (flagSets: Record<string, Record<string, { readonly primary?: string }>>) =>
     defineApp<Context>({ targets: { cli: { surfaces: ["cli"], cli: { flagSets } } }, capabilities: [cap] });
   await assert.rejects(
-    commandLine(makeApp({ "probe.missing": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options() }, "_list"),
+    commandLine(makeApp({ "probe.missing": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options() }, "listCatalog"),
     /not a capability/,
   );
   await assert.rejects(
-    commandLine(makeApp({ "probe.run": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options(), output: { flags: [{ names: ["--webhook-cert"], form: "json" }] } }, "_list"),
+    commandLine(makeApp({ "probe.run": { webhook: {} } }), { name: "probe", version: "0.0.0", ...options(), output: { flags: [{ names: ["--webhook-cert"], form: "json" }] } }, "listCatalog"),
     /--webhook-cert/,
   );
 });

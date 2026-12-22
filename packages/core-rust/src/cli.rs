@@ -369,7 +369,7 @@ pub struct CliOptions {
     /// Color in the human form. With `None`, [`run_cli`] writes no color, and [`cli_main`] and [`run_cli_process`]
     /// write color when standard output is a terminal and `NO_COLOR` is unset or empty.
     pub color: Option<bool>,
-    /// The layout of a result, a failure and the output of `_list` in the JSON form: many lines with an indent of 2, or
+    /// The layout of a result, a failure and the output of `listCatalog` in the JSON form: many lines with an indent of 2, or
     /// one line. With `None`, [`run_cli`] writes one line, and [`cli_main`] and [`run_cli_process`] write many lines
     /// when standard output is a terminal.
     pub pretty: Option<bool>,
@@ -751,10 +751,10 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         let Some(first) = prefix.first().map(String::as_str) else {
             return Vec::new();
         };
-        if first == "_call" || first == "_list" {
+        if first == "callCapability" || first == "listCatalog" {
             return Vec::new();
         }
-        if first == "_watch" {
+        if first == "watchEvent" {
             let Some(id) = prefix.get(1) else {
                 return Vec::new();
             };
@@ -855,11 +855,13 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         .iter()
                         .map(|(_, path)| format!("  {}", path.join(" "))),
                 );
-                lines.push("  _call <id> [input]".into());
-                lines.push("  _list".into());
+                lines.push(String::new());
+                lines.push("Generic commands:".into());
+                lines.push("  callCapability <id> [input]".into());
+                lines.push("  listCatalog".into());
                 if !event_ids.is_empty() {
                     lines.push(
-                        "  _watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]".into(),
+                        "  watchEvent <id> [flags] [--cursor <string>] [--max-age-ms <integer>]".into(),
                     );
                 }
                 if !aliases.is_empty() {
@@ -887,7 +889,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 (io.stdout)(&options.version);
                 Ok(exit::VALUE)
             }
-            Some("_list") => {
+            Some("listCatalog") => {
                 let availability = match provider.capabilities(&io.cancel).await {
                     Ok(_) if io.cancel.is_cancelled() => {
                         return Ok(printer.call_failure(io, &CallFailure::cancelled()));
@@ -945,7 +947,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         .cloned()
                         .unwrap_or_default();
                     event_rows.push([
-                        format!("_watch {id}"),
+                        format!("watchEvent {id}"),
                         event
                             .get("description")
                             .and_then(Value::as_str)
@@ -976,7 +978,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 }
                 Ok(exit::VALUE)
             }
-            Some("_call") => {
+            Some("callCapability") => {
                 let id = args.get(1).ok_or_else(|| {
                     usage_error("Give the id of a capability.", exit::INVALID_INPUT)
                 })?;
@@ -1002,7 +1004,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 let outcome = invoke_pages(provider, &catalog, id, input, &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome, view))
             }
-            Some("_watch") => {
+            Some("watchEvent") => {
                 watch(
                     &session,
                     provider,
@@ -2361,7 +2363,7 @@ fn synopsis(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} _call {id} '<json>'");
+        return format!("{program} callCapability {id} '<json>'");
     }
     let entries = cli_flag_entries(input, false, cfg);
     let has_optional = entries.iter().any(|entry| !entry.required);
@@ -2385,10 +2387,10 @@ fn event_synopsis(program: &str, id: &str, input: Option<&Value>, flag_case: Fla
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} _watch {id} '<json>' {resume}");
+        return format!("{program} watchEvent {id} '<json>' {resume}");
     }
     let entries = cli_flag_entries(input, true, CliFlagConfig::plain(flag_case));
-    let words: Vec<String> = [program.to_owned(), "_watch".to_owned(), id.to_owned()]
+    let words: Vec<String> = [program.to_owned(), "watchEvent".to_owned(), id.to_owned()]
         .into_iter()
         .chain(
             entries
@@ -2424,7 +2426,7 @@ fn usage(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'_>)
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} _call {id} '<json>'");
+        return format!("{program} callCapability {id} '<json>'");
     }
     let words: Vec<String> = std::iter::once(program.to_owned())
         .chain(id.split('.').map(str::to_owned))
@@ -2442,9 +2444,9 @@ fn event_usage(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCa
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} _watch {id} '<json>' {resume}");
+        return format!("{program} watchEvent {id} '<json>' {resume}");
     }
-    let words: Vec<String> = [program.to_owned(), "_watch".to_owned(), id.to_owned()]
+    let words: Vec<String> = [program.to_owned(), "watchEvent".to_owned(), id.to_owned()]
         .into_iter()
         .chain(
             input

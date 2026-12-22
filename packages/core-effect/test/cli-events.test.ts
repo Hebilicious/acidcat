@@ -21,14 +21,14 @@ const occurrences = (stdout: string) =>
 
 describe("the command line of an application with events", { concurrency: true }, () => {
   test("--cursor and --max-age-ms reach the provider, and with neither the provider gets no resume", async (t) => {
-    const [flags, none] = await Promise.all([cli(t, "_watch", "feed.resumed", "--cursor", "abc", "--max-age-ms", "50"), cli(t, "_watch", "feed.resumed")]);
+    const [flags, none] = await Promise.all([cli(t, "watchEvent", "feed.resumed", "--cursor", "abc", "--max-age-ms", "50"), cli(t, "watchEvent", "feed.resumed")]);
     assert.equal(flags.code, 0, flags.stderr);
     assert.deepEqual(occurrences(flags.stdout)[0]?.data, { cursor: "abc", maxAgeMs: 50 });
     assert.deepEqual(occurrences(none.stdout)[0]?.data, {});
   });
 
   test("a negative --max-age-ms exits with 3 and writes invalid-input to standard error", async (t) => {
-    const negative = await cli(t, "_watch", "feed.resumed", "--max-age-ms", "-1");
+    const negative = await cli(t, "watchEvent", "feed.resumed", "--max-age-ms", "-1");
     assert.equal(negative.code, 3);
     assert.equal(negative.stdout, "");
     assert.deepEqual(JSON.parse(negative.stderr), { kind: "invalid-input", message: "--max-age-ms must not be negative." });
@@ -38,10 +38,10 @@ describe("the command line of an application with events", { concurrency: true }
     const reserved = bundledProgram("test/events-cli-reserved.ts");
     await Promise.all(
       ["cursor", "max-age-ms"].map(async (name) => {
-        const started = await run(t, reserved, name, "_list");
+        const started = await run(t, reserved, name, "listCatalog");
         assert.equal(started.code, 5);
         assert.equal(started.stdout, "");
-        assert.equal(started.stderr, `The input of the event reserved.changed has a property ${name}, which is a flag of _watch.\n`);
+        assert.equal(started.stderr, `The input of the event reserved.changed has a property ${name}, which is a flag of watchEvent.\n`);
       }),
     );
   });

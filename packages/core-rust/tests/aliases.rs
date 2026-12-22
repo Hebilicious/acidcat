@@ -89,7 +89,7 @@ fn the_help_lists_the_aliases() {
 fn an_unknown_flag_before_a_value_has_exit_code_3_and_names_the_flag_through_watch_and_through_an_alias_of_an_event()
  {
     for args in [
-        &["_watch", "fixture.ticks", "--count", "1", "--nope", "x"][..],
+        &["watchEvent", "fixture.ticks", "--count", "1", "--nope", "x"][..],
         &["ticks", "--nope", "x"],
     ] {
         let output = Command::new(fixture())
@@ -127,7 +127,7 @@ async fn the_command_line_stops_when_it_starts_if_an_alias_breaks_a_rule() {
         run(
             &probe_with(settings, vec![ping()], vec![readings()]),
             CliOptions::new("probe", "0.0.0"),
-            &["_list"],
+            &["listCatalog"],
         )
         .await
     };
@@ -318,7 +318,7 @@ async fn flag_case_exact_and_kebab_modes_and_startup_validation() {
         .capability(colliding)
         .build()
         .unwrap();
-    let err = run(&bad_app, CliOptions::new("bad", "1.0.0"), &["_list"])
+    let err = run(&bad_app, CliOptions::new("bad", "1.0.0"), &["listCatalog"])
         .await
         .unwrap_err();
     assert!(err.contains("both give the CLI flag --max-age"), "{err}");
@@ -346,9 +346,13 @@ async fn flag_case_exact_and_kebab_modes_and_startup_validation() {
             .capability(reserved)
             .build()
             .unwrap();
-        let err = run(&reserved_app, CliOptions::new("bad", "1.0.0"), &["_list"])
-            .await
-            .unwrap_err();
+        let err = run(
+            &reserved_app,
+            CliOptions::new("bad", "1.0.0"),
+            &["listCatalog"],
+        )
+        .await
+        .unwrap_err();
         assert!(
             err.contains("gives the CLI flag --help, which is a reserved flag")
                 && err.contains("gives the CLI flag --version, which is a reserved flag"),
@@ -431,7 +435,7 @@ async fn shared_failure_tag_formatters_and_startup_validation() {
     let err = run(
         &app,
         CliOptions::new("probe", "1.0.0").output(dup),
-        &["_list"],
+        &["listCatalog"],
     )
     .await
     .unwrap_err();
@@ -447,7 +451,7 @@ async fn shared_failure_tag_formatters_and_startup_validation() {
     let err = run(
         &app,
         CliOptions::new("probe", "1.0.0").output(unknown),
-        &["_list"],
+        &["listCatalog"],
     )
     .await
     .unwrap_err();
@@ -500,7 +504,7 @@ async fn flag_set_startup_rejects_unknown_event_and_output_flag_collisions() {
         if let Some(output) = output {
             opts = opts.output(output);
         }
-        run(&app, opts, &["_list"]).await.unwrap_err()
+        run(&app, opts, &["listCatalog"]).await.unwrap_err()
     };
     assert!(
         start(None, json!({ "probe.missing": { "webhook": {} } }), None)

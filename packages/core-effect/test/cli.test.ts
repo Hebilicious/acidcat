@@ -39,7 +39,7 @@ describe("the command line of an application", () => {
   test("a repeated flag with a $ref enum item parses its value and shows the enum in usage", async (t) => {
     const [parsed, list] = await Promise.all([
       cliWithRepeated(t, "probe", "plan", "--days", "mon"),
-      cliWithRepeated(t, "_list"),
+      cliWithRepeated(t, "listCatalog"),
     ]);
     assert.deepEqual(JSON.parse(parsed.stdout), { days: ["mon"] });
     assert.match(list.stdout, /"usage":"probe probe plan --days <mon\|tue>\.\.\. \[--hours <integer>\.\.\.\]"/);
@@ -47,8 +47,8 @@ describe("the command line of an application", () => {
 
   test("a flag of the application decides the services of the capabilities, and the commands keep their exit codes", async (t) => {
     const [on, off, echo, unknown, missing] = await Promise.all([
-      cliWithFlag(t, "_list"),
-      cliWithFlag(t, "--switch", "false", "_list"),
+      cliWithFlag(t, "listCatalog"),
+      cliWithFlag(t, "--switch", "false", "listCatalog"),
       cliWithFlag(t, "--switch", "false", "fixture", "echo", "--text", "hi"),
       cliWithFlag(t, "--switch", "false", "nope"),
       cliWithFlag(t, "--switch", "false", "fixture", "echo"),
@@ -58,10 +58,10 @@ describe("the command line of an application", () => {
     assert.deepEqual([echo.code, unknown.code, missing.code], [0, 2, 3]);
   });
 
-  test("_call with input that is not JSON gives unavailable before invalid-input", async (t) => {
+  test("callCapability with input that is not JSON gives unavailable before invalid-input", async (t) => {
     const [unavailable, invalid] = await Promise.all([
-      cliWithFlag(t, "--switch", "false", "_call", "fixture.toggle", "{bad"),
-      cliWithFlag(t, "_call", "fixture.echo", "{bad"),
+      cliWithFlag(t, "--switch", "false", "callCapability", "fixture.toggle", "{bad"),
+      cliWithFlag(t, "callCapability", "fixture.echo", "{bad"),
     ]);
     assert.deepEqual([unavailable.code, invalid.code], [4, 3]);
   });
@@ -272,13 +272,13 @@ test("the path of a capability must not be the start of the path of another capa
   assert.doesNotThrow(() => Cli.command(appOf("aircon.status.get", "aircon.statusbar.get", "aircon.power.set"), options));
 });
 
-test("root --help hides _watch when the target has no events, while _watch of an unknown event still exits with 2", async () => {
+test("root --help hides watchEvent when the target has no events, while watchEvent of an unknown event still exits with 2", async () => {
   const ping = Capability.make({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => Effect.succeed(null) });
   const app = App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [ping] });
   const help = await Effect.runPromise(runInProcess(app, "--help"));
   assert.equal(help.code, 0);
-  assert.doesNotMatch(help.stdout, /\bwatch\b/);
-  const unknown = await Effect.runPromise(runInProcess(app, "_watch", "probe.missing"));
+  assert.doesNotMatch(help.stdout, /\bwatchEvent\b/);
+  const unknown = await Effect.runPromise(runInProcess(app, "watchEvent", "probe.missing"));
   assert.equal(unknown.code, 2);
 });
 

@@ -33,7 +33,7 @@ const USAGES: { readonly [id: string]: string } = {
   "fixture.hold": "fixture hold --key <string> [--marker <string>]",
   "fixture.note": "fixture note --text <string> [--loud]",
   "fixture.pages": "fixture pages --count <integer> [--cursor <string>] [--limit <integer>] [--where <filter>...]",
-  "fixture.raw": "_call fixture.raw '<json>'",
+  "fixture.raw": "callCapability fixture.raw '<json>'",
   "fixture.read": "fixture read --text <document> [--data <json>]",
   "fixture.refuse": "fixture refuse",
   "fixture.release": "fixture release --key <string>",
@@ -46,11 +46,11 @@ const USAGES: { readonly [id: string]: string } = {
 };
 
 const EVENT_USAGES: { readonly [id: string]: string } = {
-  "fixture.broken": "_watch fixture.broken [--cursor <string>] [--max-age-ms <integer>]",
-  "fixture.echoes": "_watch fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]",
-  "fixture.guarded": "_watch fixture.guarded --kind <unauthenticated|forbidden|rate-limited> [--retry-after-seconds <integer>] [--cursor <string>] [--max-age-ms <integer>]",
-  "fixture.ticks": "_watch fixture.ticks --count <integer> [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]",
-  "fixture.watch": "_watch fixture.watch --key <string> [--marker <string>] [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.broken": "watchEvent fixture.broken [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.echoes": "watchEvent fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.guarded": "watchEvent fixture.guarded --kind <unauthenticated|forbidden|rate-limited> [--retry-after-seconds <integer>] [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.ticks": "watchEvent fixture.ticks --count <integer> [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.watch": "watchEvent fixture.watch --key <string> [--marker <string>] [--cursor <string>] [--max-age-ms <integer>]",
 };
 
 const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
@@ -107,7 +107,7 @@ const isEntry = (value: unknown): value is Entry => isObject(value) && typeof va
 
 function entriesOf(stdout: string): readonly Entry[] {
   const list = parseJson(stdout);
-  if (!isArrayOf(list, isEntry)) throw new Error(`_list must give a list of objects with an id, got ${JSON.stringify(list)}`);
+  if (!isArrayOf(list, isEntry)) throw new Error(`listCatalog must give a list of objects with an id, got ${JSON.stringify(list)}`);
   return list;
 }
 
@@ -233,7 +233,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
   const checks = new Checks("cli", options.deadline, options.signal);
   const sessions = new Sessions();
   const { call, watch, callStdin } = runners(command, sessions);
-  const listing = start(command, ["_list"], orStop(AbortSignal.timeout(options.deadline), options.signal)).run.then((result) => entriesOf(result.stdout));
+  const listing = start(command, ["listCatalog"], orStop(AbortSignal.timeout(options.deadline), options.signal)).run.then((result) => entriesOf(result.stdout));
   listing.catch(() => undefined);
   const listed: Listed = (signal) => abortable(listing, signal);
 
@@ -244,24 +244,24 @@ export async function checkCli(command: readonly string[], options: { readonly d
       expectEqual(parseJson(result.stdout), { text: "hello" }, "standard output");
     });
     check("a value of a capability with no output schema writes nothing, with exit code 0", `${RULE}#outcomes`, async (signal) => {
-      const calls = [["fixture", "release", "--key", "no-output"], ["_call", "fixture.release", '{"key":"no-output"}'], ["release", "--key", "no-output"]];
+      const calls = [["fixture", "release", "--key", "no-output"], ["callCapability", "fixture.release", '{"key":"no-output"}'], ["release", "--key", "no-output"]];
       for (const result of await Promise.all(calls.map((args) => call(signal, ...args)))) {
         expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
         expectEqual(result.stdout, "", "standard output");
       }
     });
-    check("_list gives the named projections and ordered preferences", VIEWS, async (signal) => {
+    check("listCatalog gives the named projections and ordered preferences", VIEWS, async (signal) => {
       const format = (await listed(signal)).find(({ id }) => id === "fixture.format");
       expectEqual(format?.views, fixture.capabilities["fixture.format"]?.views, "views");
       expectEqual(format?.preferredViews, ["source", "quoted"], "preference order");
     });
-    check("the first available view writes source verbatim through the command, alias and _call", VIEWS, async (signal) => {
+    check("the first available view writes source verbatim through the command, alias and callCapability", VIEWS, async (signal) => {
       const input = "\t" + DOCUMENT + "\n\n";
       const source = "  " + DOCUMENT + "\n\n";
       const calls = [
         callStdin(signal, Buffer.from(input), "format", "-"),
         call(signal, "fixture", "format", "--text", input),
-        call(signal, "_call", "fixture.format", JSON.stringify({ text: input })),
+        call(signal, "callCapability", "fixture.format", JSON.stringify({ text: input })),
         call(signal, "format", ""),
       ];
       for (const [index, result] of (await Promise.all(calls)).entries()) {
@@ -274,7 +274,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const cases = [
         { args: ["format", "\t", "--path", "file"], expected: { changed: ["file"] } },
         { args: ["fixture", "format", "--text", "a", "--check"], expected: { changed: [] } },
-        { args: ["_call", "fixture.format", JSON.stringify({ text: "\t" }), "--json"], expected: { changed: ["-"], text: "  " } },
+        { args: ["callCapability", "fixture.format", JSON.stringify({ text: "\t" }), "--json"], expected: { changed: ["-"], text: "  " } },
         { args: ["format", "a", "--view", "quoted"], expected: "a" },
         { args: ["fixture", "format", "--text", "\t", "--view", "paths"], expected: ["-"] },
       ];
@@ -283,7 +283,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
         expectEqual(result.code, 0, result.stderr);
         expectEqual(parseJson(result.stdout), expected, args.join(" "));
       }));
-      const first = await call(signal, "_call", "fixture.format", JSON.stringify({ text: "\t", path: "file" }), "--view", "first");
+      const first = await call(signal, "callCapability", "fixture.format", JSON.stringify({ text: "\t", path: "file" }), "--view", "first");
       expectEqual(first.code, 0, first.stderr);
       expectEqual(first.stdout, "file", "array element");
     });
@@ -306,7 +306,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
         ["fixture", "format", "--text", "text", "--view", "unknown"],
         ["format", "text", "--view"],
         ["format", "text", "--json", "--view", "source"],
-        ["_call", "fixture.format", '{"text":false}'],
+        ["callCapability", "fixture.format", '{"text":false}'],
       ];
       await Promise.all(invalid.map(async (args) => {
         const result = await call(signal, ...args);
@@ -319,25 +319,25 @@ export async function checkCli(command: readonly string[], options: { readonly d
       expectEqual(failure.stdout, "", "standard output");
       expectEqual(memberOf(parseJson(failure.stderr), "_tag"), "Refused", "declared failure");
     });
-    check("a document is written as it is, with exit code 0, through its command, an alias and _call", DOCUMENTS, async (signal) => {
-      const calls = [DOCUMENT, ""].flatMap((text) => [["fixture", "document", "--text", text], ["_call", "fixture.document", JSON.stringify({ text })], ["page", text]].map((args) => ({ text, args })));
+    check("a document is written as it is, with exit code 0, through its command, an alias and callCapability", DOCUMENTS, async (signal) => {
+      const calls = [DOCUMENT, ""].flatMap((text) => [["fixture", "document", "--text", text], ["callCapability", "fixture.document", JSON.stringify({ text })], ["page", text]].map((args) => ({ text, args })));
       for (const { text, result } of await Promise.all(calls.map(async ({ text, args }) => ({ text, result: await call(signal, ...args) })))) {
         expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
         expectEqual(result.stdout, text, "standard output");
       }
     });
-    check("_list gives the media type of a capability whose output schema is a document, and only of it", DOCUMENTS, async (signal) => {
+    check("listCatalog gives the media type of a capability whose output schema is a document, and only of it", DOCUMENTS, async (signal) => {
       for (const { id, mediaType } of await listed(signal)) expectEqual(mediaType, id === "fixture.document" ? "text/plain" : undefined, `the media type of ${id}`);
     });
-    check("a page output writes one value with the items of every page, through its command, an alias and _call", PAGES, async (signal) => {
+    check("a page output writes one value with the items of every page, through its command, an alias and callCapability", PAGES, async (signal) => {
       const every = { items: pageItems(1, 25), nextCursor: null };
       const calls: readonly (readonly [readonly string[], unknown])[] = [
         [["fixture", "pages", "--count", "25"], every],
         [["pages", "--count", "25"], every],
-        [["_call", "fixture.pages", '{"count":25}'], every],
+        [["callCapability", "fixture.pages", '{"count":25}'], every],
         [["fixture", "pages", "--count", "25", "--limit", "7"], { items: pageItems(1, 7), nextCursor: "7" }],
         [["pages", "--count", "25", "--limit", "13"], { items: pageItems(1, 13), nextCursor: "13" }],
-        [["_call", "fixture.pages", '{"count":25,"limit":13}'], { items: pageItems(1, 13), nextCursor: "13" }],
+        [["callCapability", "fixture.pages", '{"count":25,"limit":13}'], { items: pageItems(1, 13), nextCursor: "13" }],
         [["fixture", "pages", "--count", "25", "--cursor", "20"], { items: pageItems(21, 25), nextCursor: null }],
       ];
       await Promise.all(
@@ -348,7 +348,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
         }),
       );
     });
-    check("each value of --where gives a filter, and the filters go with each page, through its command, an alias and _call", FILTERS, async (signal) => {
+    check("each value of --where gives a filter, and the filters go with each page, through its command, an alias and callCapability", FILTERS, async (signal) => {
       const calls: readonly (readonly [readonly string[], readonly { readonly n: number }[]])[] = [
         [["fixture", "pages", "--count", "25", "--where", "parity=even"], pageItems(1, 25, isEven)],
         [["fixture", "pages", "--count", "25", "--where=parity!=even"], pageItems(1, 25, (n) => !isEven(n))],
@@ -364,7 +364,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
         [["fixture", "pages", "--count", "25", "--where", JSON.stringify(NULL_NOTE_FILTER)], pageItems(1, 25, (n) => !isFour(n))],
         [["fixture", "pages", "--count", "25", "--where", JSON.stringify(NON_NULL_NOTE_FILTER)], pageItems(1, 25, isFour)],
         [["fixture", "pages", "--count", "25", "--where", JSON.stringify(EVEN_FILTER)], pageItems(1, 25, isEven)],
-        [["_call", "fixture.pages", JSON.stringify({ count: 25, where: EVEN_FILTER })], pageItems(1, 25, isEven)],
+        [["callCapability", "fixture.pages", JSON.stringify({ count: 25, where: EVEN_FILTER })], pageItems(1, 25, isEven)],
       ];
       await Promise.all(
         calls.map(async ([args, items]) => {
@@ -421,7 +421,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
     });
     check("a verdict sets the exit code and keeps the complete report on stdout", `${RULE}#outcomes`, async (signal) => {
       for (const { report, negative } of checkCases) {
-        const args = [["check", report.path], ["fixture", "check", "--path", report.path], ["_call", "fixture.check", JSON.stringify({ path: report.path })]];
+        const args = [["check", report.path], ["fixture", "check", "--path", report.path], ["callCapability", "fixture.check", JSON.stringify({ path: report.path })]];
         for (const result of await Promise.all(args.map((argv) => call(signal, ...argv)))) {
           expectEqual(result.code, negative ? 1 : 0, "verdict exit code");
           expectEqual(parseJson(result.stdout), report, "report");
@@ -495,16 +495,16 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ["the first word of two-word aliases alone, with no one-word alias, has exit code 2", ["shout"], 2],
       ["an unknown second word after the first word of two-word aliases has exit code 2", ["shout", "nope"], 2],
       ["an unknown second word after a one-word alias with two-word aliases has exit code 2", ["notes", "nope"], 2],
-      ["a capability outside the target has exit code 2", ["_call", "fixture.hidden"], 2],
-      ["a capability outside the target with input that is not JSON has exit code 2", ["_call", "fixture.hidden", "{bad"], 2],
+      ["a capability outside the target has exit code 2", ["callCapability", "fixture.hidden"], 2],
+      ["a capability outside the target with input that is not JSON has exit code 2", ["callCapability", "fixture.hidden", "{bad"], 2],
       ["a missing required flag has exit code 3", ["fixture", "echo"], 3],
       ["an unknown flag has exit code 3", ["fixture", "echo", "--text", "hello", "--nope", "x"], 3],
       ["a flag that takes a value, with no argument after it, has exit code 3", ["fixture", "echo", "--text"], 3],
       ["a flag that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--ratio", "soon"], 3],
       ["an item of a repeated flag that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--steps", "1", "--steps", "soon"], 3],
       ["an item of a repeated flag as JSON text that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--steps", '[1,"soon"]'], 3],
-      ["invalid input through _call has exit code 3", ["_call", "fixture.echo", '{"text":1}'], 3],
-      ["invalid input of a capability whose output schema is a document has exit code 3", ["_call", "fixture.document", '{"text":1}'], 3],
+      ["invalid input through callCapability has exit code 3", ["callCapability", "fixture.echo", '{"text":1}'], 3],
+      ["invalid input of a capability whose output schema is a document has exit code 3", ["callCapability", "fixture.document", '{"text":1}'], 3],
       ["a limit of a page output that the provider does not accept has exit code 3", ["fixture", "pages", "--count", "25", "--limit", "0"], 3],
     ] as const) {
       check(name, `${RULE}#outcomes`, async (signal) => {
@@ -569,17 +569,17 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const callMarker = join(directory, "call");
       const watchMarker = join(directory, "watch");
       try {
-        await expectUsageError(call(signal, "_call", "fixture.hold", JSON.stringify({ key: 123, marker: callMarker })), 3);
+        await expectUsageError(call(signal, "callCapability", "fixture.hold", JSON.stringify({ key: 123, marker: callMarker })), 3);
         expect(!existsSync(callMarker), "fixture.hold must not write its marker file when input is invalid");
-        await expectUsageError(watch(signal, "_watch", "fixture.watch", JSON.stringify({ key: 123, marker: watchMarker })), 3);
+        await expectUsageError(watch(signal, "watchEvent", "fixture.watch", JSON.stringify({ key: 123, marker: watchMarker })), 3);
         expect(!existsSync(watchMarker), "fixture.watch must not write its marker file when input is invalid");
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
     });
     check("a capability or event without an input schema rejects a non-object JSON input", "spec/catalog.md#capabilities", async (signal) => {
-      await expectUsageError(call(signal, "_call", "fixture.crash", "[]"), 3);
-      await expectUsageError(watch(signal, "_watch", "fixture.broken", "[]"), 3);
+      await expectUsageError(call(signal, "callCapability", "fixture.crash", "[]"), 3);
+      await expectUsageError(watch(signal, "watchEvent", "fixture.broken", "[]"), 3);
     });
     check("a flag takes the next argument as its value, also when it starts with -", `${RULE}#commands`, async (signal) => {
       const result = await call(signal, "fixture", "echo", "--text", "-x");
@@ -591,12 +591,12 @@ export async function checkCli(command: readonly string[], options: { readonly d
       expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
       expectEqual(parseJson(result.stdout), { text: "hello" }, "standard output");
     });
-    check("_call gives the value of a capability", `${RULE}#commands`, async (signal) => {
-      const result = await call(signal, "_call", "fixture.echo", '{"text":"hello"}');
+    check("callCapability gives the value of a capability", `${RULE}#commands`, async (signal) => {
+      const result = await call(signal, "callCapability", "fixture.echo", '{"text":"hello"}');
       expectEqual(result.code, 0, "exit code");
       expectEqual(parseJson(result.stdout), { text: "hello" }, "standard output");
     });
-    check("_list gives the capabilities of the target, then its events", `${RULE}#commands`, async (signal) => {
+    check("listCatalog gives the capabilities of the target, then its events", `${RULE}#commands`, async (signal) => {
       const entries = await listed(signal);
       const ids = (kind: string) => entries.filter((entry) => entry.kind === kind).map((entry) => entry.id);
       expectEqual(sorted(ids("capability")), idsOf("cli"), "the ids of the items with kind: capability");
@@ -605,7 +605,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const firstEvent = entries.findIndex((entry) => entry.kind === "event");
       expect(firstEvent === -1 || entries.slice(firstEvent).every((entry) => entry.kind === "event"), "the events must come after the capabilities");
     });
-    check("_list gives the usage of each capability and each event, with its flags", `${RULE}#commands`, async (signal) => {
+    check("listCatalog gives the usage of each capability and each event, with its flags", `${RULE}#commands`, async (signal) => {
       const entries = await listed(signal);
       for (const { id, kind, usage } of entries) {
         expect(typeof usage === "string", `${id} must have a usage`);
@@ -670,12 +670,12 @@ function checkStandardInput(check: Define, command: readonly string[], sessions:
   check("a command with no value - does not wait for standard input", STANDARD_INPUT, async (signal) => {
     expectOutput(await run(signal, "open", "fixture", "echo", "--text", "hi"), { text: "hi" }, "fixture echo --text hi with standard input open");
   });
-  check("the input - of _call and of an alias that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
-    const pairs = await Promise.all([["_call", "fixture.raw"], ["raw"], ["notes"]].map(async (args) => ({ args, runs: await Promise.all([run(signal, bytes(json), ...args, "-"), run(signal, "empty", ...args, json)]) })));
+  check("the input - of callCapability and of an alias that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
+    const pairs = await Promise.all([["callCapability", "fixture.raw"], ["raw"], ["notes"]].map(async (args) => ({ args, runs: await Promise.all([run(signal, bytes(json), ...args, "-"), run(signal, "empty", ...args, json)]) })));
     for (const { args, runs: [result, inline] } of pairs) expectSame(result, inline, `${args.join(" ")} -`);
   });
-  check("the input - of _watch and of an alias of an event that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
-    for (const args of [["_watch", "fixture.echoes"], ["echoes"]]) {
+  check("the input - of watchEvent and of an alias of an event that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
+    for (const args of [["watchEvent", "fixture.echoes"], ["echoes"]]) {
       const result = await watch(signal, bytes(json), ...args, "-");
       expectEqual(result.code, 0, `exit code of ${args.join(" ")} -, with standard error ${JSON.stringify(result.stderr)}`);
       expectEqual(occurrencesIn(result.stdout, "fixture.echoes").map((occurrence) => occurrence.data), [JSON.parse(json)], `the data of the occurrences of ${args.join(" ")} -`);
@@ -683,13 +683,13 @@ function checkStandardInput(check: Define, command: readonly string[], sessions:
   });
   check("a command line with an error beside the value - has the outcome of a valid value in place of -, and does not wait for standard input", STANDARD_INPUT, async (signal) => {
     const lines = [
-      [["_call", "no.such.id"], ["-"], ["{}"], false],
+      [["callCapability", "no.such.id"], ["-"], ["{}"], false],
       [["fixture", "read", "--data"], ["-"], ["{}"], false],
       [["fixture", "read", "--bogus", "x", "--text"], ["-"], ["t"], false],
       [["fixture", "flags", "--mode", "bad", "--extra"], ["-"], ["{}"], false],
       [["read", "--data"], ["-"], ["{}"], false],
       [["raw"], ["-", "extra"], ["{}", "extra"], false],
-      [["_watch", "fixture.echoes"], ["-", "extra"], ["{}", "extra"], true],
+      [["watchEvent", "fixture.echoes"], ["-", "extra"], ["{}", "extra"], true],
       [["echoes"], ["-", "--max-age-ms", "x"], ["{}", "--max-age-ms", "x"], true],
     ] as const;
     await Promise.all(
@@ -707,7 +707,7 @@ function checkStandardInput(check: Define, command: readonly string[], sessions:
     expect(result.stderr !== "", "standard error must tell why the input is not valid");
   });
   check("standard input that is not JSON, for a value that takes JSON text, gives the outcome of the same text inline", STANDARD_INPUT, async (signal) => {
-    const lines = [["fixture", "flags", "--mode", "fast", "--extra"], ["_call", "fixture.raw"], ["raw"]];
+    const lines = [["fixture", "flags", "--mode", "fast", "--extra"], ["callCapability", "fixture.raw"], ["raw"]];
     const pairs = await Promise.all(lines.map(async (args) => ({ args, runs: await Promise.all([run(signal, bytes("not json"), ...args, "-"), run(signal, "empty", ...args, "not json")]) })));
     for (const { args, runs: [result, inline] } of pairs) expectSame(result, inline, `${args.join(" ")} - with not json`);
   });
@@ -720,7 +720,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
   const run = (signal: AbortSignal, ...args: string[]) => start(command, args, signal).run;
   const entry = (entries: readonly Entry[], id: string) => {
     const found = entries.find((each) => each.id === id);
-    if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") throw new Error(`_list must give ${id} with its usage and its description`);
+    if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") throw new Error(`listCatalog must give ${id} with its usage and its description`);
     const program = found.usage.split(" ")[0] ?? "";
     return { program, usage: found.usage, description: found.description, aliases: isArrayOf(found.aliases, (alias) => typeof alias === "string") ? found.aliases : [] };
   };
@@ -757,7 +757,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
     const entries = await listed(signal);
     const { program } = entry(entries, "fixture.echo");
     const cases: readonly (readonly [args: readonly string[], id: string, synopsis: string, flagLines: readonly string[]])[] = [
-      [["fixture", "raw", "--help"], "fixture.raw", `${program} _call fixture.raw '<json>'`, []],
+      [["fixture", "raw", "--help"], "fixture.raw", `${program} callCapability fixture.raw '<json>'`, []],
       [["fixture", "crash", "--help"], "fixture.crash", `${program} fixture crash`, []],
       [["fixture", "read", "--help"], "fixture.read", `${program} fixture read --text <document> [flags]`, ["  --text <document>", "  [--data <json>]"]],
       [["fixture", "switch", "set", "--help"], "fixture.switch.set", `${program} fixture switch set --on`, ["  --on"]],
@@ -851,33 +851,33 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
       expectHelpText(await run(signal, ...args), [`Usage: ${synopsis}`, description, pagesFlags, FILTER_LIST].join("\n\n"), args.join(" "));
     }
   });
-  check("--help after _watch and the id of an event writes the deterministic descriptive help of the event", `${RULE}#events`, async (signal) => {
+  check("--help after watchEvent and the id of an event writes the deterministic descriptive help of the event", `${RULE}#events`, async (signal) => {
     const entries = await listed(signal);
     const { program, description: ticksDesc } = entry(entries, "fixture.ticks");
     const ticksExpected = [
-      `Usage: ${program} _watch fixture.ticks --count <integer> [flags]`,
+      `Usage: ${program} watchEvent fixture.ticks --count <integer> [flags]`,
       ticksDesc,
       ["Flags:", "  --count <integer>", "  [--gap <integer>]", "  [--key <string>]", ...RESUME_FLAGS_HELP].join("\n"),
     ].join("\n\n");
-    expectHelpText(await run(signal, "_watch", "fixture.ticks", "--help"), ticksExpected, "_watch fixture.ticks --help");
-    expectHelpText(await run(signal, "_watch", "fixture.ticks", "--cursor", "--help"), ticksExpected, "_watch fixture.ticks --cursor --help");
-    expectHelpText(await run(signal, "_watch", "fixture.ticks", "--", "--help"), ticksExpected, "_watch fixture.ticks -- --help");
+    expectHelpText(await run(signal, "watchEvent", "fixture.ticks", "--help"), ticksExpected, "watchEvent fixture.ticks --help");
+    expectHelpText(await run(signal, "watchEvent", "fixture.ticks", "--cursor", "--help"), ticksExpected, "watchEvent fixture.ticks --cursor --help");
+    expectHelpText(await run(signal, "watchEvent", "fixture.ticks", "--", "--help"), ticksExpected, "watchEvent fixture.ticks -- --help");
 
     const { description: echoesDesc } = entry(entries, "fixture.echoes");
     const echoesExpected = [
-      `Usage: ${program} _watch fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]`,
+      `Usage: ${program} watchEvent fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]`,
       echoesDesc,
       ["Flags:", ...RESUME_FLAGS_HELP].join("\n"),
     ].join("\n\n");
-    expectHelpText(await run(signal, "_watch", "fixture.echoes", "--help"), echoesExpected, "_watch fixture.echoes --help");
+    expectHelpText(await run(signal, "watchEvent", "fixture.echoes", "--help"), echoesExpected, "watchEvent fixture.echoes --help");
 
     const { description: brokenDesc } = entry(entries, "fixture.broken");
     const brokenExpected = [
-      `Usage: ${program} _watch fixture.broken [flags]`,
+      `Usage: ${program} watchEvent fixture.broken [flags]`,
       brokenDesc,
       ["Flags:", ...RESUME_FLAGS_HELP].join("\n"),
     ].join("\n\n");
-    expectHelpText(await run(signal, "_watch", "fixture.broken", "--help"), brokenExpected, "_watch fixture.broken --help");
+    expectHelpText(await run(signal, "watchEvent", "fixture.broken", "--help"), brokenExpected, "watchEvent fixture.broken --help");
   });
   check("--help after a shared prefix writes its command list to standard output", `${RULE}#commands`, async (signal) => {
     const entries = await listed(signal);
@@ -1033,7 +1033,15 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed,
     expect(result.stdout.trim() !== "", "standard output must have the help");
     expect(!result.stdout.trimStart().startsWith("{"), `standard output must be the help, not the output of the default alias, got ${JSON.stringify(result.stdout)}`);
   });
-  check("an alias whose name is a word of a generic command without its _ calls its capability", ALIASES, async (signal) => {
+  check("root --help lists the generic commands in a section of their own", `${RULE}#commands`, async (signal) => {
+    const lines = (await helpRun(signal, "--help")).stdout.split("\n");
+    const title = lines.indexOf("Generic commands:");
+    expect(title !== -1, `standard output must have the line "Generic commands:", got ${JSON.stringify(lines)}`);
+    const end = lines.indexOf("", title);
+    const names = lines.slice(title + 1, end === -1 ? undefined : end).map((line) => line.trim().split(" ")[0]);
+    expectEqual(names, ["callCapability", "listCatalog", "watchEvent"], "the first word of each line of the section");
+  });
+  check("an alias with the name list calls its capability", ALIASES, async (signal) => {
     expectOutput(await run(signal, "list", "--count", "3"), { items: pageItems(1, 3), nextCursor: null });
   });
   for (const [name, args, code, isWatch] of [
@@ -1063,7 +1071,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed,
       await expectUsageError(run(signal, ...args), 3);
     });
   }
-  check("_list gives the usage of the aliases of each capability", ALIASES, async (signal) => {
+  check("listCatalog gives the usage of the aliases of each capability", ALIASES, async (signal) => {
     const entries = await listed(signal);
     for (const { id, kind, aliases } of entries) {
       const expected = kind === "capability" ? ALIAS_USAGES[id] : EVENT_ALIAS_USAGES[id];
@@ -1092,7 +1100,7 @@ function checkFlagSets(check: Define, command: readonly string[], listed: Listed
     const entries = await listed(signal);
     const found = entries.find((each) => each.id === "fixture.flagsets");
     if (found === undefined || typeof found.usage !== "string" || typeof found.description !== "string") {
-      throw new Error("_list must give fixture.flagsets with its usage and its description");
+      throw new Error("listCatalog must give fixture.flagsets with its usage and its description");
     }
     const program = found.usage.split(" ")[0] ?? "";
     const topFlags = [
@@ -1150,8 +1158,8 @@ function checkFlagSets(check: Define, command: readonly string[], listed: Listed
       run(signal, "flagsets", "--endpoint", "tcp://b", "--webhook-cert", "c.pem", "--webhook-key", "k.pem", "--webhook-tags", '["x","y"]'),
       run(signal, "flagsets-fixed"),
       callStdin(signal, bytes("pem-data"), "fixture", "flagsets", "--endpoint", "tcp://a", "--webhook-cert", "-", "--webhook-key", "k.pem"),
-      run(signal, "_call", "fixture.flagsets", nestedJson),
-      callStdin(signal, bytes(nestedJson), "_call", "fixture.flagsets", "-"),
+      run(signal, "callCapability", "fixture.flagsets", nestedJson),
+      callStdin(signal, bytes(nestedJson), "callCapability", "fixture.flagsets", "-"),
     ]);
     expectOutput(primaryOnly, { endpoint: { address: "tcp://a" } }, "primary flag only with optional webhook omitted");
     expectOutput(emptyPrimary, { endpoint: { address: "" } }, "falsy empty primary string");
@@ -1212,8 +1220,8 @@ function checkFlagSets(check: Define, command: readonly string[], listed: Listed
 
 function checkWatch(check: Define, command: readonly string[], sessions: Sessions): void {
   const { watch: run } = runners(command, sessions);
-  check("_watch writes each occurrence as one line of JSON, and exits with 0 when the subscription is complete", EVENTS, async (signal) => {
-    const result = await run(signal, "_watch", "fixture.ticks", "--count", "2");
+  check("watchEvent writes each occurrence as one line of JSON, and exits with 0 when the subscription is complete", EVENTS, async (signal) => {
+    const result = await run(signal, "watchEvent", "fixture.ticks", "--count", "2");
     expectEqual(result.code, 0, "exit code");
     expectEqual(
       occurrencesIn(result.stdout, "fixture.ticks").map((occurrence) => occurrence.data),
@@ -1222,8 +1230,8 @@ function checkWatch(check: Define, command: readonly string[], sessions: Session
     );
     expectEqual(result.stderr, "", "standard error");
   });
-  check("_watch with --cursor starts after the cursor, and takes a flag value that starts with - in the form --name=value", EVENTS, async (signal) => {
-    const result = await run(signal, "_watch", "fixture.ticks", "--count", "3", "--cursor", "1", "--max-age-ms", "60000", "--key=--cursor");
+  check("watchEvent with --cursor starts after the cursor, and takes a flag value that starts with - in the form --name=value", EVENTS, async (signal) => {
+    const result = await run(signal, "watchEvent", "fixture.ticks", "--count", "3", "--cursor", "1", "--max-age-ms", "60000", "--key=--cursor");
     expectEqual(result.code, 0, "exit code");
     expectEqual(
       occurrencesIn(result.stdout, "fixture.ticks").map((occurrence) => [occurrence.data, occurrence.cursor]),
@@ -1231,8 +1239,8 @@ function checkWatch(check: Define, command: readonly string[], sessions: Session
       "the data and the cursor of the occurrences",
     );
   });
-  check("_watch writes an occurrence after a gap with truncated: true", EVENTS, async (signal) => {
-    const result = await run(signal, "_watch", "fixture.ticks", "--count", "3", "--gap", "2");
+  check("watchEvent writes an occurrence after a gap with truncated: true", EVENTS, async (signal) => {
+    const result = await run(signal, "watchEvent", "fixture.ticks", "--count", "3", "--gap", "2");
     expectEqual(result.code, 0, "exit code");
     expectEqual(
       occurrencesIn(result.stdout, "fixture.ticks").map((occurrence) => [occurrence.data, occurrence.truncated ?? null]),
@@ -1240,8 +1248,8 @@ function checkWatch(check: Define, command: readonly string[], sessions: Session
       "the data and truncated of the occurrences",
     );
   });
-  check("_watch writes internal to standard error with exit code 5 after a defect", EVENTS, async (signal) => {
-    const result = await run(signal, "_watch", "fixture.broken");
+  check("watchEvent writes internal to standard error with exit code 5 after a defect", EVENTS, async (signal) => {
+    const result = await run(signal, "watchEvent", "fixture.broken");
     expectEqual(result.code, 5, "exit code");
     expectEqual(occurrencesIn(result.stdout, "fixture.broken").map((occurrence) => occurrence.data), [{ n: 1 }], "the data of the occurrences");
     expect(/"kind":"internal"/.test(result.stderr), `standard error must contain the call failure internal, got ${JSON.stringify(result.stderr)}`);
@@ -1251,31 +1259,31 @@ function checkWatch(check: Define, command: readonly string[], sessions: Session
     ["forbidden", 7],
     ["rate-limited", 8],
   ] as const) {
-    check(`_watch failing before start with ${kind} writes ${kind} to standard error with exit code ${code}`, EVENTS, async (signal) => {
-      const result = await run(signal, "_watch", "fixture.guarded", "--kind", kind);
+    check(`watchEvent failing before start with ${kind} writes ${kind} to standard error with exit code ${code}`, EVENTS, async (signal) => {
+      const result = await run(signal, "watchEvent", "fixture.guarded", "--kind", kind);
       expectEqual(result.code, code, "exit code");
       expectEqual(result.stdout, "", "standard output");
       expectEqual(memberOf(parseJson(result.stderr), "kind"), kind, "kind on standard error");
     });
   }
-  check("_watch failing before start with rate-limited and retryAfterSeconds writes retryAfterSeconds on standard error with exit code 8", EVENTS, async (signal) => {
-    const result = await run(signal, "_watch", "fixture.guarded", "--kind", "rate-limited", "--retry-after-seconds", "60");
+  check("watchEvent failing before start with rate-limited and retryAfterSeconds writes retryAfterSeconds on standard error with exit code 8", EVENTS, async (signal) => {
+    const result = await run(signal, "watchEvent", "fixture.guarded", "--kind", "rate-limited", "--retry-after-seconds", "60");
     expectEqual(result.code, 8, "exit code");
     expectEqual(result.stdout, "", "standard output");
     const parsed = parseJson(result.stderr);
     expectEqual(memberOf(parsed, "kind"), "rate-limited", "kind on standard error");
     expectEqual(memberOf(parsed, "retryAfterSeconds"), 60, "retryAfterSeconds on standard error");
   });
-  check("_watch of an event outside the target fails as unknown-capability with exit code 2, also with --help", EVENTS, async (signal) => {
-    for (const args of [["_watch", "fixture.secret"], ["_watch", "fixture.secret", "--help"]]) {
+  check("watchEvent of an event outside the target fails as unknown-capability with exit code 2, also with --help", EVENTS, async (signal) => {
+    for (const args of [["watchEvent", "fixture.secret"], ["watchEvent", "fixture.secret", "--help"]]) {
       const result = await run(signal, ...args);
       expectEqual(result.code, 2, `exit code of ${args.join(" ")}`);
       expectEqual(result.stdout, "", `standard output of ${args.join(" ")}`);
       expect(/"kind":"unknown-capability"/.test(result.stderr), `standard error of ${args.join(" ")} must contain the call failure unknown-capability, got ${JSON.stringify(result.stderr)}`);
     }
   });
-  check("_watch reads its arguments from left to right, so a flag that takes a value takes --cursor as its value", EVENTS, async (signal) => {
-    const result = await run(signal, "_watch", "fixture.ticks", "--count", "3", "--key", "--cursor", "--cursor", "1");
+  check("watchEvent reads its arguments from left to right, so a flag that takes a value takes --cursor as its value", EVENTS, async (signal) => {
+    const result = await run(signal, "watchEvent", "fixture.ticks", "--count", "3", "--key", "--cursor", "--cursor", "1");
     expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
     expectEqual(
       occurrencesIn(result.stdout, "fixture.ticks").map((occurrence) => occurrence.data),
@@ -1284,13 +1292,13 @@ function checkWatch(check: Define, command: readonly string[], sessions: Session
     );
   });
   for (const [name, args, code] of [
-    ["_watch with no event id has exit code 3", ["_watch"], 3],
-    ["_watch with invalid input has exit code 3", ["_watch", "fixture.ticks", "--count", "101"], 3],
-    ["_watch with a missing required flag has exit code 3", ["_watch", "fixture.ticks"], 3],
-    ["_watch with an unknown flag has exit code 3", ["_watch", "fixture.ticks", "--count", "1", "--nope", "x"], 3],
-    ["_watch with a -- after the value of a flag has exit code 3", ["_watch", "fixture.ticks", "--count", "1", "--key", "--cursor", "--"], 3],
-    ["_watch with a --max-age-ms that is not an integer has exit code 3", ["_watch", "fixture.ticks", "--count", "1", "--max-age-ms", "soon"], 3],
-    ["_watch with a --max-age-ms that is a fraction has exit code 3", ["_watch", "fixture.ticks", "--count", "1", "--max-age-ms", "1.5"], 3],
+    ["watchEvent with no event id has exit code 3", ["watchEvent"], 3],
+    ["watchEvent with invalid input has exit code 3", ["watchEvent", "fixture.ticks", "--count", "101"], 3],
+    ["watchEvent with a missing required flag has exit code 3", ["watchEvent", "fixture.ticks"], 3],
+    ["watchEvent with an unknown flag has exit code 3", ["watchEvent", "fixture.ticks", "--count", "1", "--nope", "x"], 3],
+    ["watchEvent with a -- after the value of a flag has exit code 3", ["watchEvent", "fixture.ticks", "--count", "1", "--key", "--cursor", "--"], 3],
+    ["watchEvent with a --max-age-ms that is not an integer has exit code 3", ["watchEvent", "fixture.ticks", "--count", "1", "--max-age-ms", "soon"], 3],
+    ["watchEvent with a --max-age-ms that is a fraction has exit code 3", ["watchEvent", "fixture.ticks", "--count", "1", "--max-age-ms", "1.5"], 3],
   ] as const) {
     check(name, EVENTS, async (signal) => {
       await expectUsageError(run(signal, ...args), code);
@@ -1303,7 +1311,7 @@ async function checkWatchInterrupt(checks: Checks, command: readonly string[], s
     const directory = await mkdtemp(join(tmpdir(), "acid-cat-conform-"));
     const marker = join(directory, "watching");
     try {
-      const { child, run: watched, interrupt } = start(command, ["_watch", "fixture.watch", "--key", "interrupt", "--marker", marker], signal, "empty", { sessions, watch: true });
+      const { child, run: watched, interrupt } = start(command, ["watchEvent", "fixture.watch", "--key", "interrupt", "--marker", marker], signal, "empty", { sessions, watch: true });
       const ended = () => child.exitCode !== null || child.signalCode !== null;
       const state = await until("the subscription writes its marker file", async () => (existsSync(marker) ? "marked" : ended() ? "ended" : "waiting"), (each) => each !== "waiting", signal);
       if (state === "marked") interrupt();

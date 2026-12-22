@@ -101,7 +101,7 @@ test("the formatter of an event with no payload schema gets an empty object, and
             return "tick!";
           }),
         ],
-        "_watch",
+        "watchEvent",
         "probe.tick",
       ),
       runHuman([App.format(level, () => "")], "probe", "level"),
@@ -218,14 +218,14 @@ test("auto gives the human form only at a terminal", async () => {
 });
 
 test("when standard output is not a terminal, the JSON form writes a value, a failure and the list on one line", async () => {
-  const [value, failure, list] = await Effect.runPromise(Effect.all([runWith(undefined, ["probe", "level"]), runWith(undefined, ["probe", "fill", "--litres", "0"]), runWith(undefined, ["_list"])]));
+  const [value, failure, list] = await Effect.runPromise(Effect.all([runWith(undefined, ["probe", "level"]), runWith(undefined, ["probe", "fill", "--litres", "0"]), runWith(undefined, ["listCatalog"])]));
   assert.deepEqual(value, { code: 0, stdout: JSON.stringify({ level: 3 }), stderr: "" });
   assert.deepEqual(failure, { code: 1, stdout: JSON.stringify({ _tag: "Empty" }), stderr: "" });
   assert.equal(list.code, 0);
   assert.equal(list.stdout, JSON.stringify(JSON.parse(list.stdout)));
 });
 
-test("the command line stops when it starts if an output flag has the name of a flag of _watch, an alias or an input", () => {
+test("the command line stops when it starts if an output flag has the name of a flag of watchEvent, an alias or an input", () => {
   const fails = (names: readonly string[], message: string) =>
     assert.throws(() => Cli.command(probe, { name: "probe", version: "0.0.0", output: { flags: [{ names, form: "json" }] } }), { message });
   fails(["--cursor"], "The output flag --cursor has the same name as the flag --cursor of watch.");

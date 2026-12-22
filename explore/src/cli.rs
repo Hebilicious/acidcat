@@ -125,7 +125,7 @@ impl CliCommand {
         let mut out = Vec::new();
         match self {
             CliCommand::List { help } => {
-                out.push("_list".into());
+                out.push("listCatalog".into());
                 if *help {
                     out.push("--help".into());
                 }
@@ -161,7 +161,7 @@ impl CliCommand {
                 out.extend(tail.iter().cloned());
             }
             CliCommand::GenericCall { id, json_arg } => {
-                out.push("_call".into());
+                out.push("callCapability".into());
                 out.push(id.clone());
                 if let Some(arg) = json_arg {
                     out.push(arg.clone());
@@ -172,7 +172,7 @@ impl CliCommand {
                 json_arg,
                 flags,
             } => {
-                out.push("_watch".into());
+                out.push("watchEvent".into());
                 out.push(id.clone());
                 if let Some(arg) = json_arg {
                     out.push(arg.clone());

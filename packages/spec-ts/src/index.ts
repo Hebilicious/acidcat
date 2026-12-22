@@ -1231,22 +1231,22 @@ function flagValue(property: JsonObject): string {
 }
 
 /**
- * The `usage` of a capability in `_list` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`, or
+ * The `usage` of a capability in `listCatalog` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`, or
  * `undefined` when the capability has no input.
  */
 export function cliUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", flagSets?: CliFlagSets): string {
-  if (input !== undefined && input.properties === undefined) return `${program} _call ${id} '<json>'`;
+  if (input !== undefined && input.properties === undefined) return `${program} callCapability ${id} '<json>'`;
   return [program, ...commandPath(id), ...(input === undefined ? [] : cliFlags(input, flagCase, flagSets))].join(" ");
 }
 
 /**
- * The `usage` of an event in `_list` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or `undefined`
+ * The `usage` of an event in `listCatalog` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or `undefined`
  * when the event has no input.
  */
 export function cliEventUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
   const resume = "[--cursor <string>] [--max-age-ms <integer>]";
-  if (input !== undefined && input.properties === undefined) return `${program} _watch ${id} '<json>' ${resume}`;
-  return [program, "_watch", id, ...(input === undefined ? [] : cliFlags(input, flagCase)), resume].join(" ");
+  if (input !== undefined && input.properties === undefined) return `${program} watchEvent ${id} '<json>' ${resume}`;
+  return [program, "watchEvent", id, ...(input === undefined ? [] : cliFlags(input, flagCase)), resume].join(" ");
 }
 
 /**
@@ -1254,7 +1254,7 @@ export function cliEventUsage(program: string, id: string, input: JsonObject | u
  * or `undefined` when the capability has no input.
  */
 export function cliSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", flagSets?: CliFlagSets): string {
-  if (input !== undefined && input.properties === undefined) return `${program} _call ${id} '<json>'`;
+  if (input !== undefined && input.properties === undefined) return `${program} callCapability ${id} '<json>'`;
   const entries = cliFlagEntries(input, { flagCase, flagSets });
   const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
   const hasOptional = entries.some((entry) => !entry.required);
@@ -1267,10 +1267,10 @@ export function cliSynopsis(program: string, id: string, input: JsonObject | und
  */
 export function cliEventSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
   const resume = "[--cursor <string>] [--max-age-ms <integer>]";
-  if (input !== undefined && input.properties === undefined) return `${program} _watch ${id} '<json>' ${resume}`;
+  if (input !== undefined && input.properties === undefined) return `${program} watchEvent ${id} '<json>' ${resume}`;
   const entries = cliFlagEntries(input, { event: true, flagCase });
   const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
-  return [program, "_watch", id, ...required, "[flags]"].join(" ");
+  return [program, "watchEvent", id, ...required, "[flags]"].join(" ");
 }
 
 function formatHelpSection(header: string, entries: readonly CliFlagEntry[]): string {
@@ -1335,7 +1335,7 @@ export function cliHelp(
 
 /**
  * The command list of a shared prefix (spec/surfaces/cli.md#commands): the usage of each capability under the prefix,
- * in the order of `capabilities`, the capabilities of `_list`. It is `undefined` when `prefix` is not a shared prefix.
+ * in the order of `capabilities`, the capabilities of `listCatalog`. It is `undefined` when `prefix` is not a shared prefix.
  */
 export function cliCommandList(prefix: readonly string[], capabilities: readonly { readonly id: string; readonly usage: string }[]): string | undefined {
   const under = capabilities.filter(({ id }) => {
@@ -1546,7 +1546,7 @@ function withoutProperties(input: JsonObject, names: readonly string[]): JsonObj
 }
 
 /**
- * The `usage` of an alias in `_list` (spec/surfaces/cli.md#aliases). `input` is the input schema of the alias, from
+ * The `usage` of an alias in `listCatalog` (spec/surfaces/cli.md#aliases). `input` is the input schema of the alias, from
  * `cliAliasInput`, or `undefined` when it has no input. The positional arguments come after the name, then the flags of
  * the other properties. The usage of an alias of an event ends with the cursor flags.
  */

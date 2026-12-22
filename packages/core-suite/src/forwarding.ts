@@ -71,9 +71,9 @@ function expectNoSecret(result: ProcessResult, what: string): void {
 
 function listEntry(stdout: string, id: string): Record<string, unknown> {
   const parsed = parseJson(stdout);
-  if (!isArrayOf(parsed, isObject)) throw new Error(`_list must write a JSON array of objects, got ${JSON.stringify(stdout)}`);
+  if (!isArrayOf(parsed, isObject)) throw new Error(`listCatalog must write a JSON array of objects, got ${JSON.stringify(stdout)}`);
   const found = parsed.find((entry) => entry.id === id);
-  if (found === undefined) throw new Error(`_list did not include ${id}`);
+  if (found === undefined) throw new Error(`listCatalog did not include ${id}`);
   return found;
 }
 
@@ -88,8 +88,8 @@ export async function checkForwarding(
     await closed.close();
     for (const args of [
       ["fixture", "echo", "--text", "hi"],
-      ["_call", "fixture.echo", '{"text":"hi"}'],
-      ["_watch", "fixture.ticks", "--count", "1"],
+      ["callCapability", "fixture.echo", '{"text":"hi"}'],
+      ["watchEvent", "fixture.ticks", "--count", "1"],
     ]) {
       const result = await runForwarded(command, closed.url, args, signal, SECRET_HEADER);
       const label = args.join(" ");
@@ -98,7 +98,7 @@ export async function checkForwarding(
       expectEqual(memberOf(parseJson(result.stderr), "kind"), "unavailable", `stderr kind of ${label}`);
       expectNoSecret(result, label);
     }
-    const list = await runForwarded(command, closed.url, ["_list"], signal, SECRET_HEADER);
+    const list = await runForwarded(command, closed.url, ["listCatalog"], signal, SECRET_HEADER);
     expectEqual(list.code, 0, "exit code of list");
     expectEqual(listEntry(list.stdout, "fixture.echo").available, false, "fixture.echo available on closed upstream");
     expectNoSecret(list, "list");
@@ -127,7 +127,7 @@ export async function checkForwarding(
           const base = `${upstream.url}${prefix}`;
           for (const args of [
             ["fixture", "echo", "--text", "hi"],
-            ["_watch", "fixture.ticks", "--count", "1"],
+            ["watchEvent", "fixture.ticks", "--count", "1"],
           ]) {
             const label = `${prefix} ${args.join(" ")}`;
             const result = await runForwarded(command, base, args, signal, SECRET_HEADER);
@@ -148,7 +148,7 @@ export async function checkForwarding(
     try {
       await Promise.all(
         ["/html", "/no-ok", "/bad-gateway", "/bad-kind", "/not-a-list", "/no-reason", "/no-id", "/not-boolean", "/reason-not-text"].map(async (prefix) => {
-          const list = await runForwarded(command, `${upstream.url}${prefix}`, ["_list"], signal, SECRET_HEADER);
+          const list = await runForwarded(command, `${upstream.url}${prefix}`, ["listCatalog"], signal, SECRET_HEADER);
           expectEqual(list.code, 0, `exit code of ${prefix} list`);
           expectEqual(listEntry(list.stdout, "fixture.echo").available, false, `fixture.echo available on ${prefix}`);
           expectNoSecret(list, `${prefix} list`);
@@ -164,7 +164,7 @@ export async function checkForwarding(
     try {
       await Promise.all(
         ["/bad-occurrence", "/no-complete", "/json-stream"].map(async (prefix) => {
-          const result = await runForwarded(command, `${upstream.url}${prefix}`, ["_watch", "fixture.ticks", "--count", "1"], signal, SECRET_HEADER);
+          const result = await runForwarded(command, `${upstream.url}${prefix}`, ["watchEvent", "fixture.ticks", "--count", "1"], signal, SECRET_HEADER);
           expectEqual(result.code, 5, `exit code of ${prefix} watch`);
           expectEqual(result.stdout, "", `stdout of ${prefix} watch`);
           expectEqual(memberOf(parseJson(result.stderr), "kind"), "internal", `stderr kind of ${prefix} watch`);
@@ -214,7 +214,7 @@ export async function checkForwarding(
       expectEqual(memberOf(parseJson(crash.stderr), "kind"), "internal", "stderr kind of fixture crash");
       expectNoSecret(crash, "fixture crash");
 
-      const list = await runForwarded(command, upstream.url, ["_list"], signal, SECRET_HEADER);
+      const list = await runForwarded(command, upstream.url, ["listCatalog"], signal, SECRET_HEADER);
       expectEqual(list.code, 0, "exit code of list");
       expectEqual(listEntry(list.stdout, "fixture.echo").available, true, "fixture.echo available");
       const toggle = listEntry(list.stdout, "fixture.toggle");
@@ -223,7 +223,7 @@ export async function checkForwarding(
       expectEqual(listEntry(list.stdout, "fixture.refuse").available, false, "unlisted fixture.refuse available");
       expectNoSecret(list, "list");
 
-      const watch = await runForwarded(command, upstream.url, ["_watch", "fixture.ticks", "--count", "1"], signal, SECRET_HEADER);
+      const watch = await runForwarded(command, upstream.url, ["watchEvent", "fixture.ticks", "--count", "1"], signal, SECRET_HEADER);
       expectEqual(watch.code, 5, "exit code of watch");
       const watchOut = parseJson(watch.stdout);
       expect(isDeepStrictEqual(watchOut, occurrence), `stdout of watch: expected ${JSON.stringify(occurrence)}, got ${JSON.stringify(watchOut)}`);
@@ -249,9 +249,9 @@ export async function checkForwarding(
   if (process.platform !== "win32") {
     await checks.run("an interrupt during forwarded list, call or watch exits with 130 and aborts the upstream request", RULE, async (signal) => {
       const cases = [
-        { args: ["_list"], isWatch: false },
+        { args: ["listCatalog"], isWatch: false },
         { args: ["fixture", "echo", "--text", "hi"], isWatch: false },
-        { args: ["_watch", "fixture.ticks", "--count", "1"], isWatch: true },
+        { args: ["watchEvent", "fixture.ticks", "--count", "1"], isWatch: true },
       ] as const;
       for (const { args, isWatch } of cases) {
         const arrived = Promise.withResolvers<void>();
@@ -303,7 +303,7 @@ export async function checkForwarding(
     });
     try {
       for (const cursor of ["a→b", "a\nb", "a\rb"]) {
-        const result = await runForwarded(command, upstream.url, ["_watch", "fixture.ticks", "--count", "1", "--cursor", cursor], signal);
+        const result = await runForwarded(command, upstream.url, ["watchEvent", "fixture.ticks", "--count", "1", "--cursor", cursor], signal);
         expectEqual(result.code, 3, `exit code for cursor ${JSON.stringify(cursor)}`);
         expectEqual(result.stdout, "", `stdout for cursor ${JSON.stringify(cursor)}`);
         expectEqual(memberOf(parseJson(result.stderr), "kind"), "invalid-input", `stderr kind for cursor ${JSON.stringify(cursor)}`);

@@ -81,7 +81,7 @@ A binary stream remote surface runs over a framed binary transport such as TCP w
 | [`go`](go.md) | Language | The methods of a session in Go | `Occurrences`, read with `Next` |
 | [`webmcp`](webmcp.md) | Protocol | WebMCP tools in a web page | None |
 | [`mcp`](mcp.md) | Protocol | An MCP server through HTTP, or through standard input and output | The MCP events extension |
-| [`cli`](cli.md) | Protocol | A command line | `_watch`, with one line of JSON for each occurrence |
+| [`cli`](cli.md) | Protocol | A command line | `watchEvent`, with one line of JSON for each occurrence |
 | [`http`](http.md) | Protocol | JSON or binary Cap'n Proto (`application/capnp`) through HTTP | Server-sent events and WebSockets |
 | [`capnp`](capnp.md) | Protocol | Cap'n Proto RPC over TLS 1.3, Unix sockets, or WebSocket binary frames | `EventSink` streams with bounded buffering |
 

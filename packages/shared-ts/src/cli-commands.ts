@@ -56,8 +56,8 @@ export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases
 
   return (args) => {
     const [first, second] = args;
-    if (first === undefined || first === "_call" || first === "_list") return [];
-    if (first === "_watch") return second === undefined ? [] : (events.get(second) ?? resumeOnly);
+    if (first === undefined || first === "callCapability" || first === "listCatalog") return [];
+    if (first === "watchEvent") return second === undefined ? [] : (events.get(second) ?? resumeOnly);
     const capability = capabilities.find(({ path }) => path.length <= args.length && path.every((word, index) => args[index] === word));
     if (capability !== undefined) return capability.flags;
     const named = cliAliasOfArgs(declared.aliases, paths, args);
