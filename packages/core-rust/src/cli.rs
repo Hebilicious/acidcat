@@ -33,6 +33,7 @@ mod filters;
 mod flagsets;
 #[cfg(test)]
 mod flagsets_cases;
+mod generic;
 mod human;
 #[cfg(unix)]
 mod interrupts;
@@ -47,6 +48,7 @@ use flagsets::{
     flag_sets_of, input_flag_names, is_cli_attachment_schema, reconstruct_flag_sets,
     required_set_of, resolve_cli_flag_sets, target_has_cli_surface, validate_target_flag_sets,
 };
+use generic::{Generic, read_generic};
 pub(crate) use output::filled;
 use output_generated::{
     BAD_FLAG_CASE_MESSAGE, BAD_FLAG_NAME_MESSAGE, DUPLICATE_FLAG_NAME_MESSAGE,
@@ -305,6 +307,7 @@ struct Aliases {
     /// The aliases, in code point order of their names. An alias that breaks a rule is not here.
     aliases: Vec<Alias>,
     default: Option<Alias>,
+    generic: Generic,
     errors: Vec<String>,
 }
 
@@ -653,6 +656,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
     let Aliases {
         aliases,
         default: default_alias,
+        generic,
         errors: alias_errors,
     } = cli_aliases(&catalog, &options.target);
     if !alias_errors.is_empty() {
@@ -710,6 +714,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             id,
             schema_of(&capability(id)).as_ref(),
             CliFlagConfig::new(flag_case, sets.as_ref()),
+            &generic.invocation(&aliases, AliasKind::Capability, id),
         )
     };
     let alias_usage_of = |alias: &Alias| {
@@ -751,10 +756,10 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         let Some(first) = prefix.first().map(String::as_str) else {
             return Vec::new();
         };
-        if first == "callCapability" || first == "listCatalog" {
+        if is_generic(first, &generic.call) || is_generic(first, &generic.list) {
             return Vec::new();
         }
-        if first == "watchEvent" {
+        if is_generic(first, &generic.watch) {
             let Some(id) = prefix.get(1) else {
                 return Vec::new();
             };
@@ -855,14 +860,11 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         .iter()
                         .map(|(_, path)| format!("  {}", path.join(" "))),
                 );
-                lines.push(String::new());
-                lines.push("Generic commands:".into());
-                lines.push("  callCapability <id> [input]".into());
-                lines.push("  listCatalog".into());
-                if !event_ids.is_empty() {
-                    lines.push(
-                        "  watchEvent <id> [flags] [--cursor <string>] [--max-age-ms <integer>]".into(),
-                    );
+                let generic_lines = generic.help_lines(!event_ids.is_empty());
+                if !generic_lines.is_empty() {
+                    lines.push(String::new());
+                    lines.push("Generic commands:".into());
+                    lines.extend(generic_lines);
                 }
                 if !aliases.is_empty() {
                     lines.push(String::new());
@@ -889,7 +891,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 (io.stdout)(&options.version);
                 Ok(exit::VALUE)
             }
-            Some("listCatalog") => {
+            Some(first) if is_generic(first, &generic.list) => {
                 let availability = match provider.capabilities(&io.cancel).await {
                     Ok(_) if io.cancel.is_cancelled() => {
                         return Ok(printer.call_failure(io, &CallFailure::cancelled()));
@@ -947,7 +949,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         .cloned()
                         .unwrap_or_default();
                     event_rows.push([
-                        format!("watchEvent {id}"),
+                        generic.invocation(&aliases, AliasKind::Event, id),
                         event
                             .get("description")
                             .and_then(Value::as_str)
@@ -961,11 +963,18 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         "description".into(),
                         event.get("description").cloned().unwrap_or(Value::Null),
                     );
-                    item.insert(
-                        "usage".into(),
-                        json!(event_usage(&options.name, id, schema_of(&event).as_ref(), flag_case)),
-                    );
                     let usages = alias_usages(AliasKind::Event, id);
+                    let usage = match &generic.watch {
+                        Some(name) => json!(event_usage(
+                            &options.name,
+                            name,
+                            id,
+                            schema_of(&event).as_ref(),
+                            flag_case
+                        )),
+                        None => json!(usages.first()),
+                    };
+                    item.insert("usage".into(), usage);
                     if !usages.is_empty() {
                         item.insert("aliases".into(), json!(usages));
                     }
@@ -978,7 +987,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 }
                 Ok(exit::VALUE)
             }
-            Some("callCapability") => {
+            Some(first) if is_generic(first, &generic.call) => {
                 let id = args.get(1).ok_or_else(|| {
                     usage_error("Give the id of a capability.", exit::INVALID_INPUT)
                 })?;
@@ -1004,7 +1013,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 let outcome = invoke_pages(provider, &catalog, id, input, &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome, view))
             }
-            Some("watchEvent") => {
+            Some(first) if is_generic(first, &generic.watch) => {
                 watch(
                     &session,
                     provider,
@@ -1012,6 +1021,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     &catalog,
                     &types,
                     &options.name,
+                    first,
                     &args[1..],
                     io,
                     flag_case,
@@ -1088,7 +1098,13 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 let flags = &args[path.len()..];
                 if is_help(flags) {
                     (io.stdout)(&help(
-                        &synopsis(&options.name, id, cap_schema.as_ref(), cfg),
+                        &synopsis(
+                            &options.name,
+                            id,
+                            cap_schema.as_ref(),
+                            cfg,
+                            &generic.invocation(&aliases, AliasKind::Capability, id),
+                        ),
                         description_of(&entry),
                         cap_schema.as_ref(),
                         false,
@@ -1332,6 +1348,7 @@ async fn watch<C: Send + Sync + 'static>(
     catalog: &Value,
     types: &Map<String, Value>,
     program: &str,
+    name: &str,
     args: &[String],
     io: &mut CliIo,
     flag_case: FlagCase,
@@ -1350,7 +1367,7 @@ async fn watch<C: Send + Sync + 'static>(
         .map(|input| cli_input_schema(input, types));
     let cfg = CliFlagConfig::plain(flag_case);
     if is_help(args) {
-        let synopsis = event_synopsis(program, id, event_schema.as_ref(), flag_case);
+        let synopsis = event_synopsis(program, name, id, event_schema.as_ref(), flag_case);
         (io.stdout)(&help(
             &synopsis,
             description_of(event),
@@ -2359,11 +2376,17 @@ fn help(
     sections.join("\n\n")
 }
 
-fn synopsis(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'_>) -> String {
+fn synopsis(
+    program: &str,
+    id: &str,
+    input: Option<&Value>,
+    cfg: CliFlagConfig<'_>,
+    json_command: &str,
+) -> String {
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} callCapability {id} '<json>'");
+        return format!("{program} {json_command} '<json>'");
     }
     let entries = cli_flag_entries(input, false, cfg);
     let has_optional = entries.iter().any(|entry| !entry.required);
@@ -2382,15 +2405,21 @@ fn synopsis(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'
     words.join(" ")
 }
 
-fn event_synopsis(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCase) -> String {
+fn event_synopsis(
+    program: &str,
+    name: &str,
+    id: &str,
+    input: Option<&Value>,
+    flag_case: FlagCase,
+) -> String {
     let resume = "[--cursor <string>] [--max-age-ms <integer>]";
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} watchEvent {id} '<json>' {resume}");
+        return format!("{program} {name} {id} '<json>' {resume}");
     }
     let entries = cli_flag_entries(input, true, CliFlagConfig::plain(flag_case));
-    let words: Vec<String> = [program.to_owned(), "watchEvent".to_owned(), id.to_owned()]
+    let words: Vec<String> = [program.to_owned(), name.to_owned(), id.to_owned()]
         .into_iter()
         .chain(
             entries
@@ -2422,11 +2451,17 @@ fn command_list<'a>(
     )
 }
 
-fn usage(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'_>) -> String {
+fn usage(
+    program: &str,
+    id: &str,
+    input: Option<&Value>,
+    cfg: CliFlagConfig<'_>,
+    json_command: &str,
+) -> String {
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} callCapability {id} '<json>'");
+        return format!("{program} {json_command} '<json>'");
     }
     let words: Vec<String> = std::iter::once(program.to_owned())
         .chain(id.split('.').map(str::to_owned))
@@ -2439,14 +2474,20 @@ fn usage(program: &str, id: &str, input: Option<&Value>, cfg: CliFlagConfig<'_>)
     words.join(" ")
 }
 
-fn event_usage(program: &str, id: &str, input: Option<&Value>, flag_case: FlagCase) -> String {
+fn event_usage(
+    program: &str,
+    name: &str,
+    id: &str,
+    input: Option<&Value>,
+    flag_case: FlagCase,
+) -> String {
     let resume = "[--cursor <string>] [--max-age-ms <integer>]";
     if let Some(input) = input
         && input.get("properties").is_none()
     {
-        return format!("{program} watchEvent {id} '<json>' {resume}");
+        return format!("{program} {name} {id} '<json>' {resume}");
     }
-    let words: Vec<String> = [program.to_owned(), "watchEvent".to_owned(), id.to_owned()]
+    let words: Vec<String> = [program.to_owned(), name.to_owned(), id.to_owned()]
         .into_iter()
         .chain(
             input
@@ -2475,10 +2516,23 @@ fn is_alias_name(name: &str) -> bool {
     }
 }
 
+fn is_generic(first: &str, name: &Option<String>) -> bool {
+    name.as_deref() == Some(first)
+}
+
 fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
+    let mut result = read_aliases(catalog, target);
+    let (generic, errors) = read_generic(catalog, target, &result.aliases);
+    result.generic = generic;
+    result.errors.extend(errors);
+    result
+}
+
+fn read_aliases(catalog: &Value, target: &str) -> Aliases {
     let mut result = Aliases {
         aliases: Vec::new(),
         default: None,
+        generic: Generic::default(),
         errors: Vec::new(),
     };
     let Some(declared) = catalog
