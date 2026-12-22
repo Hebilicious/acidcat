@@ -26,16 +26,16 @@ jobs:
           fetch-depth: 0
 
       - name: Publish tags and GitHub Releases
-        uses: Hebilicious/kazix@5f16d8c42103584dbd9b18921c7989ae3b14bc8d # v0.6.2
+        uses: Hebilicious/kazix@9f1aa4d341b351286721770cbeecb13c52bbc512 # v0.6.6
         with:
-          version: "0.6.2"
+          version: "0.6.6"
           command: github release
           oidc-url: https://kazix-app.hebilicious.workers.dev
 
       - name: Create or update release pull request
-        uses: Hebilicious/kazix@5f16d8c42103584dbd9b18921c7989ae3b14bc8d # v0.6.2
+        uses: Hebilicious/kazix@9f1aa4d341b351286721770cbeecb13c52bbc512 # v0.6.6
         with:
-          version: "0.6.2"
+          version: "0.6.6"
           command: ci release-pr
           base: main
           oidc-url: https://kazix-app.hebilicious.workers.dev
