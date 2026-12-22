@@ -57,3 +57,29 @@ test("with a signal that has aborted, runMcpStdio resolves for the application o
   assert.deepEqual(await session.invoke("test.serve", {}), { ok: true, value: null });
   assert.equal(reads, 0);
 });
+
+test("after the signal aborts, runMcpStdio reads no more input, also when the read in progress returns a part of a line", async () => {
+  const stop = new AbortController();
+  const reading = Promise.withResolvers<void>();
+  const chunk = Promise.withResolvers<string>();
+  const closed = Promise.withResolvers<void>();
+  let reads = 0;
+  const served = runMcpStdio(defineApp({ targets, capabilities: [] }), { ...settings, context: {}, signal: stop.signal }, {
+    input: (async function* () {
+      try {
+        reading.resolve();
+        yield await chunk.promise;
+        reads += 1;
+      } finally {
+        closed.resolve();
+      }
+    })(),
+    write: () => {},
+  });
+  await reading.promise;
+  stop.abort();
+  await served;
+  chunk.resolve("{");
+  await closed.promise;
+  assert.equal(reads, 0);
+});

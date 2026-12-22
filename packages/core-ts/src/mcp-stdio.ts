@@ -140,7 +140,7 @@ export async function runMcpStdio<Context>(app: App<Context> | Application, opti
   );
   const { signal } = options;
   const read = async () => {
-    for await (const line of lines(io.input)) {
+    for await (const line of lines(io.input, signal)) {
       if (signal?.aborted === true) return;
       server.receive(line);
     }
@@ -163,10 +163,11 @@ export function main<Context>(app: App<Context>, options: McpStdioOptions<Contex
 
 const processStdio = (): McpStdioIo => ({ input: process.stdin, write: (text) => process.stdout.write(text) });
 
-async function* lines(input: AsyncIterable<string | Uint8Array>): AsyncGenerator<string> {
+async function* lines(input: AsyncIterable<string | Uint8Array>, signal: AbortSignal | undefined): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let rest = "";
   for await (const chunk of input) {
+    if (signal?.aborted === true) return;
     rest += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
     const parts = rest.split("\n");
     rest = parts.pop() ?? "";

@@ -144,13 +144,28 @@ func RunStdio[C any](app *acidcat.Application[C], appCtx C, options StdioOptions
 	<-writerDone
 }
 
+type contextReader struct {
+	ctx   context.Context
+	input io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.input.Read(p)
+}
+
 func readLines(ctx context.Context, input io.Reader) <-chan string {
 	lines := make(chan string)
 	go func() {
 		defer close(lines)
-		reader := bufio.NewReader(input)
+		reader := bufio.NewReader(contextReader{ctx, input})
 		for {
 			line, err := reader.ReadString('\n')
+			if ctx.Err() != nil {
+				return
+			}
 			if len(line) > 0 {
 				select {
 				case lines <- line:
