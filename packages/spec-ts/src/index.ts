@@ -8,6 +8,7 @@ import {
   ATTACHMENT_HANDLE_MIN_LENGTH,
   FILTER_HELP,
   FILTER_MESSAGES,
+  GENERIC_MESSAGES,
   CALL_FAILURE_KINDS,
   CLI_EXIT_CODES,
   CLI_RESERVED_FLAGS,
@@ -1232,10 +1233,18 @@ function flagValue(property: JsonObject): string {
 
 /**
  * The `usage` of a capability in `listCatalog` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`, or
- * `undefined` when the capability has no input.
+ * `undefined` when the capability has no input. `jsonCommand` is the command that takes an input with no properties,
+ * from `cliInvocation`.
  */
-export function cliUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", flagSets?: CliFlagSets): string {
-  if (input !== undefined && input.properties === undefined) return `${program} callCapability ${id} '<json>'`;
+export function cliUsage(
+  program: string,
+  id: string,
+  input: JsonObject | undefined,
+  flagCase: CliFlagCase = "exact",
+  flagSets?: CliFlagSets,
+  jsonCommand = `callCapability ${id}`,
+): string {
+  if (input !== undefined && input.properties === undefined) return `${program} ${jsonCommand} '<json>'`;
   return [program, ...commandPath(id), ...(input === undefined ? [] : cliFlags(input, flagCase, flagSets))].join(" ");
 }
 
@@ -1243,18 +1252,25 @@ export function cliUsage(program: string, id: string, input: JsonObject | undefi
  * The `usage` of an event in `listCatalog` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or `undefined`
  * when the event has no input.
  */
-export function cliEventUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
+export function cliEventUsage(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", watchEventName = "watchEvent"): string {
   const resume = "[--cursor <string>] [--max-age-ms <integer>]";
-  if (input !== undefined && input.properties === undefined) return `${program} watchEvent ${id} '<json>' ${resume}`;
-  return [program, "watchEvent", id, ...(input === undefined ? [] : cliFlags(input, flagCase)), resume].join(" ");
+  if (input !== undefined && input.properties === undefined) return `${program} ${watchEventName} ${id} '<json>' ${resume}`;
+  return [program, watchEventName, id, ...(input === undefined ? [] : cliFlags(input, flagCase)), resume].join(" ");
 }
 
 /**
  * The concise synopsis of a capability for `--help` (spec/surfaces/cli.md#commands). `input` is from `cliInputSchema`,
- * or `undefined` when the capability has no input.
+ * or `undefined` when the capability has no input. `jsonCommand` is as in `cliUsage`.
  */
-export function cliSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", flagSets?: CliFlagSets): string {
-  if (input !== undefined && input.properties === undefined) return `${program} callCapability ${id} '<json>'`;
+export function cliSynopsis(
+  program: string,
+  id: string,
+  input: JsonObject | undefined,
+  flagCase: CliFlagCase = "exact",
+  flagSets?: CliFlagSets,
+  jsonCommand = `callCapability ${id}`,
+): string {
+  if (input !== undefined && input.properties === undefined) return `${program} ${jsonCommand} '<json>'`;
   const entries = cliFlagEntries(input, { flagCase, flagSets });
   const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
   const hasOptional = entries.some((entry) => !entry.required);
@@ -1265,12 +1281,12 @@ export function cliSynopsis(program: string, id: string, input: JsonObject | und
  * The concise synopsis of an event for `--help` (spec/surfaces/cli.md#events). `input` is from `cliInputSchema`, or
  * `undefined` when the event has no input.
  */
-export function cliEventSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact"): string {
+export function cliEventSynopsis(program: string, id: string, input: JsonObject | undefined, flagCase: CliFlagCase = "exact", watchEventName = "watchEvent"): string {
   const resume = "[--cursor <string>] [--max-age-ms <integer>]";
-  if (input !== undefined && input.properties === undefined) return `${program} watchEvent ${id} '<json>' ${resume}`;
+  if (input !== undefined && input.properties === undefined) return `${program} ${watchEventName} ${id} '<json>' ${resume}`;
   const entries = cliFlagEntries(input, { event: true, flagCase });
   const required = entries.filter((entry) => entry.required).map((entry) => entry.token);
-  return [program, "watchEvent", id, ...required, "[flags]"].join(" ");
+  return [program, watchEventName, id, ...required, "[flags]"].join(" ");
 }
 
 function formatHelpSection(header: string, entries: readonly CliFlagEntry[]): string {
@@ -1389,19 +1405,122 @@ export interface CliAlias {
   readonly arguments?: readonly string[];
 }
 
+/** The setting `options.cli.generic` of a target (spec/surfaces/cli.md#generic-commands). */
+export type CliGenericSetting =
+  | false
+  | {
+      readonly callCapability?: string | false | undefined;
+      readonly listCatalog?: string | false | undefined;
+      readonly watchEvent?: string | false | undefined;
+      /** `false` leaves the generic commands out of the help of the program. The commands still work. */
+      readonly help?: boolean | undefined;
+    };
+
+/** The name of each generic command of a target, or `undefined` when the target removes it. */
+export interface CliGeneric {
+  readonly callCapability: string | undefined;
+  readonly listCatalog: string | undefined;
+  readonly watchEvent: string | undefined;
+  readonly help: boolean;
+}
+
 export interface CliAliases {
   /** The aliases, in code point order of their names. An alias that breaks a rule is not here. */
   readonly aliases: readonly CliAlias[];
   readonly default: CliAlias | undefined;
+  readonly generic: CliGeneric;
   readonly errors: readonly string[];
 }
 
 /**
- * The aliases of a target in `options.cli.aliases`, and its default alias in `options.cli.default`
- * (spec/surfaces/cli.md#aliases). `catalog` is a catalog or the catalog of the target.
+ * The aliases of a target in `options.cli.aliases`, its default alias in `options.cli.default`
+ * (spec/surfaces/cli.md#aliases), and its generic commands in `options.cli.generic`
+ * (spec/surfaces/cli.md#generic-commands). `catalog` is a catalog or the catalog of the target.
  */
 export function cliAliases(catalog: CatalogDocument, target: string): CliAliases {
-  const none: CliAliases = { aliases: [], default: undefined, errors: [] };
+  const read = readAliases(catalog, target);
+  const { generic, errors } = readGeneric(catalog, target, read.aliases);
+  return { ...read, generic, errors: [...read.errors, ...errors] };
+}
+
+const GENERIC_COMMANDS = ["callCapability", "listCatalog", "watchEvent"] as const;
+
+const DEFAULT_GENERIC: CliGeneric = { callCapability: "callCapability", listCatalog: "listCatalog", watchEvent: "watchEvent", help: true };
+
+const GENERIC_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function readGeneric(catalog: CatalogDocument, target: string, aliases: readonly CliAlias[]): { readonly generic: CliGeneric; readonly errors: readonly string[] } {
+  const options = ownMember(catalog.targets, target)?.options;
+  const settings = isJsonObject(options) ? ownMember(options, "cli") : undefined;
+  const declared = isJsonObject(settings) ? ownMember(settings, "generic") : undefined;
+  if (declared === undefined) return { generic: DEFAULT_GENERIC, errors: [] };
+  const where = `target ${target}`;
+  const errors: string[] = [];
+  const problem = (template: string, parts: { readonly [part: string]: string } = {}) => errors.push(filled(template, { where, ...parts }));
+  const members = declared === false ? Object.fromEntries(GENERIC_COMMANDS.map((command) => [command, false])) : declared;
+  if (!isJsonObject(members)) {
+    problem(GENERIC_MESSAGES.notObject);
+    return { generic: DEFAULT_GENERIC, errors };
+  }
+  const known: ReadonlySet<string> = new Set([...GENERIC_COMMANDS, "help"]);
+  const unknown = Object.keys(members).filter((key) => !known.has(key) && !key.startsWith("x-"));
+  if (unknown.length > 0) problem(GENERIC_MESSAGES.unknownMember, { members: unknown.join(", ") });
+  if (members.help !== undefined && typeof members.help !== "boolean") problem(GENERIC_MESSAGES.badHelp);
+
+  const projected = targetCatalog(catalog, target);
+  const taken = new Set([
+    ...Object.keys(projected.capabilities).map((id) => commandPath(id)[0]),
+    ...aliases.map(({ name }) => name.split(" ")[0]),
+  ]);
+  const used = new Set<string>();
+  const nameOf = (command: (typeof GENERIC_COMMANDS)[number]): string | undefined => {
+    const value = members[command];
+    if (value === false) return undefined;
+    if (value !== undefined && typeof value !== "string") {
+      problem(GENERIC_MESSAGES.badValue, { command });
+      return command;
+    }
+    const name = value ?? command;
+    if (!GENERIC_NAME.test(name)) problem(GENERIC_MESSAGES.badName, { name, command });
+    else if (taken.has(name)) problem(GENERIC_MESSAGES.nameTaken, { name, command });
+    else if (used.has(name)) problem(GENERIC_MESSAGES.nameTwice, { name });
+    used.add(name);
+    return name;
+  };
+  const generic: CliGeneric = {
+    callCapability: nameOf("callCapability"),
+    listCatalog: nameOf("listCatalog"),
+    watchEvent: nameOf("watchEvent"),
+    help: members.help !== false,
+  };
+
+  const needsAlias = (template: string, kind: CliAlias["kind"], ids: readonly string[]) => {
+    for (const id of [...ids].sort(byCodePoint)) {
+      if (!aliases.some((alias) => alias.kind === kind && alias.id === id)) problem(template, { id });
+    }
+  };
+  if (generic.callCapability === undefined) {
+    const jsonOnly = Object.entries(projected.capabilities).filter(
+      ([, { input }]) => input !== undefined && !isJsonObject(resolveType(input, projected.$defs ?? {}).properties),
+    );
+    needsAlias(GENERIC_MESSAGES.capabilityUnreachable, "capability", jsonOnly.map(([id]) => id));
+  }
+  if (generic.watchEvent === undefined) needsAlias(GENERIC_MESSAGES.eventUnreachable, "event", Object.keys(projected.events ?? {}));
+  return { generic, errors };
+}
+
+/**
+ * The words that call a capability or follow an event with no command of its own: the name of its generic command and
+ * its id, or its first alias when the target removes the generic command (spec/surfaces/cli.md#generic-commands).
+ */
+export function cliInvocation({ generic, aliases }: CliAliases, kind: CliAlias["kind"], id: string): string {
+  const name = kind === "event" ? generic.watchEvent : generic.callCapability;
+  if (name !== undefined) return `${name} ${id}`;
+  return aliases.find((alias) => alias.kind === kind && alias.id === id)?.name ?? id;
+}
+
+function readAliases(catalog: CatalogDocument, target: string): Omit<CliAliases, "generic"> {
+  const none: Omit<CliAliases, "generic"> = { aliases: [], default: undefined, errors: [] };
   const declared = ownMember(catalog.targets, target);
   const settings = declared === undefined || !isJsonObject(declared.options) ? undefined : ownMember(declared.options, "cli");
   if (declared === undefined || settings === undefined) return none;

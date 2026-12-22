@@ -266,7 +266,7 @@ export interface ListedCapability {
   readonly unavailable?: string | undefined;
 }
 
-export function cliListText(capabilities: readonly ListedCapability[], events: readonly { readonly id: string; readonly description: string }[]): string {
+export function cliListText(capabilities: readonly ListedCapability[], events: readonly { readonly command: string; readonly description: string }[]): string {
   const section = (title: string, rows: readonly (readonly [string, string])[]): string[] => {
     const width = Math.max(0, ...rows.map(([first]) => first.length)) + 2;
     return [title, ...rows.map(([first, description]) => `  ${first.padEnd(width)}${description}`.trimEnd())];
@@ -276,6 +276,6 @@ export function cliListText(capabilities: readonly ListedCapability[], events: r
       "Capabilities",
       capabilities.map(({ id, description, unavailable }) => [id.split(".").join(" "), unavailable === undefined ? description : `${description} (unavailable: ${unavailable})`]),
     ),
-    ...(events.length === 0 ? [] : section("Events", events.map(({ id, description }) => [`watchEvent ${id}`, description]))),
+    ...(events.length === 0 ? [] : section("Events", events.map(({ command, description }) => [command, description]))),
   ].join("\n");
 }

@@ -24,6 +24,7 @@ import {
   cliFlagSetsOf,
   cliHelp,
   cliInputSchema,
+  cliInvocation,
   cliJsonArray,
   cliNormalizeFlagArgs,
   cliOutputKind,
@@ -49,7 +50,7 @@ import {
   resolveCliFlagSets,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, CliFilterField, CliFlagCase, CliFlagSets, JsonObject, Outcome, ResolvedCliFlagSet } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, CliFilterField, CliFlagCase, CliFlagSets, CliGeneric, JsonObject, Outcome, ResolvedCliFlagSet } from "@acid-cat/spec-ts";
 
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { CliAttachmentOpenError, nodeReadAttachmentFile, registerCliAttachment } from "@acid-cat/shared-ts/cli-attachments";
@@ -196,13 +197,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   if (cliFlagProblems.length > 0) throw new Error(cliFlagProblems.join("\n"));
   const flagCase = cliFlagCase(catalog, target);
   const declared = cliAliases(catalog, target);
-  const { aliases, default: defaultAlias, errors: aliasErrors } = declared;
+  const { aliases, default: defaultAlias, generic, errors: aliasErrors } = declared;
   if (aliasErrors.length > 0) throw new Error(aliasErrors.join("\n"));
   const flagSetsOf = (id: string): CliFlagSets | undefined => cliFlagSetsOf(catalog, target, id);
   const aliasFlagSets = (alias: CliAlias): CliFlagSets | undefined => cliAliasFlagSets(catalog, target, alias);
   const usageOf = (id: string): string => {
     const input = capabilityIn(catalog, id).input;
-    return cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase, flagSetsOf(id));
+    return cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase, flagSetsOf(id), cliInvocation(declared, "capability", id));
   };
   const aliasUsage = (alias: CliAlias): string => cliAliasUsage(options.name, alias, cliAliasInput(catalog, alias), flagCase, aliasFlagSets(alias));
   const aliasSynopsis = (alias: CliAlias): string => cliAliasSynopsis(options.name, alias, cliAliasInput(catalog, alias), flagCase, aliasFlagSets(alias));
@@ -362,7 +363,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
 
   const printUnlessInterrupted = async (failure: CallFailure): Promise<number> => (io.signal?.aborted === true ? CLI_WATCH_EXIT_CODES.cancelled : await print(failure));
 
-  const watch = async (rest: readonly string[]): Promise<number> => {
+  const watch = async (first: string, rest: readonly string[]): Promise<number> => {
     const [id, ...args] = rest;
     if (id === undefined) throw new UsageError("Give the id of an event.", CLI_EXIT_CODES["invalid-input"]);
     const event = catalog.events === undefined ? undefined : ownMember(catalog.events, id);
@@ -370,7 +371,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const eventSchema = event.input === undefined ? undefined : cliInputSchema(event.input, types);
     const schema = eventSchema ?? cliInputSchema({ type: "object" }, types);
     if (isHelp(args)) {
-      io.stdout(cliHelp(cliEventSynopsis(options.name, id, eventSchema, flagCase), event.description, eventSchema, { event: true, flagCase }));
+      io.stdout(cliHelp(cliEventSynopsis(options.name, id, eventSchema, flagCase, first), event.description, eventSchema, { event: true, flagCase }));
       return CLI_EXIT_CODES.value;
     }
     const normalized = cliNormalizeFlagArgs(args, schema, flagCase, { event: true });
@@ -462,14 +463,14 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     if (first === undefined || first === "--help" || first === "-h") {
       const description = options.description ?? app.description ?? app.title ?? options.name;
       const aliasLines = aliases.map((alias) => aliasSynopsis(alias).slice(options.name.length + 1));
-      io.stdout(help(options.name, description, commands.map(({ path }) => path.join(" ")), Object.keys(catalog.events ?? {}).length > 0, aliasLines, outputFlags));
+      io.stdout(help(options.name, description, commands.map(({ path }) => path.join(" ")), genericLines(generic, Object.keys(catalog.events ?? {}).length > 0), aliasLines, outputFlags));
       return CLI_EXIT_CODES.value;
     }
     if (first === "--version" || first === "-v") {
       io.stdout(options.version);
       return CLI_EXIT_CODES.value;
     }
-    if (first === "listCatalog") {
+    if (first === generic.listCatalog) {
       const availability = await session.capabilities({ signal: io.signal });
       if (io.signal?.aborted === true) return print({ kind: "cancelled", message: "The call was cancelled." });
       if (output === "human") {
@@ -479,7 +480,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
               const state = listedAvailability(availability, id);
               return { id, description: capability.description, unavailable: state.available ? undefined : state.reason };
             }),
-            Object.entries(catalog.events ?? {}).map(([id, event]) => ({ id, description: event.description })),
+            Object.entries(catalog.events ?? {}).map(([id, event]) => ({ command: cliInvocation(declared, "event", id), description: event.description })),
           ),
         );
         return CLI_EXIT_CODES.value;
@@ -506,7 +507,10 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
               kind: "event",
               id,
               description: event.description,
-              usage: cliEventUsage(options.name, id, event.input === undefined ? undefined : cliInputSchema(event.input, types), flagCase),
+              usage:
+                generic.watchEvent === undefined
+                  ? usages[0]
+                  : cliEventUsage(options.name, id, event.input === undefined ? undefined : cliInputSchema(event.input, types), flagCase, generic.watchEvent),
               ...(usages.length > 0 ? { aliases: usages } : {}),
             };
           }),
@@ -514,7 +518,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       );
       return CLI_EXIT_CODES.value;
     }
-    if (first === "callCapability") {
+    if (first === generic.callCapability) {
       const [id, text = "{}"] = rest;
       if (id === undefined) throw new UsageError("Give the id of a capability.", CLI_EXIT_CODES["invalid-input"]);
       // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
@@ -530,7 +534,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       }
       return await invoke(id, input);
     }
-    if (first === "watchEvent") return await watch(rest);
+    if (first === generic.watchEvent) return await watch(first, rest);
     const named = cliAliasOfArgs(
       aliases,
       commands.map(({ path }) => path),
@@ -560,7 +564,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const capFlagSets = flagSetsOf(match.id);
     const flagArgs = args.slice(match.path.length);
     if (isHelp(flagArgs)) {
-      io.stdout(cliHelp(cliSynopsis(options.name, match.id, capabilityInput, flagCase, capFlagSets), capability.description, capabilityInput, { flagCase, flagSets: capFlagSets }));
+      io.stdout(cliHelp(cliSynopsis(options.name, match.id, capabilityInput, flagCase, capFlagSets, cliInvocation(declared, "capability", match.id)), capability.description, capabilityInput, { flagCase, flagSets: capFlagSets }));
       return CLI_EXIT_CODES.value;
     }
     const normalized = cliNormalizeFlagArgs(flagArgs, schema, flagCase, { flagSets: capFlagSets });
@@ -816,11 +820,20 @@ function capabilityIn(catalog: CatalogDocument, id: string): CatalogCapability {
   return capability;
 }
 
+function genericLines(generic: CliGeneric, hasEvents: boolean): readonly string[] {
+  if (!generic.help) return [];
+  return [
+    ...(generic.callCapability === undefined ? [] : [`${generic.callCapability} <id> [input]`]),
+    ...(generic.listCatalog === undefined ? [] : [generic.listCatalog]),
+    ...(generic.watchEvent === undefined || !hasEvents ? [] : [`${generic.watchEvent} <id> [flags] [--cursor <string>] [--max-age-ms <integer>]`]),
+  ];
+}
+
 function help(
   name: string,
   description: string,
   paths: readonly string[],
-  hasEvents: boolean,
+  generic: readonly string[],
   aliases: readonly string[],
   outputFlags: readonly CliOutputFlag[],
 ): string {
@@ -831,11 +844,7 @@ function help(
     "",
     "Commands:",
     ...paths.map((path) => `  ${path}`),
-    "",
-    "Generic commands:",
-    "  callCapability <id> [input]",
-    "  listCatalog",
-    ...(hasEvents ? ["  watchEvent <id> [flags] [--cursor <string>] [--max-age-ms <integer>]"] : []),
+    ...(generic.length > 0 ? ["", "Generic commands:", ...generic.map((line) => `  ${line}`)] : []),
     ...(aliases.length > 0 ? ["", "Aliases:", ...aliases.map((alias) => `  ${alias}`)] : []),
     ...(outputFlags.length > 0 ? ["", "Output:", ...outputFlags.map((flag) => `  ${outputFlagHelp(flag)}`)] : []),
   ].join("\n");

@@ -232,6 +232,18 @@ const (
 	AliasMessageFlagOfDefault          = "{where}: the alias {name} has the name of a flag of the default alias {default}"
 )
 
+const (
+	GenericMessageNotObject             = "{where}: options.cli.generic must be false or an object"
+	GenericMessageUnknownMember         = "{where}: options.cli.generic has the unknown member {members}"
+	GenericMessageBadHelp               = "{where}: options.cli.generic.help must be true or false"
+	GenericMessageBadValue              = "{where}: options.cli.generic.{command} must be false or a name"
+	GenericMessageBadName               = "{where}: the name {name} of {command} in options.cli.generic must start with a letter or _, and have only the letters a-z and A-Z, the digits 0-9, _ and -"
+	GenericMessageNameTaken             = "{where}: the name {name} of {command} in options.cli.generic is the first word of a command or of an alias"
+	GenericMessageNameTwice             = "{where}: options.cli.generic gives the name {name} to two generic commands"
+	GenericMessageCapabilityUnreachable = "{where}: options.cli.generic removes callCapability, so {id} needs an alias: its input schema has no properties, so its command has no flags"
+	GenericMessageEventUnreachable      = "{where}: options.cli.generic removes watchEvent, so the event {id} needs an alias"
+)
+
 type ResumeFlagDescription struct {
 	Name        string
 	Description string

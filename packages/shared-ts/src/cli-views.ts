@@ -3,21 +3,26 @@ import type { CatalogDocument, CliAliases, Outcome, OutputViews, ViewRequest } f
 
 import type { ValueFlagsOf } from "./cli-commands.ts";
 
-export type ViewCommands = (args: readonly string[]) => OutputViews | undefined;
+export interface ViewCommands {
+  readonly viewsOf: (args: readonly string[]) => OutputViews | undefined;
+  readonly callCapability: string | undefined;
+}
 
 export function viewCommands(catalog: CatalogDocument, aliases: CliAliases): ViewCommands | undefined {
   if (!Object.values(catalog.capabilities).some(({ views }) => views !== undefined)) return undefined;
   const paths = Object.keys(catalog.capabilities).map(commandPath);
-  const viewsOf = (id: string | undefined) => id === undefined ? undefined : ownMember(catalog.capabilities, id)?.views;
-  return (args) => {
+  const { callCapability } = aliases.generic;
+  const viewsOfId = (id: string | undefined) => id === undefined ? undefined : ownMember(catalog.capabilities, id)?.views;
+  const viewsOf = (args: readonly string[]) => {
     const [first, id] = args;
-    if (first === "callCapability") return viewsOf(id);
+    if (first !== undefined && first === callCapability) return viewsOfId(id);
     const match = paths.find((path) => path.every((word, index) => args[index] === word));
-    if (match !== undefined) return viewsOf(match.join("."));
+    if (match !== undefined) return viewsOfId(match.join("."));
     const named = cliAliasOfArgs(aliases.aliases, paths, args);
     const alias = named !== undefined && "alias" in named ? named.alias : first?.startsWith("--") || first === undefined ? aliases.default : undefined;
-    return alias?.kind === "capability" ? viewsOf(alias.id) : undefined;
+    return alias?.kind === "capability" ? viewsOfId(alias.id) : undefined;
   };
+  return { viewsOf, callCapability };
 }
 
 export function viewArguments(
@@ -26,7 +31,7 @@ export function viewArguments(
   explicitJson: boolean,
   valueFlagsOf?: ValueFlagsOf,
 ) {
-  if (args[0] !== "callCapability" && (args.includes("--help") || args.includes("-h"))) return { args };
+  if (args[0] !== commands.callCapability && (args.includes("--help") || args.includes("-h"))) return { args };
   const rest: string[] = [];
   let name: string | undefined;
   let error: string | undefined;
@@ -53,7 +58,7 @@ export function viewArguments(
       }
     }
   }
-  const views = commands(rest);
+  const views = commands.viewsOf(rest);
   if (views === undefined) return { args };
   if (name !== undefined && explicitJson) error = "Use either --json or --view.";
   if (name !== undefined && !Object.hasOwn(views, name)) error = `Unknown output view ${name}.`;
