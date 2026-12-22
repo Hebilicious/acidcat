@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.57.1](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.0...npm/v0.57.1) (2026-12-22)
+
+### Fixes
+
+- omit unused map keys in TypeScript union checks ([#575](https://github.com/Hebilicious/acidcat/pull/575), [`e70d9ce`](https://github.com/Hebilicious/acidcat/commit/e70d9ce304ad21577dda472fcd44b9f65d1b5b9b))
+
 ## [0.57.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.56.0...npm/v0.57.0) (2026-12-22)
 
 ## [0.56.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.55.0...npm/v0.56.0) (2026-12-22)
