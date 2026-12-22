@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.12.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.11.0...acid-cat-catalog@0.12.0) (2026-12-22)
+
+### Features
+
+- test options.cli.generic, and document it ([#571](https://github.com/Hebilicious/acidcat/pull/571), [`39ddab6`](https://github.com/Hebilicious/acidcat/commit/39ddab68c50af3843e39927bc9ebfb243ee6c98b))
+
 ## [0.11.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.10.0...acid-cat-catalog@0.11.0) (2026-12-21)
 
 ### Features

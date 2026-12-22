@@ -1,6 +1,6 @@
 {
   "name": "@acid-cat/toolkit",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "private": true,
   "sideEffects": false,
   "description": "Catalog checking, code generation and conformance library bundled into @acid-cat/cli and used directly by workspace packages.",

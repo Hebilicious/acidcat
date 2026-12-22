@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.56.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.55.0...npm/v0.56.0) (2026-12-22)
+
+### Features
+
+- name the generic commands callCapability, listCatalog and watchEvent ([#564](https://github.com/Hebilicious/acidcat/pull/564), [`dac55a0`](https://github.com/Hebilicious/acidcat/commit/dac55a054f1fb10601bed6c4cb0eb0e5e8089281))
+- test options.cli.generic, and document it ([#571](https://github.com/Hebilicious/acidcat/pull/571), [`39ddab6`](https://github.com/Hebilicious/acidcat/commit/39ddab68c50af3843e39927bc9ebfb243ee6c98b))
+
 ## [0.55.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.54.0...npm/v0.55.0) (2026-12-21)
 
 ## [0.54.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.53.0...npm/v0.54.0) (2026-12-21)
