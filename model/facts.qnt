@@ -48,8 +48,6 @@ module facts {
     ("internal", 500),
   ]
 
-  pure val CLI_GENERIC_COMMANDS: List[List[str]] = [["c", "a", "l", "l"], ["l", "i", "s", "t"], ["w", "a", "t", "c", "h"]]
-
   pure val PROGRAM_FLAGS: List[List[str]] = [["-", "-", "h", "e", "l", "p"], ["-", "-", "v", "e", "r", "s", "i", "o", "n"]]
 
   pure val RESUME_FLAGS: List[List[str]] = [["-", "-", "c", "u", "r", "s", "o", "r"], ["-", "-", "m", "a", "x", "-", "a", "g", "e", "-", "m", "s"]]
@@ -281,10 +279,9 @@ module facts {
     { rejection: "not-utf8", status: 400, code: Code(-32700) },
   ]
 
-  pure val START_MESSAGES: { genericCommand: str, sharedPrefix: str, resumeProperty: str, badFlagName: str, duplicateFlagName: str, badFlagCase: str, duplicateFlagSpelling: str } = {
-    genericCommand: "The command {command} has the same name as a command of the command line.",
+  pure val START_MESSAGES: { sharedPrefix: str, resumeProperty: str, badFlagName: str, duplicateFlagName: str, badFlagCase: str, duplicateFlagSpelling: str } = {
     sharedPrefix: "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.",
-    resumeProperty: "The input of the event {id} has a property {flag}, which is a flag of watch.",
+    resumeProperty: "The input of the event {id} has a property {flag}, which is a flag of watchEvent.",
     badFlagName: "The input property {property} of {id} gives the CLI flag --{flag}, which is not a valid flag name.",
     duplicateFlagName: "The input properties {first} and {second} of {id} both give the CLI flag --{flag}.",
     badFlagCase: "{where}: options.cli.flagCase must be exact, kebab or any",
@@ -301,8 +298,7 @@ module facts {
     ("noCliSurface", "{where}: has options.cli, but not the surface cli"),
     ("aliasesNotObject", "{where}: options.cli.aliases must be an object"),
     ("badName", "{where}: the alias {name} must be one word, two words with one space between them, or -- and one word, with the letters a-z, the digits 0-9 and single hyphens in each word"),
-    ("reservedName", "{where}: the alias {name} has the name of a command or a flag of the command line"),
-    ("reservedFirstWord", "{where}: the first word of the alias {name} is the name of a command of the command line"),
+    ("reservedName", "{where}: the alias {name} has the name of a flag of the command line"),
     ("commandPath", "{where}: the alias {name} has the path of the command of a capability"),
     ("badTarget", "{where}: the alias {name} must be an object with the id of a capability in capability, or the id of an event in event"),
     ("unknownMember", "{where}: the alias {name} has the unknown member {members}"),
@@ -348,7 +344,6 @@ module factsData {
     cliExitCodes: List[(str, int)],
     cliWatchExitCodes: List[(str, int)],
     httpStatus: List[(str, int)],
-    cliGenericCommands: List[List[str]],
     programFlags: List[List[str]],
     resumeFlags: List[List[str]],
     keepaliveMs: int,
@@ -448,7 +443,7 @@ module factsData {
     mcpServerCardVersionMaxLength: int,
     mcpEventErrors: List[(str, int)],
     mcpRejections: List[{ rejection: str, status: int, code: RpcCode }],
-    startMessages: { genericCommand: str, sharedPrefix: str, resumeProperty: str, badFlagName: str, duplicateFlagName: str, badFlagCase: str, duplicateFlagSpelling: str },
+    startMessages: { sharedPrefix: str, resumeProperty: str, badFlagName: str, duplicateFlagName: str, badFlagCase: str, duplicateFlagSpelling: str },
     cliResumeFlagDescriptions: List[(str, str)],
     aliasMessages: List[(str, str)],
     filterMessages: List[(str, str)],
@@ -460,7 +455,6 @@ module factsData {
     cliExitCodes: CLI_EXIT_CODES,
     cliWatchExitCodes: CLI_WATCH_EXIT_CODES,
     httpStatus: HTTP_STATUS,
-    cliGenericCommands: CLI_GENERIC_COMMANDS,
     programFlags: PROGRAM_FLAGS,
     resumeFlags: RESUME_FLAGS,
     keepaliveMs: KEEPALIVE_MS,

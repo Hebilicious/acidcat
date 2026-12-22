@@ -38,4 +38,4 @@ The client and server preserve a [negative verdict](../../spec/invocation.md#ver
 
 ## Output views
 
-Both TypeScript cores use `cli-views` to read `--view` and `--json` for commands with views, show the views in `list` and select a view of a validated result. The catalog writer checks the views and the preferred order for each target.
+Both TypeScript cores use `cli-views` to read `--view` and `--json` for commands with views, show the views in `listCatalog` and select a view of a validated result. The catalog writer checks the views and the preferred order for each target.

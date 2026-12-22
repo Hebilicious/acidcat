@@ -239,7 +239,7 @@ func buildForwarded(provider acidcat.Provider) *acidcat.Application[*Unit] {
 }
 ```
 
-The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
+The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `listCatalog` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 Run the air conditioner on the Go core from `examples/aircon`:
 

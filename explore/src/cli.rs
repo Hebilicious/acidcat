@@ -125,7 +125,7 @@ impl CliCommand {
         let mut out = Vec::new();
         match self {
             CliCommand::List { help } => {
-                out.push("list".into());
+                out.push("listCatalog".into());
                 if *help {
                     out.push("--help".into());
                 }
@@ -161,7 +161,7 @@ impl CliCommand {
                 out.extend(tail.iter().cloned());
             }
             CliCommand::GenericCall { id, json_arg } => {
-                out.push("call".into());
+                out.push("callCapability".into());
                 out.push(id.clone());
                 if let Some(arg) = json_arg {
                     out.push(arg.clone());
@@ -172,7 +172,7 @@ impl CliCommand {
                 json_arg,
                 flags,
             } => {
-                out.push("watch".into());
+                out.push("watchEvent".into());
                 out.push(id.clone());
                 if let Some(arg) = json_arg {
                     out.push(arg.clone());
@@ -649,7 +649,7 @@ fn generate_capability_command(g: &mut Source) -> CliCommand {
         ),
         _ => CliCommand::Capability {
             path: vec![
-                pick(g, &["fixture", "unknown"]),
+                pick(g, &["fixture", "unknown", "call", "watch"]),
                 pick(g, &["nope", "hidden", "echo"]),
             ],
             flags: vec![],
@@ -815,7 +815,7 @@ fn generate_alias_command(g: &mut Source) -> CliCommand {
             )
         }
         _ => CliCommand::Alias {
-            words: vec![pick(g, &["held-keys", "broken-ticks", "pages"])],
+            words: vec![pick(g, &["held-keys", "broken-ticks", "pages", "list"])],
             positionals: vec![],
             flags: maybe_single_flag(g, 0.5, "--count", &["4"], 0.0),
             separator: false,

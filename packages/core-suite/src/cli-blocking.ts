@@ -100,7 +100,7 @@ export async function checkCliBlocking(
 
   const cases = [
     { kind: "call", args: ["fixture", "hold", "--key", "k"], rule: "spec/surfaces/cli.md#commands" },
-    { kind: "watch", args: ["watch", "fixture.watch", "--key", "k"], rule: "spec/surfaces/cli.md#events" },
+    { kind: "watch", args: ["watchEvent", "fixture.watch", "--key", "k"], rule: "spec/surfaces/cli.md#events" },
   ] as const;
 
   for (const { kind, args, rule } of cases) {

@@ -336,7 +336,7 @@ export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(contex
   const missingAdmin = await aircon(process.env, "serve", "--admin-powerLimit", "1");
   assert.deepEqual([missingAdmin.code, missingAdmin.stdout], [3, ""]);
   assert.match(missingAdmin.stderr, /(?:^|[^A-Za-z0-9-])--admin(?![A-Za-z0-9-])/u);
-  const listed: unknown = JSON.parse((await aircon(process.env, "list")).stdout);
+  const listed: unknown = JSON.parse((await aircon(process.env, "listCatalog")).stdout);
   assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), {
     usage: "aircon aircon server run [--admin <string>] [--admin-powerLimit <integer>] [--capnp <integer>] [--port <integer>]",
     aliases: ["aircon serve [--admin <string>] [--admin-powerLimit <integer>] [--capnp <integer>] [--port <integer>]"],

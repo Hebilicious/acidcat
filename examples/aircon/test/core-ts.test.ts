@@ -148,14 +148,14 @@ test("the command line writes the human form with its output flags, and on a ter
   const [status, schedule, list, unknown] = await Promise.all([
     run(t, program, "status", "--output", "human"),
     run(t, program, "aircon", "schedule", "set", "--days", "mon", "--days", "fri", "--hours", "7", "--hours", "18", "--output=human"),
-    run(t, program, "list", "-o", "human"),
-    run(t, program, "call", "nope", "-o", "human"),
+    run(t, program, "listCatalog", "-o", "human"),
+    run(t, program, "callCapability", "nope", "-o", "human"),
   ]);
   assert.deepEqual([status.code, status.stdout], [0, `${STATUS_OFF}\n`]);
   assert.deepEqual([schedule.code, schedule.stdout], [0, `${SCHEDULE_LAYOUT}\n`]);
   assert.equal(list.code, 0);
   assert.ok(list.stdout.startsWith("Capabilities\n  aircon status get "));
-  assert.ok(list.stdout.includes("\nEvents\n  watch aircon.status.changed"));
+  assert.ok(list.stdout.includes("\nEvents\n  watchEvent aircon.status.changed"));
   assert.equal(unknown.code, 2);
   assert.ok(unknown.stderr.startsWith("error (unknown-capability): "));
 
@@ -206,8 +206,8 @@ test("the TypeScript command line controls the unit of a server, and watch follo
 
   const proxy = await subscriptionProxy(context, url);
   const watcher = client(proxy.url);
-  const watch = watcher("watch", "aircon.status.changed");
-  const human = watcher("--output", "human", "watch", "aircon.status.changed");
+  const watch = watcher("watchEvent", "aircon.status.changed");
+  const human = watcher("--output", "human", "watchEvent", "aircon.status.changed");
   const lines = Promise.all([firstLine(watch, watch.stdout, context), firstLine(human, human.stdout, context)]);
   await proxy.started(2);
   assert.equal((await finish(remote("aircon", "fan", "set", "--speed", "high"))).code, 0);

@@ -79,7 +79,7 @@ fn the_help_lists_the_aliases() {
     let (_, help) = fixture_cli(&["--help"]);
     assert!(
         help.ends_with(
-            "\nAliases:\n  --hello\n  broken-ticks [flags]\n  check <path> [flags]\n  echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]\n  fixed-note [flags]\n  fixture [flags]\n  flagsets --endpoint <string> [flags]\n  flagsets-fixed [flags]\n  fmt <items>...\n  format <text> [flags]\n  held-keys\n  notes '<json>'\n  notes add --text <string> [flags]\n  notes loud --text <string>\n  page <text>\n  pages --count <integer> [flags]\n  pick <fast|slow> [<label>] [flags]\n  quick [flags]\n  raw '<json>'\n  read <text> [flags]\n  release --key <string>\n  review [<label>] [flags]\n  review record <text>\n  say --text <string>\n  shout hello\n  steps [<steps>...] [flags]\n  ticks [flags]\n  ticks-to <count> [flags]\n"
+            "\nAliases:\n  --hello\n  broken-ticks [flags]\n  check <path> [flags]\n  echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]\n  fixed-note [flags]\n  fixture [flags]\n  flagsets --endpoint <string> [flags]\n  flagsets-fixed [flags]\n  fmt <items>...\n  format <text> [flags]\n  held-keys\n  list --count <integer> [flags]\n  notes '<json>'\n  notes add --text <string> [flags]\n  notes loud --text <string>\n  page <text>\n  pages --count <integer> [flags]\n  pick <fast|slow> [<label>] [flags]\n  quick [flags]\n  raw '<json>'\n  read <text> [flags]\n  release --key <string>\n  review [<label>] [flags]\n  review record <text>\n  say --text <string>\n  shout hello\n  steps [<steps>...] [flags]\n  ticks [flags]\n  ticks-to <count> [flags]\n"
         ),
         "{help}"
     );
@@ -89,7 +89,7 @@ fn the_help_lists_the_aliases() {
 fn an_unknown_flag_before_a_value_has_exit_code_3_and_names_the_flag_through_watch_and_through_an_alias_of_an_event()
  {
     for args in [
-        &["watch", "fixture.ticks", "--count", "1", "--nope", "x"][..],
+        &["watchEvent", "fixture.ticks", "--count", "1", "--nope", "x"][..],
         &["ticks", "--nope", "x"],
     ] {
         let output = Command::new(fixture())
@@ -127,16 +127,13 @@ async fn the_command_line_stops_when_it_starts_if_an_alias_breaks_a_rule() {
         run(
             &probe_with(settings, vec![ping()], vec![readings()]),
             CliOptions::new("probe", "0.0.0"),
-            &["list"],
+            &["listCatalog"],
         )
         .await
     };
     assert_eq!(
-        start(json!({ "aliases": { "list": { "capability": "probe.ping" } } })).await,
-        Err(
-            "target cli: the alias list has the name of a command or a flag of the command line"
-                .to_owned()
-        )
+        start(json!({ "aliases": { "--help": { "capability": "probe.ping" } } })).await,
+        Err("target cli: the alias --help has the name of a flag of the command line".to_owned())
     );
     let (code, text) = start(json!({
         "aliases": { "hall": { "event": "probe.readings", "input": { "room": "hall" }, "x-note": "The hall." } },
@@ -321,7 +318,7 @@ async fn flag_case_exact_and_kebab_modes_and_startup_validation() {
         .capability(colliding)
         .build()
         .unwrap();
-    let err = run(&bad_app, CliOptions::new("bad", "1.0.0"), &["list"])
+    let err = run(&bad_app, CliOptions::new("bad", "1.0.0"), &["listCatalog"])
         .await
         .unwrap_err();
     assert!(err.contains("both give the CLI flag --max-age"), "{err}");
@@ -349,9 +346,13 @@ async fn flag_case_exact_and_kebab_modes_and_startup_validation() {
             .capability(reserved)
             .build()
             .unwrap();
-        let err = run(&reserved_app, CliOptions::new("bad", "1.0.0"), &["list"])
-            .await
-            .unwrap_err();
+        let err = run(
+            &reserved_app,
+            CliOptions::new("bad", "1.0.0"),
+            &["listCatalog"],
+        )
+        .await
+        .unwrap_err();
         assert!(
             err.contains("gives the CLI flag --help, which is a reserved flag")
                 && err.contains("gives the CLI flag --version, which is a reserved flag"),
@@ -434,7 +435,7 @@ async fn shared_failure_tag_formatters_and_startup_validation() {
     let err = run(
         &app,
         CliOptions::new("probe", "1.0.0").output(dup),
-        &["list"],
+        &["listCatalog"],
     )
     .await
     .unwrap_err();
@@ -450,7 +451,7 @@ async fn shared_failure_tag_formatters_and_startup_validation() {
     let err = run(
         &app,
         CliOptions::new("probe", "1.0.0").output(unknown),
-        &["list"],
+        &["listCatalog"],
     )
     .await
     .unwrap_err();
@@ -503,7 +504,7 @@ async fn flag_set_startup_rejects_unknown_event_and_output_flag_collisions() {
         if let Some(output) = output {
             opts = opts.output(output);
         }
-        run(&app, opts, &["list"]).await.unwrap_err()
+        run(&app, opts, &["listCatalog"]).await.unwrap_err()
     };
     assert!(
         start(None, json!({ "probe.missing": { "webhook": {} } }), None)

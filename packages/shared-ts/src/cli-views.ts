@@ -11,7 +11,7 @@ export function viewCommands(catalog: CatalogDocument, aliases: CliAliases): Vie
   const viewsOf = (id: string | undefined) => id === undefined ? undefined : ownMember(catalog.capabilities, id)?.views;
   return (args) => {
     const [first, id] = args;
-    if (first === "call") return viewsOf(id);
+    if (first === "callCapability") return viewsOf(id);
     const match = paths.find((path) => path.every((word, index) => args[index] === word));
     if (match !== undefined) return viewsOf(match.join("."));
     const named = cliAliasOfArgs(aliases.aliases, paths, args);
@@ -26,7 +26,7 @@ export function viewArguments(
   explicitJson: boolean,
   valueFlagsOf?: ValueFlagsOf,
 ) {
-  if (args[0] !== "call" && (args.includes("--help") || args.includes("-h"))) return { args };
+  if (args[0] !== "callCapability" && (args.includes("--help") || args.includes("-h"))) return { args };
   const rest: string[] = [];
   let name: string | undefined;
   let error: string | undefined;

@@ -95,7 +95,7 @@ node core-ts/cli.ts aircon power set --on
 node core-effect/cli.ts aircon mode set --mode heat
 node core-ts/cli.ts aircon schedule set --days mon --days fri --hours 7 --hours 18
 node core-ts/cli.ts export report
-node core-ts/cli.ts list
+node core-ts/cli.ts listCatalog
 node core-ts/cli.ts aircon status get --output human
 node core-effect/cli.ts status --json
 node core-ts/cli.ts status --view power
@@ -114,7 +114,7 @@ node core-effect/cli.ts readings --where mode=cool --where fan!=auto
 
 When a capability with no output schema, such as `aircon.power.set`, ends with a value, the command line writes nothing on standard output, also through an alias such as `--on`, and also when the command line forwards it to a server. A failure, such as `PoweredOff`, still goes to standard output.
 
-`aircon.status.report` has a [document output](../../spec/surfaces/cli.md#documents): a string output schema with `"contentMediaType": "text/plain"`. The command line writes the text as it is, so `node core-ts/cli.ts report > status.txt` writes a text file. `list` gives its `mediaType`. Through HTTP, the value is a JSON string.
+`aircon.status.report` has a [document output](../../spec/surfaces/cli.md#documents): a string output schema with `"contentMediaType": "text/plain"`. The command line writes the text as it is, so `node core-ts/cli.ts report > status.txt` writes a text file. `listCatalog` gives its `mediaType`. Through HTTP, the value is a JSON string.
 
 `aircon.readings.list` has a [page output](../../spec/surfaces/cli.md#pages): its input has `limit`, from 1 to 10, and a string `cursor`, and its output has `items`, at most 10 readings, and `nextCursor`. Each reading has `at`, `celsius`, `mode`, `fan`, `alerts` and a nullable `note`. The unit has 24 readings, one each hour. The command line follows each `nextCursor`, so `node core-ts/cli.ts readings` writes the 24 readings in one value, with `"nextCursor": null`, after three calls. `--limit 13` writes the first 13 readings after two calls, with the `nextCursor` `"13"` of the last page, and `--cursor 20` writes the readings after the cursor `20`. With `AIRCON_URL`, each page is one forwarded call. Through MCP, HTTP, WebMCP and the APIs, each call gives one page.
 
@@ -132,18 +132,18 @@ Filters (--where <field>=<value>,... or <field>!=<value>,...):
 
 `--where color=red` and `--where mode=cold` stop with exit code 3, and the message names the field and the value. Through MCP, HTTP, WebMCP, Cap'n Web, Elysia and the MCP API, `where` is JSON: `[{ "field": "mode", "op": "=", "values": ["cool"] }]`. The GraphQL API takes one object for each filter, with the field as its key: `[{ mode: { op: ONE_OF, values: [cool] } }]`.
 
-`aircon.status.restore` sets the power, mode, fan speed and target temperature from a status. Its flag `--status` takes JSON text, so the value `-` reads the status from [standard input](../../spec/surfaces/cli.md#standard-input): `node core-ts/cli.ts status > status.json`, and later `node core-ts/cli.ts restore --status - < status.json`. With `AIRCON_URL`, `aircon status | AIRCON_URL=<url> aircon restore --status -` copies the status of one unit to the unit of a server. In `list` and `--help`, the usage `--status <json>` tells that the flag accepts `-`.
+`aircon.status.restore` sets the power, mode, fan speed and target temperature from a status. Its flag `--status` takes JSON text, so the value `-` reads the status from [standard input](../../spec/surfaces/cli.md#standard-input): `node core-ts/cli.ts status > status.json`, and later `node core-ts/cli.ts restore --status - < status.json`. With `AIRCON_URL`, `aircon status | AIRCON_URL=<url> aircon restore --status -` copies the status of one unit to the unit of a server. In `listCatalog` and `--help`, the usage `--status <json>` tells that the flag accepts `-`.
 
 What to look at:
 
 - `--mode` takes a shared type, so it accepts only that type's values.
-- `--days` and `--hours` are repeated flags: the command above sets `["mon", "fri"]` and `[7, 18]`. `--days '["mon","fri"]'` does the same. In `list`, a repeated flag ends with `...`.
+- `--days` and `--hours` are repeated flags: the command above sets `["mon", "fri"]` and `[7, 18]`. `--days '["mon","fri"]'` does the same. In `listCatalog`, a repeated flag ends with `...`.
 - `aircon status --help` prints the command list of the shared prefix `aircon status`. `aircon status` alone prints it to standard error and exits with code 2.
 - Ctrl+C cancels a call or a subscription such as `follow`, with exit code 130.
 
 ### Output views
 
-Run `aircon status --view power` to read just the power state as a JSON boolean. Run `aircon report` for the exact report text or `aircon report --json` for the same string as JSON. The CLI target prefers the `source` view of the report. Use `aircon list` to find each view and its media type.
+Run `aircon status --view power` to read just the power state as a JSON boolean. Run `aircon report` for the exact report text or `aircon report --json` for the same string as JSON. The CLI target prefers the `source` view of the report. Use `aircon listCatalog` to find each view and its media type.
 
 ### Human or JSON output
 
@@ -153,7 +153,7 @@ Each command line in this example sets its default form to `auto`: text for a pe
 off · cool · fan auto · target 22°C · room 25°C
 ```
 
-`--output human`, `--output json`, `-o human` and `--json` choose the form anywhere in the arguments. In a pipe, the JSON of a result, a failure and `list` is one line: `node core-ts/cli.ts status | cat` prints `{"power":false,"mode":"cool","fan":"auto","targetCelsius":22,"roomCelsius":25}`. In a terminal, `--json` prints the same JSON with an indent of 2. Each core formats the status, the `Offline` failure and the payload of `aircon.status.changed`. See [Human output](../../packages/core-ts/README.md#human-output) for how a core sets this up.
+`--output human`, `--output json`, `-o human` and `--json` choose the form anywhere in the arguments. In a pipe, the JSON of a result, a failure and `listCatalog` is one line: `node core-ts/cli.ts status | cat` prints `{"power":false,"mode":"cool","fan":"auto","targetCelsius":22,"roomCelsius":25}`. In a terminal, `--json` prints the same JSON with an indent of 2. Each core formats the status, the `Offline` failure and the payload of `aircon.status.changed`. See [Human output](../../packages/core-ts/README.md#human-output) for how a core sets this up.
 
 ### Aliases
 
@@ -163,7 +163,7 @@ The `cli` target defines fifteen [aliases](../../spec/surfaces/cli.md#aliases) i
 | --- | --- |
 | `status` | `aircon.status.get`. It is the default alias, so the program with no arguments runs it too. |
 | `--on`, `--off` | `aircon.power.set` with the fixed input `{ "on": true }` or `{ "on": false }`. |
-| `follow` | `watch aircon.status.changed`. |
+| `follow` | `watchEvent aircon.status.changed`. |
 | `fan` | `aircon.fan.set` with the flag `--speed`. |
 | `fan auto`, `fan high` | `aircon.fan.set` with a fixed speed. `fan medium` is an unknown command. |
 | `aircon power` | `aircon.power.set` with the flag `--on`. It is the default of the shared prefix `aircon power`; `aircon power set` still works. |
@@ -201,9 +201,9 @@ Each command of the program comes from the catalog. A server and an MCP server a
 
 Use `aircon serve --capnp 0` to add the [Cap'n Proto surface](../../spec/surfaces/capnp.md) for the same `api` target. The server writes the HTTP URL first and the Cap'n Proto address second on standard error. For example, `--capnp 7000` listens on `capnp://127.0.0.1:7000`. The port `0` lets the system choose a free port. Connect in Gate mode. If `--admin` or `AIRCON_ADMIN_TOKEN` is set, pass the token as the bearer token to change the power. Both surfaces share the unit and the power change limit. Ctrl+C closes both listeners.
 
-`aircon serve --help` writes the usage and the description, and `list` has both capabilities, as for each other command. `aircon.server.run` [finishes after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, it closes the server and ends the call with its value. The HTTP listener uses `serveUntilCancelled` in core-ts, `NodeServer.serveUntilCancelled` in core-effect, `remote::serve_until_cancelled` in core-rust, and `remote.ServeUntilCancelled` in core-go. The server ends each open subscription as complete, so a client that follows the event, such as `follow` with `AIRCON_URL`, exits with 0. The server answers each call in progress before it closes. The program gives these calls a grace period of five seconds, because the default grace period of one second of the command line can end a call that a provider answers slowly. Each of the two capabilities gives the application of its session to the surface: `httpHandler(application, …)` and `runMcpStdio(application, …)` in core-ts, `yield* Session.Application` in core-effect, `call.application()` in core-rust, and `call.Application()` in core-go. So the same two capabilities serve the application that runs the unit and the application that forwards to a server.
+`aircon serve --help` writes the usage and the description, and `listCatalog` has both capabilities, as for each other command. `aircon.server.run` [finishes after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, it closes the server and ends the call with its value. The HTTP listener uses `serveUntilCancelled` in core-ts, `NodeServer.serveUntilCancelled` in core-effect, `remote::serve_until_cancelled` in core-rust, and `remote.ServeUntilCancelled` in core-go. The server ends each open subscription as complete, so a client that follows the event, such as `follow` with `AIRCON_URL`, exits with 0. The server answers each call in progress before it closes. The program gives these calls a grace period of five seconds, because the default grace period of one second of the command line can end a call that a provider answers slowly. Each of the two capabilities gives the application of its session to the surface: `httpHandler(application, …)` and `runMcpStdio(application, …)` in core-ts, `yield* Session.Application` in core-effect, `call.application()` in core-rust, and `call.Application()` in core-go. So the same two capabilities serve the application that runs the unit and the application that forwards to a server.
 
-With `AIRCON_URL` set, the program [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server, which is a provider. It gives a handler only to what it runs itself, and forwards each other generated declaration (`declarations` in `acidcatgen/catalog.ts` or `acidcatgen/mod.rs`, `catalog.Declarations` in Go) with one call: `forwardRest` in core-ts, `App.forwardRest` in core-effect, `App::forward_rest` in core-rust, and `app.ForwardRest` in core-go. In core-ts and core-effect, a session opened on `forwardedTo(client)` accepts the generated declarations in `acidcatgen/catalog.ts` directly in `session.handle`, `session.call`, `session.eventHandle`, `Session.execute`, `Session.outcome`, `Session.follow` and `Handles.open`, validating and decoding remote values, failures and event payloads with the schemas of the declarations. The README of each core tells the model in its section "Forward to a provider". The client goes through a lazy provider (`lazyProvider` in core-ts, `Provider.lazy` in core-effect, `lazy_provider` in core-rust, `acidcat.LazyProvider` in core-go): the first forwarded call asks the server for its capabilities, and `--help` sends no request. `list` then shows the availability that the server gives. `aircon.server.run` and `aircon.mcp.serve` still run in the program, so `AIRCON_URL=… aircon mcp` is an MCP server for the unit of the server, and `AIRCON_URL=… aircon serve` serves it again. Start each server in its own terminal:
+With `AIRCON_URL` set, the program [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server, which is a provider. It gives a handler only to what it runs itself, and forwards each other generated declaration (`declarations` in `acidcatgen/catalog.ts` or `acidcatgen/mod.rs`, `catalog.Declarations` in Go) with one call: `forwardRest` in core-ts, `App.forwardRest` in core-effect, `App::forward_rest` in core-rust, and `app.ForwardRest` in core-go. In core-ts and core-effect, a session opened on `forwardedTo(client)` accepts the generated declarations in `acidcatgen/catalog.ts` directly in `session.handle`, `session.call`, `session.eventHandle`, `Session.execute`, `Session.outcome`, `Session.follow` and `Handles.open`, validating and decoding remote values, failures and event payloads with the schemas of the declarations. The README of each core tells the model in its section "Forward to a provider". The client goes through a lazy provider (`lazyProvider` in core-ts, `Provider.lazy` in core-effect, `lazy_provider` in core-rust, `acidcat.LazyProvider` in core-go): the first forwarded call asks the server for its capabilities, and `--help` sends no request. `listCatalog` then shows the availability that the server gives. `aircon.server.run` and `aircon.mcp.serve` still run in the program, so `AIRCON_URL=… aircon mcp` is an MCP server for the unit of the server, and `AIRCON_URL=… aircon serve` serves it again. Start each server in its own terminal:
 
 ```sh
 node core-ts/cli.ts serve --port 8080

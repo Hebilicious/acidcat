@@ -17,7 +17,7 @@ function cliArguments(args: readonly string[]): readonly string[] {
   if (fault === "optional-required-repeated-flag" && args.length === 2 && args[0] === "fixture" && args[1] === "repeat") {
     return ["fixture", "repeat", "--items", "[]"];
   }
-  if (fault === "run-before-validate" && args.length === 3 && ((args[0] === "call" && args[1] === "fixture.hold") || (args[0] === "watch" && args[1] === "fixture.watch"))) {
+  if (fault === "run-before-validate" && args.length === 3 && ((args[0] === "callCapability" && args[1] === "fixture.hold") || (args[0] === "watchEvent" && args[1] === "fixture.watch"))) {
     try {
       const parsed: unknown = JSON.parse(args[2] ?? "");
       if (isObject(parsed) && typeof parsed.key !== "string" && typeof parsed.marker === "string") {

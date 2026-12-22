@@ -221,11 +221,6 @@ func RunCLI[C any](
 	}
 
 	for _, cmd := range commands {
-		if slices.Contains(facts.GenericCommands, cmd.path[0]) {
-			return 0, template.Fill(facts.GenericCommandMessage, map[string]string{
-				"command": strings.Join(cmd.path, " "),
-			})
-		}
 		for _, other := range commands {
 			if len(other.path) > len(cmd.path) && sliceStartsWith(other.path, cmd.path) {
 				return 0, template.Fill(facts.SharedPrefixMessage, map[string]string{
@@ -306,10 +301,10 @@ func RunCLI[C any](
 			return nil
 		}
 		first := prefix[0]
-		if first == "call" || first == "list" {
+		if first == "callCapability" || first == "listCatalog" {
 			return nil
 		}
-		if first == "watch" {
+		if first == "watchEvent" {
 			if len(prefix) < 2 {
 				return nil
 			}
@@ -429,10 +424,10 @@ func RunCLI[C any](
 			for _, cmd := range commands {
 				lines = append(lines, "  "+strings.Join(cmd.path, " "))
 			}
-			lines = append(lines, "  call <id> [input]")
-			lines = append(lines, "  list")
+			lines = append(lines, "", "Generic commands:", "  callCapability <id> [input]")
+			lines = append(lines, "  listCatalog")
 			if len(eventIDs) > 0 {
-				lines = append(lines, "  watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]")
+				lines = append(lines, "  watchEvent <id> [flags] [--cursor <string>] [--max-age-ms <integer>]")
 			}
 			if len(aliasRes.aliases) > 0 {
 				lines = append(lines, "", "Aliases:")
@@ -460,7 +455,7 @@ func RunCLI[C any](
 			return ExitValue, nil
 		}
 
-		if first == "list" {
+		if first == "listCatalog" {
 			availability, cf := provider.Capabilities(ioCfg.Ctx)
 			if cf != nil {
 				return p.callFailure(ioCfg, cf), nil
@@ -506,7 +501,7 @@ func RunCLI[C any](
 			}
 			for _, id := range eventIDs {
 				ev, _ := events[id].(map[string]any)
-				evRows = append(evRows, [2]string{"watch " + id, descriptionOf(ev)})
+				evRows = append(evRows, [2]string{"watchEvent " + id, descriptionOf(ev)})
 				item := map[string]any{
 					"kind":        "event",
 					"id":          id,
@@ -526,7 +521,7 @@ func RunCLI[C any](
 			return ExitValue, nil
 		}
 
-		if first == "call" {
+		if first == "callCapability" {
 			if len(effectiveArgs) < 2 {
 				return 0, newUsageError("Give the id of a capability.", ExitInvalidInput)
 			}
@@ -562,7 +557,7 @@ func RunCLI[C any](
 			return p.outcome(ioCfg, id, outcome), nil
 		}
 
-		if first == "watch" {
+		if first == "watchEvent" {
 			return runWatch(provider, p, catalog, types, options.Name, effectiveArgs[1:], ioCfg, uploadAttachment, fc)
 		}
 
@@ -1826,7 +1821,7 @@ func helpText(synopsis, desc string, input map[string]any, isEvent bool, positio
 func capabilitySynopsis(program, id string, input map[string]any, cfg cliFlagConfig) string {
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
-			return fmt.Sprintf("%s call %s '<json>'", program, id)
+			return fmt.Sprintf("%s callCapability %s '<json>'", program, id)
 		}
 	}
 	words := []string{program}
@@ -1850,10 +1845,10 @@ func eventSynopsis(program, id string, input map[string]any, fc flagCase) string
 	resume := "[--cursor <string>] [--max-age-ms <integer>]"
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
-			return fmt.Sprintf("%s watch %s '<json>' %s", program, id, resume)
+			return fmt.Sprintf("%s watchEvent %s '<json>' %s", program, id, resume)
 		}
 	}
-	words := []string{program, "watch", id}
+	words := []string{program, "watchEvent", id}
 	for _, entry := range cliFlagEntries(input, true, cliFlagConfig{flagCase: fc}) {
 		if entry.required {
 			words = append(words, entry.token)
@@ -1882,7 +1877,7 @@ func commandList(prefix []string, iterate func(yield func([]string, string))) st
 func capabilityUsage(program, id string, input map[string]any, cfg cliFlagConfig) string {
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
-			return fmt.Sprintf("%s call %s '<json>'", program, id)
+			return fmt.Sprintf("%s callCapability %s '<json>'", program, id)
 		}
 	}
 	words := []string{program}
@@ -1897,10 +1892,10 @@ func eventUsage(program, id string, input map[string]any, fc flagCase) string {
 	resume := "[--cursor <string>] [--max-age-ms <integer>]"
 	if input != nil {
 		if _, hasProps := input["properties"]; !hasProps {
-			return fmt.Sprintf("%s watch %s '<json>' %s", program, id, resume)
+			return fmt.Sprintf("%s watchEvent %s '<json>' %s", program, id, resume)
 		}
 	}
-	words := []string{program, "watch", id}
+	words := []string{program, "watchEvent", id}
 	if input != nil {
 		words = append(words, cliFlags(input, cliFlagConfig{flagCase: fc})...)
 	}

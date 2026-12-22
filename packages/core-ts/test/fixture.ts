@@ -333,6 +333,7 @@ export const fixture = defineApp<Context>({
             page: { capability: "fixture.document", arguments: ["text"] },
             read: { capability: "fixture.read", arguments: ["text"] },
             pages: { capability: "fixture.pages" },
+            list: { capability: "fixture.pages" },
             flagsets: { capability: "fixture.flagsets" },
             "flagsets-fixed": { capability: "fixture.flagsets", input: { label: "fixed", note: "fixed", endpoint: { address: "tcp://fixed" } } },
           },

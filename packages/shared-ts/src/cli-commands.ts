@@ -1,5 +1,4 @@
 import {
-  CLI_GENERIC_COMMANDS,
   CLI_RESUME_FLAGS,
   cliAliasFlagSets,
   cliAliasInput,
@@ -57,8 +56,8 @@ export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases
 
   return (args) => {
     const [first, second] = args;
-    if (first === undefined || first === "call" || first === "list") return [];
-    if (first === "watch") return second === undefined ? [] : (events.get(second) ?? resumeOnly);
+    if (first === undefined || first === "callCapability" || first === "listCatalog") return [];
+    if (first === "watchEvent") return second === undefined ? [] : (events.get(second) ?? resumeOnly);
     const capability = capabilities.find(({ path }) => path.length <= args.length && path.every((word, index) => args[index] === word));
     if (capability !== undefined) return capability.flags;
     const named = cliAliasOfArgs(declared.aliases, paths, args);
@@ -71,10 +70,6 @@ export function commandValueFlags(catalog: CatalogDocument, declared: CliAliases
 }
 
 export function checkCommandPaths(paths: readonly (readonly string[])[]): void {
-  for (const path of paths) {
-    const [first] = path;
-    if (first !== undefined && CLI_GENERIC_COMMANDS.some((command) => command === first)) throw new Error(filled(MESSAGES.genericCommand, { command: path.join(" ") }));
-  }
   for (const path of paths) {
     const longer = paths.find((other) => other.length > path.length && path.every((word, index) => other[index] === word));
     if (longer !== undefined) throw new Error(filled(MESSAGES.sharedPrefix, { command: path.join(" "), longer: longer.join(" ") }));

@@ -80,6 +80,9 @@
             "held-keys": {
               "capability": "fixture.held"
             },
+            "list": {
+              "capability": "fixture.pages"
+            },
             "notes": {
               "capability": "fixture.raw"
             },

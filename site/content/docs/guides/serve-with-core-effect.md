@@ -267,7 +267,7 @@ targets: {
 
 ```sh
 node cli.ts --on      # the same call as: node cli.ts aircon power set --on
-node cli.ts follow    # the same subscription as: node cli.ts watch aircon.status.changed
+node cli.ts follow    # the same subscription as: node cli.ts watchEvent aircon.status.changed
 node cli.ts           # the default alias: node cli.ts status
 node cli.ts export status.json  # the same call as: node cli.ts aircon status export --path status.json
 ```
@@ -299,7 +299,7 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
 }
 ```
 
-On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.execute`, `session.call`, `session.outcome`, `Handles.open`) and typed subscriptions (`session.follow`, `session.event`), the session accepts the generated declarations that were forwarded, encodes decoded inputs, and decodes remote values, failures and payloads with their Effect Schemas. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
+On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.execute`, `session.call`, `session.outcome`, `Handles.open`) and typed subscriptions (`session.follow`, `session.event`), the session accepts the generated declarations that were forwarded, encodes decoded inputs, and decodes remote values, failures and payloads with their Effect Schemas. `listCatalog` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 ## Serve Cap'n Proto
 

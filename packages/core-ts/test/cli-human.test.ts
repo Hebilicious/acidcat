@@ -93,7 +93,7 @@ test("a formatter that throws, and a value that does not decode, give the generi
 });
 
 test("the formatter of an event with no payload schema gets an empty object, and an empty text writes nothing", async () => {
-  assert.deepEqual(await writes([cliFormat(tick, () => "tick!")], "watch", "probe.tick"), ["tick!"]);
+  assert.deepEqual(await writes([cliFormat(tick, () => "tick!")], "watchEvent", "probe.tick"), ["tick!"]);
   assert.deepEqual(await writes([cliFormat(read, () => "")], "probe", "read"), []);
 });
 
@@ -195,14 +195,14 @@ test("auto gives the human form only on a terminal", async () => {
 
 test("the JSON form writes a value, a failure and the list on one line, and on a terminal it writes the value with an indent of 2", async () => {
   assert.deepEqual(await runWith(undefined, ["probe", "read", "--broken"]), { code: 1, out: [JSON.stringify({ _tag: "Broken", part: "sensor" })], err: [] });
-  const { code, out } = await runWith(undefined, ["list"]);
+  const { code, out } = await runWith(undefined, ["listCatalog"]);
   assert.equal(code, 0);
   assert.equal(out.length, 1);
   assert.equal(out[0], JSON.stringify(JSON.parse(out[0] ?? "")));
   assert.deepEqual(await runWith(undefined, ["probe", "read"], undefined, true), { code: 0, out: ['{\n  "name": "attic",\n  "celsius": 21\n}'], err: [] });
 });
 
-test("the command line stops when it starts if an output flag has the name of a flag of watch, an alias or an input", async () => {
+test("the command line stops when it starts if an output flag has the name of a flag of watchEvent, an alias or an input", async () => {
   const fails = (names: readonly string[], message: string) => assert.rejects(runWith({ flags: [{ names, form: "json" }] }, ["probe", "read"]), { message });
   await fails(["--cursor"], "The output flag --cursor has the same name as the flag --cursor of watch.");
   await fails(["--now"], "The output flag --now has the same name as the flag alias --now.");

@@ -55,14 +55,14 @@ export function testCompiledCliCore(name: string, aircon: string): void {
     const [status, schedule, list, unknown] = await Promise.all([
       run(t, "status", "--output", "human"),
       run(t, "aircon", "schedule", "set", "--days", "mon", "--days", "fri", "--hours", "7", "--hours", "18", "--output=human"),
-      run(t, "list", "-o", "human"),
-      run(t, "call", "nope", "-o", "human"),
+      run(t, "listCatalog", "-o", "human"),
+      run(t, "callCapability", "nope", "-o", "human"),
     ]);
     assert.deepEqual([status.code, status.stdout], [0, `${STATUS_OFF}\n`]);
     assert.deepEqual([schedule.code, schedule.stdout], [0, `${SCHEDULE_LAYOUT}\n`]);
     assert.equal(list.code, 0);
     assert.ok(list.stdout.startsWith("Capabilities\n  aircon status get "), list.stdout);
-    assert.ok(list.stdout.includes("\nEvents\n  watch aircon.status.changed"), list.stdout);
+    assert.ok(list.stdout.includes("\nEvents\n  watchEvent aircon.status.changed"), list.stdout);
     assert.equal(unknown.code, 2);
     assert.ok(unknown.stderr.startsWith("error (unknown-capability): "), unknown.stderr);
   });
@@ -85,8 +85,8 @@ export function testCompiledCliCore(name: string, aircon: string): void {
 
     const proxy = await subscriptionProxy(context, url);
     const watcher = client(proxy.url);
-    const watch = watcher("watch", "aircon.status.changed");
-    const [human, follow] = [watcher("--output", "human", "watch", "aircon.status.changed"), watcher("follow")];
+    const watch = watcher("watchEvent", "aircon.status.changed");
+    const [human, follow] = [watcher("--output", "human", "watchEvent", "aircon.status.changed"), watcher("follow")];
     const lines = Promise.all([firstLine(watch, watch.stdout, context), firstLine(human, human.stdout, context), firstLine(follow, follow.stdout, context)]);
     await proxy.started(3);
     assert.equal((await finish(remote("aircon", "fan", "set", "--speed", "high"))).code, 0);
