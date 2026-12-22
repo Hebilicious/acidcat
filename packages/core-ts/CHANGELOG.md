@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.57.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.56.0...npm/v0.57.0) (2026-12-22)
+
+### Features
+
+- stop the MCP stdio server when its call is cancelled ([#567](https://github.com/Hebilicious/acidcat/pull/567), [`ac71598`](https://github.com/Hebilicious/acidcat/commit/ac7159815748c9c9f4e2f4f0c5fd7d77b845e03f))
+
 ## [0.56.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.55.0...npm/v0.56.0) (2026-12-22)
 
 ### Features

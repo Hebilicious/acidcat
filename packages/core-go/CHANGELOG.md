@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.23.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.22.0...packages/core-go/v0.23.0) (2026-12-22)
+
+### Features
+
+- stop the MCP stdio server when its call is cancelled ([#567](https://github.com/Hebilicious/acidcat/pull/567), [`ac71598`](https://github.com/Hebilicious/acidcat/commit/ac7159815748c9c9f4e2f4f0c5fd7d77b845e03f))
+
 ## [0.22.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.21.0...packages/core-go/v0.22.0) (2026-12-22)
 
 ### Features
