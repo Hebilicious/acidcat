@@ -118,7 +118,7 @@ export function lazyProviderWith<Failure>(connect: () => Promise<Result<Provider
   };
 }
 
-async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+export async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
   if (signal === undefined) return promise;
   if (signal.aborted) return undefined;
   const settled = new AbortController();

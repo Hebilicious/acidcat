@@ -104,8 +104,9 @@ const serverRun = capability({
 
 const mcpServe = capability({
   ...catalog.airconMcpServe,
-  run: async ({ textOnly }, { application }) => {
-    await runMcpStdio(application, { name: "aircon", version: "0.1.0", textOnly, attachments: { store: memoryAttachmentStore() } });
+  finishAfterCancel: true,
+  run: async ({ textOnly }, { application, signal }) => {
+    await runMcpStdio(application, { name: "aircon", version: "0.1.0", textOnly, signal, attachments: { store: memoryAttachmentStore() } });
     return ok(null);
   },
 });

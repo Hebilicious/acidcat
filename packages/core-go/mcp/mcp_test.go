@@ -493,3 +493,26 @@ func TestMCPOnResponseDecoratesHeaders(t *testing.T) {
 		t.Fatalf("unexpected handshake headers: bm=%q reqId=%q", hsRec.Header().Get("x-d1-bookmark"), hsRec.Header().Get("X-Request-Id"))
 	}
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (read readerFunc) Read(p []byte) (int, error) { return read(p) }
+
+func TestReadLinesStopsReadingWhenTheContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reads := 0
+	input := readerFunc(func(p []byte) (int, error) {
+		reads++
+		cancel()
+		return copy(p, "{"), nil
+	})
+	for _, state := range []string{"cancelled during a read", "already cancelled"} {
+		for line := range readLines(ctx, input) {
+			t.Fatalf("%s: got the line %q", state, line)
+		}
+		if reads != 1 {
+			t.Fatalf("%s: got %d reads, want 1", state, reads)
+		}
+	}
+}

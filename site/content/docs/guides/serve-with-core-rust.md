@@ -152,7 +152,7 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 | Surface | Function |
 | --- | --- |
 | MCP through HTTP | `mcp::McpSurface::new(app, context, McpOptions::new(name, version))` |
-| MCP through stdio | `mcp::serve_stdio(app, context, McpStdioOptions::new(name, version))` |
+| MCP through stdio | `mcp::serve_stdio(app, context, McpStdioOptions::new(name, version))`. It returns when standard input ends or the field `cancel` of the options is cancelled |
 | HTTP | `http::HttpSurface::new(app, context, HttpOptions::default())` |
 | CLI | `cli::cli_main(app, context, CliOptions::new(name, version))` |
 

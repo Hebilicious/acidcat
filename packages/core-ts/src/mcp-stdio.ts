@@ -15,6 +15,7 @@ import { eventCapabilities, listEvents, servesEvents, startEventStream, unsuppor
 import type { OpenSession } from "./mcp-events.ts";
 import { PollLeases } from "./mcp-poll.ts";
 import type { PollOptions } from "./mcp-poll.ts";
+import { untilAborted } from "./provider.ts";
 import { createSession, isApplication } from "./session.ts";
 import type { Session } from "./session.ts";
 
@@ -46,11 +47,16 @@ export interface McpStdioSettings {
   readonly clock?: Clock | undefined;
   /** Enable MCP attachment `resources/read` for `attachment://<handle>` and custom attachment store. */
   readonly attachments?: McpAttachmentsOptions | undefined;
+  /** Stops the server before the input ends, for example the signal of the call of a capability that serves MCP. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface McpStdioIo {
-  /** Standard input: bytes or text, one JSON-RPC message on each line. */
-  readonly input: AsyncIterable<string | Uint8Array>;
+  /**
+   * Standard input: bytes or text, one JSON-RPC message on each line. When the option `signal` aborts, the server calls
+   * `destroy`, which each Node.js stream has, so that the input does not keep the process running.
+   */
+  readonly input: AsyncIterable<string | Uint8Array> & { readonly destroy?: () => unknown };
   /** Write one line to standard output. The text ends with a newline. */
   readonly write: (text: string) => void;
 }
@@ -84,10 +90,10 @@ function readMessage(body: JsonObject): Message {
 }
 
 /**
- * Serve the MCP server on the lines of `io.input` until the input ends. Then the session closes: the calls in progress
- * are cancelled, and the promise resolves. This function works in all runtimes. The default `io` is the standard input
- * and output of the process. Give the `application` of a call or a subscription to serve the application of its
- * session, with the context of its session.
+ * Serve the MCP server on the lines of `io.input` until the input ends or `signal` aborts. Then the session closes: the
+ * calls in progress are cancelled, and the promise resolves. This function works in all runtimes. The default `io` is
+ * the standard input and output of the process. Give the `application` of a call or a subscription to serve the
+ * application of its session, with the context of its session.
  */
 export function runMcpStdio(application: Application, settings: McpStdioSettings, io?: McpStdioIo): Promise<void>;
 export function runMcpStdio<Context>(app: App<Context>, options: McpStdioOptions<Context>, io?: McpStdioIo): Promise<void>;
@@ -132,9 +138,17 @@ export async function runMcpStdio<Context>(app: App<Context> | Application, opti
     { leases, open },
     skills,
   );
+  const { signal } = options;
+  const read = async () => {
+    for await (const line of lines(io.input, signal)) {
+      if (signal?.aborted === true) return;
+      server.receive(line);
+    }
+  };
   try {
-    for await (const line of lines(io.input)) server.receive(line);
+    if (signal?.aborted !== true) await untilAborted(read(), signal);
   } finally {
+    if (signal?.aborted === true) io.input.destroy?.();
     await server.close();
   }
 }
@@ -149,10 +163,11 @@ export function main<Context>(app: App<Context>, options: McpStdioOptions<Contex
 
 const processStdio = (): McpStdioIo => ({ input: process.stdin, write: (text) => process.stdout.write(text) });
 
-async function* lines(input: AsyncIterable<string | Uint8Array>): AsyncGenerator<string> {
+async function* lines(input: AsyncIterable<string | Uint8Array>, signal: AbortSignal | undefined): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let rest = "";
   for await (const chunk of input) {
+    if (signal?.aborted === true) return;
     rest += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
     const parts = rest.split("\n");
     rest = parts.pop() ?? "";

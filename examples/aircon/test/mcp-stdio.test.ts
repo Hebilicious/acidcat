@@ -7,7 +7,7 @@ import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotoc
 
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith } from "./run.ts";
-import { startServer } from "./server.ts";
+import { firstLine, startServer } from "./server.ts";
 
 type Core = "core-ts" | "core-effect" | "core-rust" | "core-go";
 
@@ -98,6 +98,19 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
     const lines = stdout.split("\n").filter((line) => line !== "");
     assert.ok(lines.length > 0);
     for (const line of lines) assert.partialDeepStrictEqual(JSON.parse(line), { jsonrpc: "2.0" }, line);
+  });
+
+  test(`aircon mcp of ${core} closes after an interrupt while standard input is open, and exits with 0`, async (t) => {
+    const [command, ...args] = program(core);
+    const child = spawn(command, [...args, "mcp"], { stdio: ["pipe", "pipe", "pipe"], ...endsWith(t) });
+    let stderr = "";
+    child.stderr.setEncoding("utf-8").on("data", (chunk: string) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+    const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/stream", params: { _meta, name: "aircon.status.changed", arguments: {} } })}\n`);
+    await firstLine(child, child.stdout, t);
+    child.kill("SIGINT");
+    assert.deepEqual({ code: await exited, stderr }, { code: 0, stderr: "" });
   });
 
   test(`with AIRCON_URL, aircon mcp of ${core} runs in the program and controls the unit of the server`, async (t) => {

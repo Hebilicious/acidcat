@@ -27,6 +27,9 @@ type StdioOptions struct {
 	BufferLimit  int
 	Poll         PollOptions
 	Attachments  *AttachmentsOptions
+	// Ctx stops the server before its input ends, for example the context of the call of a capability that serves MCP.
+	// A read of the input that is in progress then goes on until it returns, and the server drops what it reads.
+	Ctx context.Context
 }
 
 func NewStdioOptions(name, version string) StdioOptions {
@@ -51,6 +54,9 @@ func normalizeStdioOptions(opts StdioOptions) StdioOptions {
 		opts.BufferLimit = acidcat.DefaultBufferLimit
 	}
 	opts.Poll = normalizePollOptions(opts.Poll)
+	if opts.Ctx == nil {
+		opts.Ctx = context.Background()
+	}
 	return opts
 }
 
@@ -109,14 +115,15 @@ func RunStdio[C any](app *acidcat.Application[C], appCtx C, options StdioOptions
 		}
 	}()
 
-	reader := bufio.NewReader(input)
-	for {
-		line, err := reader.ReadString('\n')
-		if len(line) > 0 {
-			srv.receive(line)
-		}
-		if err != nil {
-			break
+	lines := readLines(opts.Ctx, input)
+	for reading := true; reading && opts.Ctx.Err() == nil; {
+		select {
+		case <-opts.Ctx.Done():
+		case line, open := <-lines:
+			if open {
+				srv.receive(line)
+			}
+			reading = open
 		}
 	}
 
@@ -135,6 +142,43 @@ func RunStdio[C any](app *acidcat.Application[C], appCtx C, options StdioOptions
 	srv.tasks.Wait()
 	close(outCh)
 	<-writerDone
+}
+
+type contextReader struct {
+	ctx   context.Context
+	input io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.input.Read(p)
+}
+
+func readLines(ctx context.Context, input io.Reader) <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		reader := bufio.NewReader(contextReader{ctx, input})
+		for {
+			line, err := reader.ReadString('\n')
+			if ctx.Err() != nil {
+				return
+			}
+			if len(line) > 0 {
+				select {
+				case lines <- line:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return lines
 }
 
 func availableIDsKey[C any](session *acidcat.Session[C]) string {

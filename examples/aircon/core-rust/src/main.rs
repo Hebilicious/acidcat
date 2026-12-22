@@ -288,17 +288,22 @@ fn serving(app: App<Unit>) -> App<Unit> {
                     },
                 ),
         )
-        .capability(catalog::aircon_mcp_serve::<Unit>().run(
-            |AirconMcpServeInput { text_only }, call| async move {
-                let options = McpStdioOptions {
-                    text_only: text_only.unwrap_or(false),
-                    attachments: Some(McpAttachments::new(Arc::new(MemoryAttachmentStore::new()))),
-                    ..McpStdioOptions::new("aircon", "0.1.0")
-                };
-                serve_stdio(call.application(), call.context_arc(), options).await;
-                Ok(())
-            },
-        ))
+        .capability(
+            catalog::aircon_mcp_serve::<Unit>()
+                .finish_after_cancel()
+                .run(|AirconMcpServeInput { text_only }, call| async move {
+                    let options = McpStdioOptions {
+                        text_only: text_only.unwrap_or(false),
+                        attachments: Some(McpAttachments::new(Arc::new(
+                            MemoryAttachmentStore::new(),
+                        ))),
+                        cancel: call.cancel_token().clone(),
+                        ..McpStdioOptions::new("aircon", "0.1.0")
+                    };
+                    serve_stdio(call.application(), call.context_arc(), options).await;
+                    Ok(())
+                }),
+        )
 }
 
 fn word(value: impl Serialize) -> String {

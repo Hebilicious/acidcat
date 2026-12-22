@@ -148,7 +148,7 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 | Surface | Function |
 | --- | --- |
 | MCP through HTTP | `mcp.NewSurface(app, context, mcp.NewOptions(name, version))` |
-| MCP through stdio | `mcp.ServeStdio(app, context, mcp.NewStdioOptions(name, version))` |
+| MCP through stdio | `mcp.ServeStdio(app, context, mcp.NewStdioOptions(name, version))`. It returns when standard input ends or the field `Ctx` of the options is done |
 | HTTP | `httpapi.NewSurface(app, context, httpapi.DefaultOptions())` |
 | CLI | `cli.CLIMain(app, context, cli.NewCLIOptions(name, version))` |
 

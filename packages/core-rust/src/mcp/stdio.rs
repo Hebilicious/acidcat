@@ -48,6 +48,9 @@ pub struct McpStdioOptions {
     pub poll: PollOptions,
     /// Serve attachment handles in tool calls and `attachment://` URIs via `resources/read`.
     pub attachments: Option<McpAttachments>,
+    /// Stops the server before the input ends, for example the token of the call of a capability that serves MCP. The
+    /// default is a token that nothing cancels.
+    pub cancel: CancellationToken,
 }
 
 impl McpStdioOptions {
@@ -62,12 +65,14 @@ impl McpStdioOptions {
             buffer_limit: DEFAULT_BUFFER_LIMIT,
             poll: PollOptions::default(),
             attachments: None,
+            cancel: CancellationToken::new(),
         }
     }
 }
 
-/// Serve the MCP server on the standard input and output of the process, until standard input ends. The logs go to
-/// standard error.
+/// Serve the MCP server on the standard input and output of the process, until standard input ends or
+/// [`McpStdioOptions::cancel`] is cancelled. The logs go to standard error. A read of standard input that is in progress
+/// after a cancellation holds back the shutdown of the Tokio runtime, but not [`std::process::exit`].
 ///
 /// # Panics
 ///
@@ -87,8 +92,8 @@ pub async fn serve_stdio<C: Send + Sync + 'static>(
     .await;
 }
 
-/// Serve the MCP server on the lines of `input` until the input ends. Then the session closes: the calls in progress
-/// are cancelled, and the function returns when the last messages are written.
+/// Serve the MCP server on the lines of `input` until the input ends or [`McpStdioOptions::cancel`] is cancelled. Then
+/// the session closes: the calls in progress are cancelled, and the function returns when the last messages are written.
 ///
 /// # Panics
 ///
@@ -182,9 +187,10 @@ pub async fn run_stdio<C, R, W>(
     let mut line = Vec::new();
     loop {
         line.clear();
-        match reader.read_until(b'\n', &mut line).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => server.receive(&String::from_utf8_lossy(&line)),
+        let read = reader.read_until(b'\n', &mut line);
+        match server.options.cancel.run_until_cancelled(read).await {
+            None | Some(Ok(0) | Err(_)) => break,
+            Some(Ok(_)) => server.receive(&String::from_utf8_lossy(&line)),
         }
     }
 

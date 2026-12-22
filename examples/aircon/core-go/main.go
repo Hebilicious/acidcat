@@ -273,8 +273,10 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 		).
 		Capability(
 			acidcatgen.AirconMcpServe[*Unit]().
-				Run(func(_ context.Context, in acidcatgen.AirconMcpServeInput, call *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+				FinishAfterCancel().
+				Run(func(ctx context.Context, in acidcatgen.AirconMcpServeInput, call *acidcat.Call[*Unit, acidcat.NoFailure]) (acidcat.NoOutput, error) {
 					opts := mcp.NewStdioOptions("aircon", "0.1.0")
+					opts.Ctx = ctx
 					if in.TextOnly != nil {
 						opts.TextOnly = *in.TextOnly
 					}

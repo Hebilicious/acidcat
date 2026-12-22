@@ -224,7 +224,7 @@ Add the capabilities and the events in the order that the command line lists the
 | Surface | Function |
 | --- | --- |
 | MCP through HTTP | `mcp::McpSurface::new(app, context, McpOptions::new(name, version))` |
-| MCP through stdio | `mcp::serve_stdio(app, context, McpStdioOptions::new(name, version))` |
+| MCP through stdio | `mcp::serve_stdio(app, context, McpStdioOptions::new(name, version))`. It returns when standard input ends or `McpStdioOptions::cancel` is cancelled |
 | HTTP | `http::HttpSurface::new(app, context, HttpOptions::default())` |
 | CLI | `cli::cli_main(app, context, CliOptions::new(name, version))` |
 
@@ -539,8 +539,11 @@ fn serving(app: App<Unit>) -> App<Unit> {
             }),
     )
     .capability(
-        catalog::aircon_mcp_serve::<Unit>().run(|(), call| async move {
-            let options = McpStdioOptions::new("aircon", "0.1.0");
+        catalog::aircon_mcp_serve::<Unit>().finish_after_cancel().run(|(), call| async move {
+            let options = McpStdioOptions {
+                cancel: call.cancel_token().clone(),
+                ..McpStdioOptions::new("aircon", "0.1.0")
+            };
             serve_stdio(call.application(), call.context_arc(), options).await;
             Ok(())
         }),

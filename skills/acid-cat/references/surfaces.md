@@ -65,8 +65,9 @@ Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-know
 - The process is one session. Standard output carries only MCP messages. Write logs to standard error.
 - The server tells the client when the set of available tools changes (`notifications/tools/list_changed`).
 - When standard input ends, the server cancels the calls in progress, ends each subscription as complete, and exits.
+- In a capability of the command line, the server must also stop when its call is cancelled. If not, the open standard input keeps the process running after Ctrl+C until the grace period ends. Make the capability finish after a cancellation, and give the server the cancellation of the call: `runMcpStdio(application, { …, signal })` in core-ts, `McpStdioOptions { cancel: call.cancel_token().clone(), .. }` in core-rust, `options.Ctx = ctx` in core-go. In core-effect, `finishAfterCancel: true` is enough. The process then exits with 0.
 - The messages of each `events/stream` request go to standard output, with the id of the request in `_meta["io.modelcontextprotocol/subscriptionId"]`. `notifications/cancelled` with that id cancels the subscription.
-- `events/poll` serves poll leases. When standard input ends, the leases end. Webhook delivery is not served through stdio.
+- `events/poll` serves poll leases. When the server stops, the leases end. Webhook delivery is not served through stdio.
 
 ## HTTP
 
