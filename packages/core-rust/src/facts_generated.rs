@@ -285,6 +285,21 @@ pub(crate) const CLI_RESUME_FLAG_DESCRIPTIONS: [(&str, &str); 2] = [
     ),
 ];
 
+pub(crate) mod generic_messages {
+    pub const NOT_OBJECT: &str = "{where}: options.cli.generic must be false or an object";
+    pub const UNKNOWN_MEMBER: &str =
+        "{where}: options.cli.generic has the unknown member {members}";
+    pub const BAD_HELP: &str = "{where}: options.cli.generic.help must be true or false";
+    pub const BAD_VALUE: &str = "{where}: options.cli.generic.{command} must be false or a name";
+    pub const BAD_NAME: &str = "{where}: the name {name} of {command} in options.cli.generic must start with a letter or _, and have only the letters a-z and A-Z, the digits 0-9, _ and -";
+    pub const NAME_TAKEN: &str = "{where}: the name {name} of {command} in options.cli.generic is the first word of a command or of an alias";
+    pub const NAME_TWICE: &str =
+        "{where}: options.cli.generic gives the name {name} to two generic commands";
+    pub const CAPABILITY_UNREACHABLE: &str = "{where}: options.cli.generic removes callCapability, so {id} needs an alias: its input schema has no properties, so its command has no flags";
+    pub const EVENT_UNREACHABLE: &str =
+        "{where}: options.cli.generic removes watchEvent, so the event {id} needs an alias";
+}
+
 pub(crate) mod filter_messages {
     pub const NO_OPERATOR: &str = "The filter {filter} of --where has no operator. Use = or !=.";
     pub const OTHER_OPERATOR: &str = "The filter {filter} of --where has the operator {operator} after the field {field}. Use = or !=.";

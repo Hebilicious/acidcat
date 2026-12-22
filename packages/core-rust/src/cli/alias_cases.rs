@@ -77,6 +77,40 @@ fn the_aliases_give_the_errors_the_aliases_and_the_default_of_the_model_in_each_
     }
 }
 
+#[test]
+fn the_aliases_give_the_errors_and_the_generic_commands_of_the_model_in_each_case() {
+    let fixture: Value = serde_json::from_str(CASES).expect("the cases of the model are JSON");
+    let target = fixture["target"].as_str().expect("a target");
+    let capabilities = target_entries(&fixture["generic"]["capabilities"]);
+    let events = target_entries(&fixture["generic"]["events"]);
+    let cases = fixture["generic"]["cases"]
+        .as_array()
+        .expect("a list of cases");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let catalog = json!({
+            "targets": { target: { "surfaces": ["cli"], "options": { "cli": case["settings"] } } },
+            "capabilities": capabilities,
+            "events": events,
+        });
+        let result = cli_aliases(&catalog, target);
+        assert_eq!(json!(result.errors), case["errors"], "{case}");
+        if !result.errors.is_empty() {
+            continue;
+        }
+        let commands = json!({
+            "callCapability": result.generic.call,
+            "listCatalog": result.generic.list,
+            "watchEvent": result.generic.watch,
+        });
+        assert_eq!(
+            (&commands, &json!(result.generic.help)),
+            (&case["commands"], &case["help"]),
+            "{case}"
+        );
+    }
+}
+
 fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()
