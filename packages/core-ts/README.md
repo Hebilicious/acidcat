@@ -241,7 +241,7 @@ export const aircon = defineApp<Context>({ ...catalog.application, capabilities:
 | `createSession(app, options)` | [TypeScript](../../spec/surfaces/typescript.md), which maps the [programmatic surface](../../spec/surfaces/programmatic.md) | A session with a handle per capability and an event handle per event |
 | `mcpHandler(app, options)` | [MCP](../../spec/surfaces/mcp.md#http) over HTTP | `(request: Request) => Promise<Response>` |
 | `mcpHandshake(handler)` | [MCP](../../spec/surfaces/mcp.md#earlier-revisions-through-http), earlier revisions | The handler, plus the `initialize` handshake. From [`@acid-cat/mcp-handshake`](../mcp-handshake) |
-| `mcpStdioMain(app, options)`, `runMcpStdio(…)` | [MCP](../../spec/surfaces/mcp.md#stdio) over stdio | The process's MCP server, or a promise that resolves when the input ends |
+| `mcpStdioMain(app, options)`, `runMcpStdio(…)` | [MCP](../../spec/surfaces/mcp.md#stdio) over stdio | The process's MCP server, or a promise that resolves when the input ends or the option `signal` aborts |
 | `httpHandler(app, options)` | [HTTP](../../spec/surfaces/http.md) | `(request: Request) => Promise<Response>` |
 | `cliMain(app, options)`, `runCli(…)` | [CLI](../../spec/surfaces/cli.md) | The process's command line, or an exit code |
 | `httpClient(url, options)` | [CLI](../../spec/surfaces/cli.md#server) | A client for a server's HTTP surface. It is a [provider](#forward-to-a-provider) |
@@ -267,7 +267,7 @@ MCP tools replace `.` with `_` in capability ids (for example `aircon.power.set`
 
 ### MCP poll and webhook delivery
 
-`mcpHandler` and `runMcpStdio` serve [poll](../../spec/surfaces/mcp.md#poll) delivery. Over HTTP, a lease's session gets the context of the request that started it; over stdio, the process's context. Leases live in memory. `handler.close()` (or `await using`) ends every lease and webhook subscription; over stdio, the end of standard input does.
+`mcpHandler` and `runMcpStdio` serve [poll](../../spec/surfaces/mcp.md#poll) delivery. Over HTTP, a lease's session gets the context of the request that started it; over stdio, the process's context. Leases live in memory. `handler.close()` (or `await using`) ends every lease and webhook subscription; over stdio, the end of the server does.
 
 | `poll` option | Default | Meaning |
 | --- | --- | --- |
@@ -406,6 +406,21 @@ mcpStdioMain(aircon, { name: "aircon", version: "1.0.0", context: { unit }, toJs
 ```
 
 The process is one session with one `context`, and behaves as [Stdio](../../spec/surfaces/mcp.md#stdio) says. It also serves the `initialize` handshake of `2025-06-18`. Defects go to standard error, so never write to standard output from a capability. `runMcpStdio(app, options, { input, write })` runs the same server on any stream in any runtime: `input` is an async iterable of bytes or text, and `write` writes one line. With no third argument, it uses the standard input and output of the process.
+
+The option `signal` stops the server before the input ends: the session closes, an input that is a Node.js stream is destroyed, and the promise resolves. A capability that serves MCP gives it the signal of its call:
+
+```ts
+const mcpServe = capability({
+  ...catalog.airconMcpServe,
+  finishAfterCancel: true,
+  run: async (_input, { application, signal }) => {
+    await runMcpStdio(application, { name: "aircon", version: "1.0.0", signal });
+    return ok(null);
+  },
+});
+```
+
+With `finishAfterCancel: true`, Ctrl+C ends the call with its value, and the process exits with 0. Without it, the call ends as `cancelled`, and the process exits with 130. Without `signal`, the open standard input keeps the process running until the grace period of the interrupt ends.
 
 ### Typed calls and handles
 

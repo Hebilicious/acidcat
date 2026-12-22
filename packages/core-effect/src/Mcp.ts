@@ -828,8 +828,9 @@ const serveEvents = <R>(session: Session.Session<R>, inbox: Queue.Queue<Inbound>
   });
 
 /**
- * Serve the MCP server through the standard input and output of `Stdio` until standard input ends. Then the session
- * closes: the calls in progress are cancelled, and the effect completes. The process is one session.
+ * Serve the MCP server through the standard input and output of `Stdio` until standard input ends, or until
+ * `Session.cancelled` ends in the `run` of a capability with `finishAfterCancel: true`. Then the session closes: the
+ * calls in progress are cancelled, and the effect completes. The process is one session.
  */
 export const serveStdio = <R>(app: App.App<R>, options: StdioOptions) =>
   Effect.gen(function* () {
@@ -839,7 +840,7 @@ export const serveStdio = <R>(app: App.App<R>, options: StdioOptions) =>
     const server = layerStdio(app, options).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, input)));
     // The server of `effect/ai` interrupts its own fiber when it stops writing standard output. That is a normal end too.
     const fiber = yield* Effect.forkChild(Layer.launch(server), { startImmediately: true });
-    yield* Effect.raceFirst(Effect.asVoid(Fiber.await(fiber)), Deferred.await(ended));
+    yield* Effect.raceAllFirst([Effect.asVoid(Fiber.await(fiber)), Deferred.await(ended), Session.cancelled]);
     yield* Fiber.interrupt(fiber);
     const exit = yield* Fiber.await(fiber);
     if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.failCause(exit.cause);

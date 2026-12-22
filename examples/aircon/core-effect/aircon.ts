@@ -111,6 +111,7 @@ const serverRun = Capability.make({
 
 const mcpServe = Capability.make({
   ...catalog.airconMcpServe,
+  finishAfterCancel: true,
   run: ({ textOnly }) =>
     Effect.flatMap(Session.Application, (application) =>
       Mcp.serveStdio(application, { name: "aircon", version: "0.1.0", textOnly, attachments: { store: Session.memoryAttachmentStore() } }).pipe(Effect.provide(NodeStdio.layer), Effect.orDie, Effect.as(null)),
