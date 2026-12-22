@@ -12,10 +12,11 @@ runs:
           https://mirror.math.princeton.edu/pub/ubuntu 3 \
           | sudo tee /etc/apt/acidcat-ubuntu-mirrors.txt > /dev/null
 
-        sudo find /etc/apt -maxdepth 2 -type f \( -name '*.list' -o -name '*.sources' \) \
-          -exec sed -i -E \
-          -e 's#https?://(([^/]+\.)?archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/acidcat-ubuntu-mirrors.txt#g' \
-          -e 's/^Components: .*/Components: main universe/' {} +
+        sudo rm -f /etc/apt/sources.list.d/*
+        . /etc/os-release
+        printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:/etc/apt/acidcat-ubuntu-mirrors.txt %s main universe\n' \
+          "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-security" \
+          | sudo tee /etc/apt/sources.list > /dev/null
 
         printf '%s\n' \
           'Acquire::http::Timeout "5";' \
