@@ -567,12 +567,14 @@ test("cliAliases reads the input schema of a capability through $defs, and ignor
     $defs: { Power: { type: "object", required: ["on"], properties: { on: { type: "boolean" } } } },
     capabilities: { "aircon.power.set": { description: "", audience: ["cli"], input: { $ref: "#/$defs/Power" } } },
   } as const;
+  const generic = { callCapability: "callCapability", listCatalog: "listCatalog", watchEvent: "watchEvent", help: true };
   assert.deepEqual(cliAliases(catalog, "cli"), {
+    generic,
     aliases: [{ name: "--on", kind: "capability", id: "aircon.power.set", input: { on: true } }],
     default: undefined,
     errors: ["target cli: the alias loud has the fixed input volume, which is not a property of the input of aircon.power.set"],
   });
-  assert.deepEqual(cliAliases(catalog, "api"), { aliases: [], default: undefined, errors: [] });
+  assert.deepEqual(cliAliases(catalog, "api"), { aliases: [], default: undefined, generic, errors: [] });
 });
 
 test("a version range is not a version of a Server Card", () => {

@@ -39,7 +39,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   A required repeated flag MUST occur at least once. If an optional repeated flag does not occur, the input does not have the property. An `array` with other items, or with no `items` schema, takes JSON text.
 
 - **First `--`.** A program MUST ignore a first argument `--`: `aircon -- status` is `aircon status`. Package runners, such as `pnpm` and `npx`, pass this `--` to the program. A `--` after the first argument is an argument.
-- **Generic commands.** `callCapability <id> [input]` calls a capability with its input as JSON text. The default input is `{}`. Use `callCapability` when the input schema has no top-level `properties` member. `listCatalog` writes a JSON array: one item for each capability of the target, then one item for each event of the target. A capability has `kind: "capability"`, `id`, `description`, `available` and `usage`. For [output views](#output-views), include the capability’s `views` map and its ordered `preferredViews` array for this target when present. A capability with a [document output](#documents) also has `mediaType`: the media type of its documents. A capability with one or more [aliases](#aliases) also has `aliases`: the usage of each alias, in code point order of the names of the aliases. An event has `kind: "event"`, `id`, `description` and `usage`, and `aliases` in the same way.
+- **Generic commands.** Three commands work for each id: `callCapability`, `listCatalog` and `watchEvent`. `callCapability <id> [input]` calls a capability with its input as JSON text. The default input is `{}`. Use `callCapability` when the input schema has no top-level `properties` member. `listCatalog` writes a JSON array: one item for each capability of the target, then one item for each event of the target. A capability has `kind: "capability"`, `id`, `description`, `available` and `usage`. For [output views](#output-views), include the capability’s `views` map and its ordered `preferredViews` array for this target when present. A capability with a [document output](#documents) also has `mediaType`: the media type of its documents. A capability with one or more [aliases](#aliases) also has `aliases`: the usage of each alias, in code point order of the names of the aliases. An event has `kind: "event"`, `id`, `description` and `usage`, and `aliases` in the same way.
 - **Usage.** The `usage` of a capability is one line of text that tells how to call it. Each part has one space before it:
 
   1. The name of the program.
@@ -85,7 +85,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
     --on
   ```
 
-  Root `--help` lists each alias with its synopsis (without the program name prefix) so commands with many optional flags stay concise. It lists the generic commands in a section of their own, after the line `Generic commands:`, one line for each. It lists `watchEvent` only when the target has an event.
+  Root `--help` lists each alias with its synopsis (without the program name prefix) so commands with many optional flags stay concise. It lists the generic commands in a section of their own, after the line `Generic commands:`, one line for each. It lists `watchEvent` only when the target has an event. A target can [rename, remove or hide](#generic-commands) them.
 
   A program MAY take the argument `-h` as `--help` in each rule of this surface, unless a flag that the application adds has the name `-h`.
 - **Shared prefix.** The **command list** of a shared prefix has the line `Commands:`, then one line for each capability whose path starts with the words of the shared prefix. Each of these lines is two spaces and the usage of the capability. The capabilities are in the order of `listCatalog`. For example, `aircon status` has the command list `Commands:`, `  aircon status get`, `  aircon status report` and `  aircon status export --path <string>`.
@@ -136,6 +136,41 @@ review callCapability review.submit - < input.json
   If one of these checks fails, the program does not read standard input. For the first three checks, the outcome is the outcome of the same command line with a valid value in place of `-`. For example, `callCapability no.such.id -` exits with code 2 at once, as `callCapability no.such.id '{}'` does, also when standard input never ends. The provider validates the input against the schema after the read, as [Commands](#commands) tells. Thus a value that has the form of its flag, but that the schema does not accept, gives exit code 3 only after the end of standard input.
 - **No wait.** The program reads standard input only for a value `-` that reads it. A command with no such value does not read standard input, and does not wait for its end.
 - **Usage.** The usage of a document input is `<document>`, as [Commands](#commands) tells. Thus `listCatalog` and `--help` tell which values accept `-`: each value shown as `<json>` or `<document>`, and `'<json>'`.
+
+## Generic commands
+
+`options.cli.generic` of a target sets its [generic commands](#commands). With no `generic`, the target has the three commands with their names, and root `--help` lists them.
+
+- `false` removes the three commands.
+- An object sets each command. Each member is optional:
+
+| Member | Value |
+| --- | --- |
+| `callCapability`, `listCatalog`, `watchEvent` | A string is the new name of the command. `false` removes the command |
+| `help` | `false` leaves the generic commands out of root `--help`. They still work. The default is `true` |
+
+```json
+{
+  "targets": {
+    "cli": {
+      "surfaces": ["cli"],
+      "options": { "cli": { "generic": { "listCatalog": "ls", "watchEvent": false } } }
+    }
+  }
+}
+```
+
+The object can also have members whose names start with `x-`. A program ignores them. It MUST NOT have other members.
+
+- **Names.** A name matches `[A-Za-z_][A-Za-z0-9_-]*`. It MUST NOT be the first word of the path of a command or of a command alias. Two generic commands MUST NOT have the same name.
+- **New name.** The new name replaces the name of this specification: with `"listCatalog": "ls"`, `aircon ls` writes the list, and `aircon listCatalog` is an unknown command. Each usage, help and list has the new name. In the rules of this specification, `callCapability`, `listCatalog` and `watchEvent` mean the command, with each name that a target gives it.
+- **Removed command.** A removed command is an unknown command, and no usage, help or list has it. Each id stays reachable:
+  - With no `callCapability`, each capability of the target whose input schema has no top-level `properties` member MUST have an [alias](#aliases). Its usage is the usage of its first alias, in code point order of the names.
+  - With no `watchEvent`, each event of the target MUST have an alias. Its usage is the usage of its first alias, in the same order.
+
+If `generic` breaks a rule of this section, the program MUST stop with an error when it starts. `acid-cat check` rejects the catalog.
+
+With no `callCapability`, a caller cannot give an input property named `view` or `json` to a capability with [views](#output-views), except in the fixed input of an alias. With no `listCatalog`, no command gives the availability and the usage of each capability as JSON.
 
 ## Aliases
 
@@ -451,7 +486,7 @@ A page output gives a script or an agent the whole collection in one value, as a
 
 The value `-` reads standard input in many command lines, such as `cat -` and `tar -f -`. It adds no flag, so it never takes the name of a flag of an application. Text that is `-` is never valid JSON, so a flag that takes JSON text can take `-` with no change to a command line that works. A plain string can be `-`, for example a path, so a string reads standard input only when its schema says that it carries a document: `contentMediaType` is the same test as for a [document output](#documents), and the author of the catalog chooses it. Thus `aircon report | review submit --text -` gives the capability the same text that the first program wrote. One value at most reads standard input, because a program cannot tell where one value ends and the next begins.
 
-The name of a generic command has an uppercase letter, such as `listCatalog`, because a word of an id or of an alias has none. Thus a catalog can use each word, such as `list` or `watch`, for its own commands and aliases, and a new generic command never breaks a program that works. The name tells what the command does, because a person finds it in `--help` between the commands of the program.
+The name of a generic command has an uppercase letter, such as `listCatalog`, because a word of an id or of an alias has none. Thus a catalog can use each word, such as `list` or `watch`, for its own commands and aliases, and a new generic command never breaks a program that works. The name tells what the command does, because a person finds it in `--help` between the commands of the program. `options.cli.generic` gives a program for people its own words, or none, because the author of the catalog knows who uses the program. The setting is in the catalog, and not only in the code of the program. Thus `acid-cat check` tests it, and an agent with the catalog knows the names. A removed command never hides an id: the check gives an error that names the id with no other command.
 
 A default alias gives a program one main operation, such as `build`, with no command word.
 

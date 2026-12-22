@@ -61,10 +61,11 @@ The case tests:
 | --- | --- | --- |
 | [`cli-output.qnt`](cli-output.qnt) | Output flags and the automatic form: the startup check of the output flags, reading them from the arguments, choosing the form, and their messages and help lines. Also what the program writes for the result of a call: nothing, the result in the form of the output, or a document as it is. Also which flag values `-` read standard input, and the messages of its errors. Also which capabilities have a page output, the `limit` of each call, and when the calls stop. | [CLI surface](../spec/surfaces/cli.md) |
 | [`cli-aliases.qnt`](cli-aliases.qnt) | The check of a target's aliases: errors, accepted aliases and the default alias. The reading of the positional arguments of an alias. | [Aliases](../spec/surfaces/cli.md#aliases) |
+| [`cli-generic.qnt`](cli-generic.qnt) | The check of a target's generic commands: errors, the name of each command, and whether the help lists them. | [Generic commands](../spec/surfaces/cli.md#generic-commands) |
 | [`cli-filters.qnt`](cli-filters.qnt) | The reading of the values of a filter flag into filters: the field, the operator and the values of each filter, or the first problem. | [Filters](../spec/surfaces/cli.md#filters) |
 | [`facts.qnt`](facts.qnt) | [Shared facts](#shared-facts). | |
 | [`cli-output-properties.qnt`](cli-output-properties.qnt), [`cli-alias-properties.qnt`](cli-alias-properties.qnt) | [Properties](#properties). | |
-| [`cli-output-cases.qnt`](cli-output-cases.qnt), [`cli-alias-cases.qnt`](cli-alias-cases.qnt), [`cli-filter-cases.qnt`](cli-filter-cases.qnt) | The bounded domains of the [cases](#cases). | |
+| [`cli-output-cases.qnt`](cli-output-cases.qnt), [`cli-alias-cases.qnt`](cli-alias-cases.qnt), [`cli-generic-cases.qnt`](cli-generic-cases.qnt), [`cli-filter-cases.qnt`](cli-filter-cases.qnt) | The bounded domains of the [cases](#cases). | |
 
 ### Output views
 
@@ -89,6 +90,8 @@ The rules of `cli-output.qnt` that a core must match exactly:
 The model does not cover the human layout, the formatters, process I/O, the names of the flags that the application adds, or the reading of a flag value, such as a number or an item of a repeated flag. `acid-cat conform` tests these readings through the command line of each core. Each core's tests and startup checks cover those.
 
 `cli-aliases.qnt` reports only the first problem of each alias, in code point order of the names, as a key of `ALIAS_MESSAGES` and the parts that fill it. Its input is abstract: each capability and event has an id, whether it is in the target, and whether its input schema has properties, with the kind of each property and whether it is required. `readArguments` puts each positional value after the name of an alias or the id of an event, and each flag that takes a value with its value, in the flag form `--name=value`, or gives the last argument if it is a flag that takes a value. A lone `-` can fill a position. Longer tokens that start with `-` are flags unless a preceding flag takes them as values. A value that has no position stays as it is, and the flag parser of the core reports it as an argument that is not valid, with exit code 3. Its input is the positions, the flags that take a value, and the arguments.
+
+`cli-generic.qnt` takes the accepted aliases of `cli-aliases.qnt`, and gives every problem of `options.cli.generic`, as a key of `GENERIC_MESSAGES` and the parts that fill it. Its cases are in `generic` of the cases file of the aliases.
 
 `cli-filters.qnt` reads each value of a filter flag, in the order of the flags, and stops at the first problem, as a key of `FILTER_MESSAGES` and the parts that fill it. The field is the text before the first operator character, the operator is the run of operator characters there, and the values are the rest, split at each comma. The problems, in order: no operator, an operator other than `=` and `!=`, a field that is not a filter field, no value, and a value that the field schema does not accept. Its input is abstract: each filter field has a name and the values that its field schema accepts. The core checks a value against the field schema, and writes the field schema in the part `{schema}`, which the model does not fill. The model does not cover a value that is JSON text of the array of filters.
 

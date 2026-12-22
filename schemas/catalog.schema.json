@@ -162,6 +162,10 @@
               "$ref": "#/$defs/cliFlagSet"
             }
           }
+        },
+        "generic": {
+          "description": "The names of the generic commands. false removes them all. See spec/surfaces/cli.md#generic-commands.",
+          "oneOf": [{ "const": false }, { "$ref": "#/$defs/cliGeneric" }]
         }
       }
     },
@@ -174,6 +178,19 @@
           "minLength": 1
         }
       }
+    },
+    "cliGeneric": {
+      "description": "The name of each generic command, or false to remove the command. help: false leaves the commands out of the help of the program. Other members start with x-; acid-cat check rejects other members.",
+      "type": "object",
+      "properties": {
+        "callCapability": { "$ref": "#/$defs/cliGenericName" },
+        "listCatalog": { "$ref": "#/$defs/cliGenericName" },
+        "watchEvent": { "$ref": "#/$defs/cliGenericName" },
+        "help": { "type": "boolean" }
+      }
+    },
+    "cliGenericName": {
+      "oneOf": [{ "const": false }, { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" }]
     },
     "cliAlias": {
       "description": "A short name for a capability or an event: its id in capability or event, an optional fixed input, and optional positional arguments. Other members start with x-; acid-cat check rejects other members, and an alias with both or neither of capability and event.",

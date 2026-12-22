@@ -34,6 +34,7 @@ import {
   cliFlagSetsOf,
   cliHelp,
   cliInputSchema,
+  cliInvocation,
   cliJsonArray,
   cliNormalizeFlagArgs,
   cliOutputKind,
@@ -212,6 +213,8 @@ const aliasSubcommandName = (name: string): string => `\u0000${name}`;
 
 const UNKNOWN_EVENT = aliasSubcommandName("watchEvent");
 
+const WatchEventName = Context.Reference<string | undefined>("@acid-cat/core-effect/Cli/WatchEventName", { defaultValue: () => undefined });
+
 const withoutAliasMarks = (text: string): string => text.replaceAll("\u0000", "");
 
 /** The formatter of `effect/cli` escapes the NUL of a command in an error, so the command loses it before. */
@@ -240,7 +243,7 @@ export const run = <R>(app: App.App<R>, options: Options) =>
  * The default presenter of `effect/cli` writes the help of an invalid invocation to standard output, but standard
  * output must be empty for exit codes 2 and 3 (spec/surfaces/cli.md#outcomes).
  */
-const usageErrorsOnStderr = (isSharedPrefix: (commandPath: readonly string[]) => boolean): CliOutput.Presenter => ({
+const usageErrorsOnStderr = (isSharedPrefix: (commandPath: readonly string[]) => boolean, watchEvent: string | undefined): CliOutput.Presenter => ({
   present: (event) =>
     event._tag === "InvalidInvocation"
       ? Effect.gen(function* () {
@@ -250,7 +253,7 @@ const usageErrorsOnStderr = (isSharedPrefix: (commandPath: readonly string[]) =>
         })
       : event._tag === "Help" && event.reason === "Implicit"
         ? Effect.gen(function* () {
-            const usage = parentUsageError(event.commandPath);
+            const usage = parentUsageError(event.commandPath, watchEvent);
             if (usage === undefined) return yield* CliOutput.defaultPresenter.present(event);
             const formatter = yield* CliOutput.Formatter;
             yield* Console.error(formatter.formatHelpDoc(event.helpDoc));
@@ -263,10 +266,10 @@ const usageErrorsOnStderr = (isSharedPrefix: (commandPath: readonly string[]) =>
  * `effect/cli` shows the help of a command that only contains other commands when it runs with no subcommand, as if the
  * help was asked for.
  */
-function parentUsageError(commandPath: readonly string[]): { readonly message: string; readonly code: number } | undefined {
+function parentUsageError(commandPath: readonly string[], watchEvent: string | undefined): { readonly message: string; readonly code: number } | undefined {
   const words = commandPath.slice(1);
   if (words.length === 0) return undefined;
-  return words.join(" ") === "watchEvent"
+  return words.join(" ") === watchEvent
     ? { message: "Give the id of an event.", code: CLI_EXIT_CODES["invalid-input"] }
     : { message: `There is no command ${words.join(" ")}.`, code: CLI_EXIT_CODES["unknown-capability"] };
 }
@@ -291,11 +294,12 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
 ): Effect.Effect<void | number, Exclude<E, CliError.CliError>, R | Command.Environment> => {
   const aliases = Context.get(command.annotations, Aliases);
   const paths = Context.get(command.annotations, CommandPaths);
+  const watchEvent = Context.get(command.annotations, WatchEventName);
   const valueFlagsOfCommands = Context.get(command.annotations, ValueFlagsOfCommands);
   const withValuesOfTheCommand = (args: readonly string[]): { readonly args: readonly string[] } | { readonly error: string } => {
     const [first, id] = args;
     const found = valueFlagsOfCommands.find(({ path }) => path.every((word, index) => args[index] === word));
-    if (first === "watchEvent" && id !== undefined && !id.startsWith("-") && found === undefined) return { args: [UNKNOWN_EVENT, id] };
+    if (first === watchEvent && id !== undefined && !id.startsWith("-") && found === undefined) return { args: [UNKNOWN_EVENT, id] };
     if (found === undefined) return { args };
     if (isHelp(args)) return { args: args.filter((arg) => arg !== "--") };
     const normalized = found.normalize(args.slice(found.path.length));
@@ -385,7 +389,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   return Effect.catchIf(
     withDocumentOutput,
     CliError.isCliError,
-    (error) => Effect.sync(() => (process.exitCode = isInvalidSharedPrefix(error) ? CLI_EXIT_CODES["unknown-capability"] : exitCodeOf(error))),
+    (error) => Effect.sync(() => (process.exitCode = isInvalidSharedPrefix(error) ? CLI_EXIT_CODES["unknown-capability"] : exitCodeOf(error, watchEvent))),
     Effect.fail,
   ).pipe(
     Effect.updateService(
@@ -399,7 +403,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
       }),
     ),
     Effect.provideService(Logger.LogToStderr, true),
-    Effect.provideService(CliOutput.Presenter, usageErrorsOnStderr(isSharedPrefix)),
+    Effect.provideService(CliOutput.Presenter, usageErrorsOnStderr(isSharedPrefix, watchEvent)),
   );
 };
 
@@ -481,8 +485,8 @@ function withAliases(help: string, doc: { readonly annotations: Context.Context<
  * The exit code for a usage error (spec/surfaces/cli.md#exit-codes). `effect/cli` shows the help for each usage error,
  * and gives the errors in the `errors` of `ShowHelp`. Help with no errors is a request for help, or a command that only contains other commands with no subcommand.
  */
-export function exitCodeOf(error: CliError.CliError): number {
-  if (error._tag === "ShowHelp" && error.errors.length === 0) return parentUsageError(error.commandPath)?.code ?? CLI_EXIT_CODES.value;
+export function exitCodeOf(error: CliError.CliError, watchEvent = "watchEvent"): number {
+  if (error._tag === "ShowHelp" && error.errors.length === 0) return parentUsageError(error.commandPath, watchEvent)?.code ?? CLI_EXIT_CODES.value;
   const errors: readonly CliError.CliError[] = error._tag === "ShowHelp" ? error.errors : [error];
   return errors.some((inner) => inner._tag === "UnknownSubcommand")
     ? CLI_EXIT_CODES["unknown-capability"]
@@ -492,8 +496,7 @@ export function exitCodeOf(error: CliError.CliError): number {
 export type AppCommand<R, E = never> = Command.Command<string, {}, {}, E, R>;
 
 /**
- * The root command: one command for each capability in the target, `callCapability`, `listCatalog`, and `watchEvent` with one command for
- * each event in the target. It throws if the path of a capability is the start of the path of another capability.
+ * `command` throws if the path of a capability is the start of the path of another capability.
  */
 export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const target = options.target ?? "cli";
@@ -509,6 +512,9 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const types = catalog.$defs ?? {};
   const flagCase = cliFlagCase(catalog, target);
   const flagSetsOf = (id: string): CliFlagSets | undefined => cliFlagSetsOf(catalog, target, id);
+  const declared = cliAliases(catalog, target);
+  const { aliases, default: defaultAlias, generic, errors: aliasErrors } = declared;
+  if (aliasErrors.length > 0) throw new Error(aliasErrors.join("\n"));
   const aliasFlagSets = (alias: CliAlias): CliFlagSets | undefined => cliAliasFlagSets(catalog, target, alias);
 
   const formats = new Map<string, App.Format>();
@@ -661,7 +667,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   };
 
   const usageOf = (id: string, input: JsonObject | undefined) =>
-    cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase, flagSetsOf(id));
+    cliUsage(options.name, id, input === undefined ? undefined : cliInputSchema(input, types), flagCase, flagSetsOf(id), cliInvocation(declared, "capability", id));
   const usages = Object.entries(catalog.capabilities).map(([id, capability]) => ({ id, usage: usageOf(id, capability.input) }));
 
   const leaves = Object.entries(catalog.capabilities).map(([id, capability]) => {
@@ -677,7 +683,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       return prepared.ok ? resolveAttachmentsAndInvoke(id, prepared.input) : invalidInput(prepared.error);
     }).pipe(
       Command.withDescription(capability.description),
-      Command.annotate(HelpText, cliHelp(cliSynopsis(options.name, id, inputSchema, flagCase, capFlagSets), capability.description, inputSchema, { flagCase, flagSets: capFlagSets })),
+      Command.annotate(HelpText, cliHelp(cliSynopsis(options.name, id, inputSchema, flagCase, capFlagSets, cliInvocation(declared, "capability", id)), capability.description, inputSchema, { flagCase, flagSets: capFlagSets })),
     );
     const valueFlags = cliValueFlags({ kind: "capability" }, inputSchema, flagCase, capFlagSets);
     const normalize = (args: readonly string[]) => cliNormalizeFlagArgs(args, inputSchema, flagCase, { flagSets: capFlagSets });
@@ -710,7 +716,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const jsonInput = { input: Argument.String("input").pipe(Argument.withDescription("The input as JSON"), Argument.withDefault("{}")) };
 
   const call = Command.make(
-    "callCapability",
+    generic.callCapability ?? "callCapability",
     {
       id: Argument.String("id").pipe(Argument.withDescription("The id of the capability")),
       ...jsonInput,
@@ -721,7 +727,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const aliasUsages = (kind: "capability" | "event", id: string): readonly string[] =>
     aliasCommands.flatMap((alias) => (alias.kind === kind && alias.id === id ? [alias.entry.usage] : []));
 
-  const list = Command.make("listCatalog", {}, () =>
+  const list = Command.make(generic.listCatalog ?? "listCatalog", {}, () =>
     Effect.scoped(
       Effect.gen(function* () {
         const provider = yield* openProvider;
@@ -734,7 +740,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
             const reason = state === undefined || state.available ? "" : ` (unavailable: ${state.reason})`;
             return [commandPath(id).join(" "), `${capability.description}${reason}`] as const;
           });
-          const events = Object.entries(catalog.events ?? {}).map(([id, event]) => [`watchEvent ${id}`, event.description] as const);
+          const events = Object.entries(catalog.events ?? {}).map(([id, event]) => [cliInvocation(declared, "event", id), event.description] as const);
           return yield* Console.log([...section("Capabilities", listed), ...(events.length === 0 ? [] : section("Events", events))].join("\n"));
         }
         const entries = [];
@@ -753,8 +759,11 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
           });
         }
         for (const [id, event] of Object.entries(catalog.events ?? {})) {
-          const usage = cliEventUsage(options.name, id, event.input === undefined ? undefined : cliInputSchema(event.input, types), flagCase);
           const usages = aliasUsages("event", id);
+          const usage =
+            generic.watchEvent === undefined
+              ? usages[0]
+              : cliEventUsage(options.name, id, event.input === undefined ? undefined : cliInputSchema(event.input, types), flagCase, generic.watchEvent);
           entries.push({ kind: "event", id, description: event.description, usage, ...(usages.length > 0 ? { aliases: usages } : {}) });
         }
         yield* writeJson(entries);
@@ -814,15 +823,16 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
           ),
         );
 
+  const watchName = generic.watchEvent ?? "watchEvent";
   const watchers = Object.entries(catalog.events ?? {}).map(([id, event]) => {
     const schema = event.input === undefined ? undefined : cliInputSchema(event.input, types);
-    const help = cliHelp(cliEventSynopsis(options.name, id, schema, flagCase), event.description, schema, { event: true, flagCase });
+    const help = cliHelp(cliEventSynopsis(options.name, id, schema, flagCase, watchName), event.description, schema, { event: true, flagCase });
     const watcher = followCommand(id, id, schema, undefined, (made) => made.pipe(Command.withDescription(event.description), Command.annotate(HelpText, help)));
     const normalize = (args: readonly string[]) => cliNormalizeFlagArgs(args, schema, flagCase, { event: true });
-    return { watcher, path: ["watchEvent", id], valueFlags: cliValueFlags({ kind: "event" }, schema, flagCase), normalize };
+    return { watcher, path: [watchName, id], valueFlags: cliValueFlags({ kind: "event" }, schema, flagCase), normalize };
   });
   const watchUnknownEvent = Command.make(UNKNOWN_EVENT, { id: Argument.String("id") }, ({ id }) => follow(id, {}, {})).pipe(Command.unlisted);
-  const watchBase = Command.make("watchEvent").pipe(
+  const watchBase = Command.make(watchName).pipe(
     Command.withDescription(
       options.output === undefined
         ? "Follow an event by its id. Each occurrence goes to standard output as one line of JSON."
@@ -831,10 +841,13 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     Command.withSubcommands(watchers.map(({ watcher }) => watcher)),
   );
   const watch = watchers.length === 0 ? watchBase.pipe(Command.unlisted) : watchBase;
+  const inHelp = <Input, Requirements>(made: Command.Command<string, Input, {}, never, Requirements>) => (generic.help ? made : Command.unlisted(made));
+  const genericCommands = [
+    ...(generic.callCapability === undefined ? [] : [inHelp(call)]),
+    ...(generic.listCatalog === undefined ? [] : [inHelp(list)]),
+    ...(generic.watchEvent === undefined ? [] : [inHelp(watch)]),
+  ];
 
-  const declared = cliAliases(catalog, target);
-  const { aliases, default: defaultAlias, errors: aliasErrors } = declared;
-  if (aliasErrors.length > 0) throw new Error(aliasErrors.join("\n"));
   const aliasCommands = aliases.map((alias) => {
     const described = alias.kind === "event" ? catalog.events?.[alias.id] : catalog.capabilities[alias.id];
     if (described === undefined) throw new Error(`The alias ${alias.name} refers to ${alias.id}, which is not in the target.`);
@@ -882,7 +895,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       ...group(leaves, [], usages),
       ...aliasCommands.map(({ subcommand }) => subcommand),
       watchUnknownEvent,
-      { group: "Generic commands", commands: [call, list, watch] },
+      ...(genericCommands.length === 0 ? [] : [{ group: "Generic commands", commands: genericCommands }]),
     ]),
     Command.annotate(
       Aliases,
@@ -895,9 +908,10 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     ),
     Command.annotate(
       ValueFlagsOfCommands,
-      [...leaves, ...watchers].map(({ path, valueFlags, normalize }) => ({ path, valueFlags, normalize })),
+      [...leaves, ...(generic.watchEvent === undefined ? [] : watchers)].map(({ path, valueFlags, normalize }) => ({ path, valueFlags, normalize })),
     ),
     Command.annotate(OutputSettings, options.output),
+    Command.annotate(WatchEventName, generic.watchEvent),
     Command.annotate(ViewedCommands, viewCommands(catalog, declared)),
     Command.annotate(CommandValueFlags, commandValueFlags(catalog, declared, flagCase)),
   );

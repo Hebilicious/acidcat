@@ -36,6 +36,23 @@ const target = text(member(fixture, "target"));
 const capabilities = entries(member(fixture, "capabilities"), target);
 const events = entries(member(fixture, "events"), target);
 
+test("cliAliases gives the errors and the generic commands of the model in each case", () => {
+  const generic = member(fixture, "generic");
+  const declared = { capabilities: entries(member(generic, "capabilities"), target), events: entries(member(generic, "events"), target) };
+  const cases = items(member(generic, "cases"));
+  assert.ok(cases.length > 0);
+  for (const testCase of cases) {
+    const options = { cli: member(testCase, "settings") };
+    const result = cliAliases({ acidcat: "0.1", targets: { [target]: { surfaces: ["cli"], options } }, ...declared }, target);
+    const errors = items(member(testCase, "errors"));
+    assert.deepEqual(result.errors, errors, JSON.stringify(testCase));
+    if (errors.length > 0) continue;
+    const { help, ...commands } = result.generic;
+    const names = Object.fromEntries(Object.entries(commands).map(([command, name]) => [command, name ?? null]));
+    assert.deepEqual({ commands: names, help }, { commands: member(testCase, "commands"), help: member(testCase, "help") }, JSON.stringify(testCase));
+  }
+});
+
 const catalogOf = (testCase: unknown): CatalogDocument => {
   const options: JsonObject = isJsonObject(testCase) && Object.hasOwn(testCase, "settings") ? { cli: testCase.settings } : {};
   const surfaces = member(testCase, "surface") === true ? ["cli"] : [];

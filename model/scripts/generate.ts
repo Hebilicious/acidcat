@@ -289,7 +289,7 @@ async function modelState(file: string, main: string): Promise<unknown> {
   }
 }
 
-const [state, verdictState, audienceState, viewsState, accessState, refreshState, factsState, aliasState, filterState, flagSetsState] = await Promise.all([
+const [state, verdictState, audienceState, viewsState, accessState, refreshState, factsState, aliasState, genericState, filterState, flagSetsState] = await Promise.all([
   modelState("cli-output-cases.qnt", "cliOutputCases"),
   modelState("verdict.qnt", "verdict"),
   modelState("input-property-audience.qnt", "inputPropertyAudience"),
@@ -298,6 +298,7 @@ const [state, verdictState, audienceState, viewsState, accessState, refreshState
   modelState("http-refresh.qnt", "httpRefresh"),
   modelState("facts.qnt", "factsData"),
   modelState("cli-alias-cases.qnt", "cliAliasCases"),
+  modelState("cli-generic-cases.qnt", "cliGenericCases"),
   modelState("cli-filter-cases.qnt", "cliFilterCases"),
   modelState("cli-flagsets-cases.qnt", "cliFlagSetsCases"),
 ]);
@@ -443,6 +444,7 @@ const mcpRejections = list(field(facts, "mcpRejections")).map((each) => {
   return { rejection: string(field(each, "rejection")), status: integer(field(each, "status")), code: code.tag === "Code" ? integer(code.value) : undefined };
 });
 const aliasMessages = list(field(facts, "aliasMessages")).map(pair).map(([key, template]) => [string(key), string(template)] as const);
+const genericMessages = list(field(facts, "genericMessages")).map(pair).map(([key, template]) => [string(key), string(template)] as const);
 const cliResumeFlagDescriptions = list(field(facts, "cliResumeFlagDescriptions")).map(pair).map(([key, description]) => [string(key), string(description)] as const);
 const startMessages = START_MESSAGE_KEYS.map((key) => [key, string(field(field(facts, "startMessages"), key))] as const);
 const messages = [
@@ -510,23 +512,25 @@ const cases = {
   pageSteps: list(field(state, "pageStepCases")).map(pageStepCase),
 };
 
-const aliasTemplates = new Map(aliasMessages);
 const ALIAS_TARGET = "cli";
 
-const filledAlias = (key: string, parts: readonly (readonly [string, string])[]): string => {
-  const template = aliasTemplates.get(key);
-  if (template === undefined) throw new Error(`${key} is not a message of the aliases.`);
-  const values = new Map([["where", `target ${ALIAS_TARGET}`], ...parts]);
-  return template.replaceAll(/\{(\w+)\}/g, (_, name: string) => {
-    const value = values.get(name);
-    if (value === undefined) throw new Error(`The message ${key} has no part ${name}.`);
-    return value;
-  });
+const filledFor = (messages: readonly (readonly [string, string])[]) => {
+  const templates = new Map(messages);
+  return (value: unknown): string => {
+    const key = string(field(value, "key"));
+    const template = templates.get(key);
+    if (template === undefined) throw new Error(`${key} is not a message of the command line.`);
+    const values = new Map([["where", `target ${ALIAS_TARGET}`], ...list(field(value, "parts")).map(pair).map(([name, part]) => [string(name), text(part)] as const)]);
+    return template.replaceAll(/\{(\w+)\}/g, (_, name: string) => {
+      const part = values.get(name);
+      if (part === undefined) throw new Error(`The message ${key} has no part ${name}.`);
+      return part;
+    });
+  };
 };
 
-const aliasProblem = (value: unknown): string =>
-  filledAlias(string(field(value, "key")), list(field(value, "parts")).map(pair).map(([name, part]) => [string(name), text(part)] as const));
-
+const aliasProblem = filledFor(aliasMessages);
+const genericProblem = filledFor(genericMessages);
 type PropertySchema = { readonly type: "string" | "boolean" | "object" } | { readonly type: "array"; readonly items: { readonly type: "string" } };
 
 const PROPERTY_SCHEMAS: { readonly [kind: string]: PropertySchema } = {
@@ -627,6 +631,57 @@ const acceptedAlias = (value: unknown) => {
   };
 };
 
+const nameSetting = (value: unknown): string | false | number | undefined => {
+  const { tag, value: name } = variant(value, ["NameAbsent", "NameFalse", "NameNotText", "NameText"]);
+  if (tag === "NameAbsent") return undefined;
+  if (tag === "NameFalse") return false;
+  return tag === "NameNotText" ? 1 : text(name);
+};
+
+const helpSetting = (value: unknown): boolean | string | undefined => {
+  const { tag, value: help } = variant(value, ["HelpAbsent", "HelpNotBoolean", "HelpBoolean"]);
+  if (tag === "HelpAbsent") return undefined;
+  return tag === "HelpNotBoolean" ? "no" : boolean(help);
+};
+
+const GENERIC_COMMANDS = ["callCapability", "listCatalog", "watchEvent"] as const;
+
+const genericSetting = (value: unknown): unknown => {
+  const { tag, value: generic } = variant(value, ["GenericAbsent", "GenericFalse", "GenericNotObject", "GenericObject"]);
+  if (tag === "GenericAbsent") return undefined;
+  if (tag === "GenericFalse") return false;
+  if (tag === "GenericNotObject") return true;
+  const members: readonly (readonly [string, unknown])[] = [
+    ...GENERIC_COMMANDS.map((command) => [command, nameSetting(field(generic, command))] as const),
+    ["help", helpSetting(field(generic, "help"))],
+    ...list(field(generic, "others")).map((name) => [text(name), true] as const),
+  ];
+  return Object.fromEntries(members.filter(([, each]) => each !== undefined));
+};
+
+const genericCatalog = field(genericState, "catalog");
+const genericCases = {
+  capabilities: entries(field(genericCatalog, "capabilities")),
+  events: entries(field(genericCatalog, "events")),
+  cases: list(field(genericState, "genericCases")).map((each) => {
+    const result = field(each, "result");
+    const generic = genericSetting(field(each, "generic"));
+    const errors = list(field(result, "problems")).map(genericProblem);
+    const commands = list(field(result, "commands")).map((command) => {
+      const [name] = list(field(command, "name"));
+      return [text(field(command, "command")), name === undefined ? null : text(name)] as const;
+    });
+    return {
+      settings: {
+        aliases: Object.fromEntries(list(field(each, "aliases")).map(pair).map(([name, alias]) => [text(name), aliasValue(alias)])),
+        ...(generic === undefined ? {} : { generic }),
+      },
+      errors,
+      ...(errors.length > 0 ? {} : { commands: Object.fromEntries(commands), help: boolean(field(result, "help")) }),
+    };
+  }),
+};
+
 const readingCases = list(field(aliasState, "readingCases"));
 const [firstReading] = readingCases;
 
@@ -653,6 +708,7 @@ const aliasCases = {
       default: fallback.tag === "DefaultAlias" ? text(fallback.value) : null,
     };
   }),
+  generic: genericCases,
   readings: {
     valueFlags: list(field(firstReading, "valueFlags")).map(text),
     cases: readingCases.map((each) => ({
@@ -973,6 +1029,8 @@ const specFacts = [
   ),
   "",
   typescriptRecord("ALIAS_MESSAGES", aliasMessages.map(([key, template]) => [key, JSON.stringify(template)] as const)),
+  "",
+  typescriptRecord("GENERIC_MESSAGES", genericMessages.map(([key, template]) => [key, JSON.stringify(template)] as const)),
   "",
   typescriptRecord("FILTER_MESSAGES", filterMessages.map(([key, template]) => [key, JSON.stringify(template)] as const)),
   "",
@@ -1416,6 +1474,8 @@ const goFacts = [
   goConstBlock(mcpEventErrors.map(([name, code]) => [`EventError${goExported(name)}`, String(code)] as const)),
   "",
   goConstBlock(aliasMessages.map(([key, template]) => [`AliasMessage${goExported(key)}`, goString(template)] as const)),
+  "",
+  goConstBlock(genericMessages.map(([key, template]) => [`GenericMessage${goExported(key)}`, goString(template)] as const)),
   "",
   "type ResumeFlagDescription struct {",
   "\tName        string",

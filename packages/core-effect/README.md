@@ -837,7 +837,7 @@ The server serves the target `api`, which does not have `aircon.server.run`, so 
 
 #### Application flags
 
-`Cli.command(app, options)` gives the `effect/cli` command. Add flags with `effect/cli`, then run it with `Cli.runCommand` or `NodeCli.runCommand`, which set the surface's exit codes. `Cli.exitCodeOf(error)` gives a usage error's exit code.
+`Cli.command(app, options)` gives the `effect/cli` command. Add flags with `effect/cli`, then run it with `Cli.runCommand` or `NodeCli.runCommand`, which set the surface's exit codes. `Cli.exitCodeOf(error)` gives a usage error's exit code. If the target gives `watchEvent` a new name, give that name as the second argument.
 
 ```ts
 import { Cli } from "@acid-cat/core-effect";

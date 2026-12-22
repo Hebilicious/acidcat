@@ -322,6 +322,18 @@ module facts {
     ("flagOfDefault", "{where}: the alias {name} has the name of a flag of the default alias {default}"),
   ]
 
+  pure val GENERIC_MESSAGES: List[(str, str)] = [
+    ("notObject", "{where}: options.cli.generic must be false or an object"),
+    ("unknownMember", "{where}: options.cli.generic has the unknown member {members}"),
+    ("badHelp", "{where}: options.cli.generic.help must be true or false"),
+    ("badValue", "{where}: options.cli.generic.{command} must be false or a name"),
+    ("badName", "{where}: the name {name} of {command} in options.cli.generic must start with a letter or _, and have only the letters a-z and A-Z, the digits 0-9, _ and -"),
+    ("nameTaken", "{where}: the name {name} of {command} in options.cli.generic is the first word of a command or of an alias"),
+    ("nameTwice", "{where}: options.cli.generic gives the name {name} to two generic commands"),
+    ("capabilityUnreachable", "{where}: options.cli.generic removes callCapability, so {id} needs an alias: its input schema has no properties, so its command has no flags"),
+    ("eventUnreachable", "{where}: options.cli.generic removes watchEvent, so the event {id} needs an alias"),
+  ]
+
   pure val FILTER_MESSAGES: List[(str, str)] = [
     ("noOperator", "The filter {filter} of --where has no operator. Use = or !=."),
     ("otherOperator", "The filter {filter} of --where has the operator {operator} after the field {field}. Use = or !=."),
@@ -446,6 +458,7 @@ module factsData {
     startMessages: { sharedPrefix: str, resumeProperty: str, badFlagName: str, duplicateFlagName: str, badFlagCase: str, duplicateFlagSpelling: str },
     cliResumeFlagDescriptions: List[(str, str)],
     aliasMessages: List[(str, str)],
+    genericMessages: List[(str, str)],
     filterMessages: List[(str, str)],
     filterHelp: { header: str, line: str },
   }
@@ -557,6 +570,7 @@ module factsData {
     startMessages: START_MESSAGES,
     cliResumeFlagDescriptions: CLI_RESUME_FLAG_DESCRIPTIONS,
     aliasMessages: ALIAS_MESSAGES,
+    genericMessages: GENERIC_MESSAGES,
     filterMessages: FILTER_MESSAGES,
     filterHelp: FILTER_HELP,
   }

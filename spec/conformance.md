@@ -23,6 +23,7 @@ A catalog conforms if:
 - each input, output, failure, state and payload schema, and each type in `$defs`, is a JSON object, not `true` or `false`;
 - each schema is a valid JSON Schema 2020-12 schema;
 - each [alias](surfaces/cli.md#aliases) in `options.cli.aliases` follows the rules of the CLI surface;
+- `options.cli.generic` follows the rules for [generic commands](surfaces/cli.md#generic-commands);
 - each target with `options.mcp` has the surface `mcp`, and each name in `options.mcp.skills` follows the [rules](surfaces/mcp.md#skills-of-a-target) of the MCP surface;
 - each capability whose audience includes a target with the `mcp` surface has an id of at most 64 characters ([MCP tools](surfaces/mcp.md#tools));
 - each `x-mcp-header` member in an input schema follows the [header annotation](surfaces/mcp.md#header-annotations) rules of the MCP surface.
