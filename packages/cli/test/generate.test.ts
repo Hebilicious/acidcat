@@ -215,6 +215,11 @@ test("generate ts and generate effect write a file that passes the strict type c
     $defs: {
       Note: { description: "A note with no keyword to check." },
       Tree: closed({ name: { type: "string" }, children: { type: "array", items: { $ref: "#/$defs/Tree" } } }, ["name"]),
+      Value: { oneOf: [
+        closed({}, []),
+        closed({ fields: { type: "object", additionalProperties: { $ref: "#/$defs/Value" } } }, ["fields"]),
+        { type: "array", items: { $ref: "#/$defs/Value" } },
+      ] },
       Word: { type: "string", minLength: 1 },
       StoreSaveInput: { type: "integer" },
     },
@@ -225,6 +230,7 @@ test("generate ts and generate effect write a file that passes the strict type c
         input: closed({
           note: { $ref: "#/$defs/Note" },
           tree: { $ref: "#/$defs/Tree" },
+          value: { $ref: "#/$defs/Value" },
           word: { $ref: "#/$defs/Word", maxLength: 9 },
           alias: { $ref: "#/$defs/StoreSaveInput" },
           choice: { oneOf: [{ type: "string" }, { type: "integer" }] },

@@ -349,8 +349,11 @@ export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed
     }
     const eachMember = (key: string, child: string, inner: readonly string[], unless?: string) => {
       if (inner.length === 0) return;
-      const entries = mentions(inner, child) ? `const [${key}, ${child}] of Object.entries(${value})` : `const ${key} of Object.keys(${value})`;
       const body = unless === undefined ? inner.map((line) => `  ${line}`) : [`    if (!(${unless})) {`, ...inner.map((line) => `    ${line}`), "    }"];
+      const readsKey = mentions(body, key);
+      const entries = !mentions(inner, child)
+        ? `const ${readsKey ? key : "_" + key} of Object.keys(${value})`
+        : readsKey ? `const [${key}, ${child}] of Object.entries(${value})` : `const ${child} of Object.values(${value})`;
       objects.push(`  for (${entries}) {`, ...body, "  }");
     };
     for (const [pattern, property] of Object.entries(patterns)) {
