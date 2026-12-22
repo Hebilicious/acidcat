@@ -105,13 +105,13 @@ type Entry = JsonObject & { readonly id: string };
 
 const isEntry = (value: unknown): value is Entry => isObject(value) && typeof value.id === "string";
 
-function entriesOf(stdout: string): readonly Entry[] {
+export function entriesOf(stdout: string): readonly Entry[] {
   const list = parseJson(stdout);
   if (!isArrayOf(list, isEntry)) throw new Error(`listCatalog must give a list of objects with an id, got ${JSON.stringify(list)}`);
   return list;
 }
 
-interface Run {
+export interface Run {
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
   readonly stdout: string;
@@ -202,7 +202,7 @@ function start(command: readonly string[], args: readonly string[], signal: Abor
   return { child, run, interrupt };
 }
 
-function runners(command: readonly string[], sessions: Sessions) {
+export function runners(command: readonly string[], sessions: Sessions) {
   const runner = (record?: Recorded) => (signal: AbortSignal, ...args: string[]) => start(command, args, signal, "empty", record).run;
   const stdinRunner = (record?: Recorded) => (signal: AbortSignal, stdin: Stdin, ...args: string[]) => start(command, args, signal, stdin, record).run;
   return {
@@ -220,7 +220,15 @@ async function expectUsageError(result: Promise<Run>, code: number): Promise<voi
   expectEqual(stdout, "", "standard output");
 }
 
-function occurrencesIn(stdout: string, id: string) {
+export function genericCommandsOf(help: string): readonly string[] {
+  const lines = help.split("\n");
+  const title = lines.indexOf("Generic commands:");
+  if (title === -1) return [];
+  const end = lines.indexOf("", title);
+  return lines.slice(title + 1, end === -1 ? undefined : end).map((line) => line.trim().split(" ")[0] ?? "");
+}
+
+export function occurrencesIn(stdout: string, id: string) {
   return stdout
     .split("\n")
     .filter((line) => line !== "")
@@ -1034,12 +1042,8 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed,
     expect(!result.stdout.trimStart().startsWith("{"), `standard output must be the help, not the output of the default alias, got ${JSON.stringify(result.stdout)}`);
   });
   check("root --help lists the generic commands in a section of their own", `${RULE}#commands`, async (signal) => {
-    const lines = (await helpRun(signal, "--help")).stdout.split("\n");
-    const title = lines.indexOf("Generic commands:");
-    expect(title !== -1, `standard output must have the line "Generic commands:", got ${JSON.stringify(lines)}`);
-    const end = lines.indexOf("", title);
-    const names = lines.slice(title + 1, end === -1 ? undefined : end).map((line) => line.trim().split(" ")[0]);
-    expectEqual(names, ["callCapability", "listCatalog", "watchEvent"], "the first word of each line of the section");
+    const { stdout } = await helpRun(signal, "--help");
+    expectEqual(genericCommandsOf(stdout), ["callCapability", "listCatalog", "watchEvent"], "the first word of each line after the line Generic commands:");
   });
   check("an alias with the name list calls its capability", ALIASES, async (signal) => {
     expectOutput(await run(signal, "list", "--count", "3"), { items: pageItems(1, 3), nextCursor: null });

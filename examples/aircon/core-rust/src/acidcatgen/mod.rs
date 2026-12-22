@@ -1056,6 +1056,9 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                                 }
                             }
                         },
+                        "generic": {
+                            "help": false
+                        },
                         "preferredViews": {
                             "aircon.status.report": [
                                 "source"

@@ -628,6 +628,13 @@ async fn main() {
             .await;
             std::process::exit(code);
         }
+        Some("cli-target") => {
+            use acid_cat_core::cli::{CliOptions, run_cli_process};
+            let mut options = CliOptions::new("fixture", "0.0.0");
+            options.target = args[1].clone();
+            let code = run_cli_process(app, context, options, args[2..].to_vec()).await;
+            std::process::exit(code);
+        }
         Some(mode @ ("cli-then-host" | "host-then-cli" | "cli-then-host-with-no-handler")) => {
             use acid_cat_core::cli::{CliOptions, run_cli_process};
             #[cfg(unix)]

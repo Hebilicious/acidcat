@@ -609,6 +609,12 @@ type watchInput struct {
 
 var everywhere = []string{"app", "mcp", "cli", "api"}
 
+var genericTargets = []string{"cli-renamed", "cli-hidden", "cli-bare"}
+
+func cliTarget(settings map[string]any) acidcat.Target {
+	return acidcat.Target{Surfaces: []string{"cli"}, Options: map[string]any{"cli": settings}}
+}
+
 func mcpTarget(skill string) acidcat.Target {
 	return acidcat.Target{
 		Surfaces: []string{"mcp"},
@@ -744,6 +750,15 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 		TargetWith("mcp-other", mcpTarget("fixture-other")).
 		Skill(fixtureSkill("fixture-guide")).
 		Skill(fixtureSkill("fixture-other")).
+		TargetWith("cli-renamed", cliTarget(map[string]any{"generic": map[string]any{"callCapability": "call", "listCatalog": "ls", "watchEvent": "follow"}})).
+		TargetWith("cli-hidden", cliTarget(map[string]any{
+			"aliases": map[string]any{"ticks": map[string]any{"event": "fixture.ticks"}},
+			"generic": map[string]any{"watchEvent": false, "help": false},
+		})).
+		TargetWith("cli-bare", cliTarget(map[string]any{
+			"aliases": map[string]any{"raw": map[string]any{"capability": "fixture.raw"}, "ticks": map[string]any{"event": "fixture.ticks"}},
+			"generic": false,
+		})).
 		TargetWith("cli", acidcat.Target{
 			Surfaces: []string{"cli"},
 			Options: map[string]any{
@@ -892,7 +907,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, map[string]any, map[string]any, acidcat.NoFailure](
 				"fixture.raw", "Return the input. The input schema has no top-level properties member.",
-			).Audience("cli").
+			).Audience(append([]string{"cli"}, genericTargets...)...).
 				InputSchema(map[string]any{"type": "object"}).
 				OutputSchema(map[string]any{"type": "object"}).
 				Run(func(_ context.Context, in map[string]any, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (map[string]any, error) {
@@ -1194,7 +1209,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 			acidcat.NewEvent[*Fixture, ticksInput, tickPayload](
 				"fixture.ticks",
 				"Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
-			).Audience(everywhere...).Subscribe(func(ctx context.Context, in ticksInput, sub *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[tickPayload]) error) error {
+			).Audience(slices.Concat(everywhere, genericTargets)...).Subscribe(func(ctx context.Context, in ticksInput, sub *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[tickPayload]) error) error {
 				sub.Context().startsTicks.Add(1)
 				cursor, hasCursor := sub.Cursor()
 				first := afterCursor(cursor, hasCursor)
@@ -1813,6 +1828,12 @@ func main() {
 
 	case "cli":
 		code := cli.RunCLIProcess(app, appCtx, cli.NewCLIOptions("fixture", "0.0.0"), args[1:])
+		os.Exit(code)
+
+	case "cli-target":
+		opts := cli.NewCLIOptions("fixture", "0.0.0")
+		opts.Target = args[1]
+		code := cli.RunCLIProcess(app, appCtx, opts, args[2:])
 		os.Exit(code)
 
 	case "cli-then-host", "host-then-cli", "cli-then-host-with-no-handler":

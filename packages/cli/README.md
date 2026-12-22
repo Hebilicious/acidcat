@@ -10,7 +10,7 @@ acid-cat generate <effect|ts|rust|go> <catalog.json> --out <file> [--target <nam
 acid-cat generate capnp <catalog.json> [--out <file>] [--lock <file>] [--messages-only] [--acidcat-import <path> | --bindings <file>] [--target <name> ...] [--check]  # write a typed Cap'n Proto schema
 acid-cat generate proto <catalog.json> [--out <file>] [--lock <file>] [--proto-package <name>] [--nanopb] [--target <name> ...] [--check]  # write a Protobuf3 + nanopb schema
 acid-cat target <catalog.json> <target>                                      # write the catalog of one target
-acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> [--capnp <address> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] [--capnp-compression zstd|zstd-stream]] [--capnp-bindings <file>] --cli "<command>" --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output human|json | --json]  # test an implementation
+acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> [--capnp <address> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] [--capnp-compression zstd|zstd-stream]] [--capnp-bindings <file>] --cli "<command>" [--cli-targets "<command>"] --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output human|json | --json]  # test an implementation
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
 ```
@@ -146,6 +146,7 @@ Each flag has an equivalent option for `conform()` in code. Give one or more sur
 | `--capnp-compression <mode>` | `capnp.compression` | Use Zstandard framing (`zstd` stateless or `zstd-stream` connection-scoped streaming) on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
 | `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate capnp --bindings` (JSON text in code) to test Layer 2 typed RPC calls, compact occurrences, and 128-event batching on `--capnp`, and binary `application/capnp` payloads on `--http` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
+| `--cli-targets "<command>"` | `cliTargets` | Test the [settings of the generic commands](../../spec/surfaces/cli.md#generic-commands). The command starts the command line of the fixture target that its next argument names |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
 | `--max-bytes <n>` | `maxBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |

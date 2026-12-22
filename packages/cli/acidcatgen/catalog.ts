@@ -308,225 +308,236 @@ function checkImplementationConformInput(value: unknown, path: Path, issues: Iss
   {
     let valid11 = true;
     if (isJsonObject(value)) {
-      if (!Object.hasOwn(value, "webmcp")) valid11 = false;
+      if (!Object.hasOwn(value, "cliTargets")) valid11 = false;
     }
     if (valid11) matched1 += 1;
   }
   {
     let valid12 = true;
     if (isJsonObject(value)) {
-      if (!Object.hasOwn(value, "stopServer")) valid12 = false;
+      if (!Object.hasOwn(value, "webmcp")) valid12 = false;
     }
     if (valid12) matched1 += 1;
   }
   {
     let valid13 = true;
     if (isJsonObject(value)) {
-      if (!Object.hasOwn(value, "pollLease")) valid13 = false;
+      if (!Object.hasOwn(value, "stopServer")) valid13 = false;
     }
     if (valid13) matched1 += 1;
+  }
+  {
+    let valid14 = true;
+    if (isJsonObject(value)) {
+      if (!Object.hasOwn(value, "pollLease")) valid14 = false;
+    }
+    if (valid14) matched1 += 1;
   }
   if (matched1 === 0) report(issues, path, "must match at least one schema of anyOf");
   if (isJsonObject(value)) {
     if (Object.hasOwn(value, "allowedOrigin")) {
-      const value14 = value["allowedOrigin"];
-      if (!(typeof value14 === "string")) report(issues, [...path, "allowedOrigin"], "must be a string");
+      const value15 = value["allowedOrigin"];
+      if (!(typeof value15 === "string")) report(issues, [...path, "allowedOrigin"], "must be a string");
     }
     if (Object.hasOwn(value, "capnp")) {
-      const value15 = value["capnp"];
-      if (!isJsonObject(value15)) report(issues, [...path, "capnp"], "must be an object");
+      const value16 = value["capnp"];
+      if (!isJsonObject(value16)) report(issues, [...path, "capnp"], "must be an object");
       {
-        const issues16: Issues = [];
-        if (isJsonObject(value15)) {
-          if (!Object.hasOwn(value15, "address")) report(issues16, [...path, "capnp"], "must have the property \"address\"");
-          if (!Object.hasOwn(value15, "compression")) report(issues16, [...path, "capnp"], "must have the property \"compression\"");
-          if (Object.hasOwn(value15, "address")) {
-            const value17 = value15["address"];
-            if (!(typeof value17 === "string")) report(issues16, [...path, "capnp", "address"], "must be a string");
-            if (typeof value17 === "string") {
-              if (!new RegExp("^wss?://", "u").test(value17)) report(issues16, [...path, "capnp", "address"], "must match the pattern ^wss?://");
+        const issues17: Issues = [];
+        if (isJsonObject(value16)) {
+          if (!Object.hasOwn(value16, "address")) report(issues17, [...path, "capnp"], "must have the property \"address\"");
+          if (!Object.hasOwn(value16, "compression")) report(issues17, [...path, "capnp"], "must have the property \"compression\"");
+          if (Object.hasOwn(value16, "address")) {
+            const value18 = value16["address"];
+            if (!(typeof value18 === "string")) report(issues17, [...path, "capnp", "address"], "must be a string");
+            if (typeof value18 === "string") {
+              if (!new RegExp("^wss?://", "u").test(value18)) report(issues17, [...path, "capnp", "address"], "must match the pattern ^wss?://");
             }
           }
         }
-        if (issues16.length === 0) report(issues, [...path, "capnp"], "must not match the schema of not");
+        if (issues17.length === 0) report(issues, [...path, "capnp"], "must not match the schema of not");
       }
-      if (isJsonObject(value15)) {
-        if (!Object.hasOwn(value15, "address")) report(issues, [...path, "capnp"], "must have the property \"address\"");
-        if (Object.hasOwn(value15, "address")) {
-          const value18 = value15["address"];
-          if (!(typeof value18 === "string")) report(issues, [...path, "capnp", "address"], "must be a string");
+      if (isJsonObject(value16)) {
+        if (!Object.hasOwn(value16, "address")) report(issues, [...path, "capnp"], "must have the property \"address\"");
+        if (Object.hasOwn(value16, "address")) {
+          const value19 = value16["address"];
+          if (!(typeof value19 === "string")) report(issues, [...path, "capnp", "address"], "must be a string");
         }
-        if (Object.hasOwn(value15, "bufferLimit")) {
-          const value19 = value15["bufferLimit"];
-          if (!Number.isInteger(value19)) report(issues, [...path, "capnp", "bufferLimit"], "must be an integer");
-          if (typeof value19 === "number") {
-            if (value19 < 1) report(issues, [...path, "capnp", "bufferLimit"], "must be at least 1");
+        if (Object.hasOwn(value16, "bufferLimit")) {
+          const value20 = value16["bufferLimit"];
+          if (!Number.isInteger(value20)) report(issues, [...path, "capnp", "bufferLimit"], "must be an integer");
+          if (typeof value20 === "number") {
+            if (value20 < 1) report(issues, [...path, "capnp", "bufferLimit"], "must be at least 1");
           }
         }
-        if (Object.hasOwn(value15, "compression")) {
-          const value20 = value15["compression"];
-          if (!(typeof value20 === "string")) report(issues, [...path, "capnp", "compression"], "must be a string");
-          if (!(value20 === "zstd" || value20 === "zstd-stream")) report(issues, [...path, "capnp", "compression"], "must be one of \"zstd\", \"zstd-stream\"");
+        if (Object.hasOwn(value16, "compression")) {
+          const value21 = value16["compression"];
+          if (!(typeof value21 === "string")) report(issues, [...path, "capnp", "compression"], "must be a string");
+          if (!(value21 === "zstd" || value21 === "zstd-stream")) report(issues, [...path, "capnp", "compression"], "must be one of \"zstd\", \"zstd-stream\"");
         }
-        if (Object.hasOwn(value15, "mode")) {
-          const value21 = value15["mode"];
-          if (!(typeof value21 === "string")) report(issues, [...path, "capnp", "mode"], "must be a string");
-          if (!(value21 === "direct" || value21 === "gate")) report(issues, [...path, "capnp", "mode"], "must be one of \"direct\", \"gate\"");
+        if (Object.hasOwn(value16, "mode")) {
+          const value22 = value16["mode"];
+          if (!(typeof value22 === "string")) report(issues, [...path, "capnp", "mode"], "must be a string");
+          if (!(value22 === "direct" || value22 === "gate")) report(issues, [...path, "capnp", "mode"], "must be one of \"direct\", \"gate\"");
         }
-        if (Object.hasOwn(value15, "token")) {
-          const value22 = value15["token"];
-          if (!(typeof value22 === "string")) report(issues, [...path, "capnp", "token"], "must be a string");
+        if (Object.hasOwn(value16, "token")) {
+          const value23 = value16["token"];
+          if (!(typeof value23 === "string")) report(issues, [...path, "capnp", "token"], "must be a string");
         }
       }
     }
     if (Object.hasOwn(value, "capnpBindings")) {
-      const value23 = value["capnpBindings"];
-      if (!(typeof value23 === "string")) report(issues, [...path, "capnpBindings"], "must be a string");
+      const value24 = value["capnpBindings"];
+      if (!(typeof value24 === "string")) report(issues, [...path, "capnpBindings"], "must be a string");
     }
     if (Object.hasOwn(value, "cli")) {
-      const value24 = value["cli"];
-      if (!(typeof value24 === "string")) report(issues, [...path, "cli"], "must be a string");
+      const value25 = value["cli"];
+      if (!(typeof value25 === "string")) report(issues, [...path, "cli"], "must be a string");
+    }
+    if (Object.hasOwn(value, "cliTargets")) {
+      const value26 = value["cliTargets"];
+      if (!(typeof value26 === "string")) report(issues, [...path, "cliTargets"], "must be a string");
     }
     if (Object.hasOwn(value, "corsCredentials")) {
-      const value25 = value["corsCredentials"];
-      if (!(typeof value25 === "string")) report(issues, [...path, "corsCredentials"], "must be a string");
+      const value27 = value["corsCredentials"];
+      if (!(typeof value27 === "string")) report(issues, [...path, "corsCredentials"], "must be a string");
     }
     if (Object.hasOwn(value, "deadline")) {
-      const value26 = value["deadline"];
-      if (!Number.isInteger(value26)) report(issues, [...path, "deadline"], "must be an integer");
-      if (typeof value26 === "number") {
-        if (value26 < 1) report(issues, [...path, "deadline"], "must be at least 1");
+      const value28 = value["deadline"];
+      if (!Number.isInteger(value28)) report(issues, [...path, "deadline"], "must be an integer");
+      if (typeof value28 === "number") {
+        if (value28 < 1) report(issues, [...path, "deadline"], "must be at least 1");
       }
     }
     if (Object.hasOwn(value, "http")) {
-      const value27 = value["http"];
-      if (!(typeof value27 === "string")) report(issues, [...path, "http"], "must be a string");
+      const value29 = value["http"];
+      if (!(typeof value29 === "string")) report(issues, [...path, "http"], "must be a string");
     }
     if (Object.hasOwn(value, "maxBytes")) {
-      const value28 = value["maxBytes"];
-      if (!Number.isInteger(value28)) report(issues, [...path, "maxBytes"], "must be an integer");
-      if (typeof value28 === "number") {
-        if (value28 < 1) report(issues, [...path, "maxBytes"], "must be at least 1");
+      const value30 = value["maxBytes"];
+      if (!Number.isInteger(value30)) report(issues, [...path, "maxBytes"], "must be an integer");
+      if (typeof value30 === "number") {
+        if (value30 < 1) report(issues, [...path, "maxBytes"], "must be at least 1");
       }
     }
     if (Object.hasOwn(value, "mcp")) {
-      const value29 = value["mcp"];
-      if (!isJsonObject(value29)) report(issues, [...path, "mcp"], "must be an object");
-      if (isJsonObject(value29)) {
-        if (!Object.hasOwn(value29, "url")) report(issues, [...path, "mcp"], "must have the property \"url\"");
-        if (Object.hasOwn(value29, "handshake")) {
-          const value30 = value29["handshake"];
-          if (!(typeof value30 === "boolean")) report(issues, [...path, "mcp", "handshake"], "must be a boolean");
+      const value31 = value["mcp"];
+      if (!isJsonObject(value31)) report(issues, [...path, "mcp"], "must be an object");
+      if (isJsonObject(value31)) {
+        if (!Object.hasOwn(value31, "url")) report(issues, [...path, "mcp"], "must have the property \"url\"");
+        if (Object.hasOwn(value31, "handshake")) {
+          const value32 = value31["handshake"];
+          if (!(typeof value32 === "boolean")) report(issues, [...path, "mcp", "handshake"], "must be a boolean");
         }
-        if (Object.hasOwn(value29, "url")) {
-          const value31 = value29["url"];
-          if (!(typeof value31 === "string")) report(issues, [...path, "mcp", "url"], "must be a string");
+        if (Object.hasOwn(value31, "url")) {
+          const value33 = value31["url"];
+          if (!(typeof value33 === "string")) report(issues, [...path, "mcp", "url"], "must be a string");
         }
       }
     }
     if (Object.hasOwn(value, "mcpHeartbeatMs")) {
-      const value32 = value["mcpHeartbeatMs"];
-      if (!Number.isInteger(value32)) report(issues, [...path, "mcpHeartbeatMs"], "must be an integer");
-      if (typeof value32 === "number") {
-        if (value32 < 1) report(issues, [...path, "mcpHeartbeatMs"], "must be at least 1");
+      const value34 = value["mcpHeartbeatMs"];
+      if (!Number.isInteger(value34)) report(issues, [...path, "mcpHeartbeatMs"], "must be an integer");
+      if (typeof value34 === "number") {
+        if (value34 < 1) report(issues, [...path, "mcpHeartbeatMs"], "must be at least 1");
       }
     }
     if (Object.hasOwn(value, "mcpOauth")) {
-      const value33 = value["mcpOauth"];
-      if (!(typeof value33 === "string")) report(issues, [...path, "mcpOauth"], "must be a string");
+      const value35 = value["mcpOauth"];
+      if (!(typeof value35 === "string")) report(issues, [...path, "mcpOauth"], "must be a string");
     }
     if (Object.hasOwn(value, "mcpStdio")) {
-      const value34 = value["mcpStdio"];
-      if (!(typeof value34 === "string")) report(issues, [...path, "mcpStdio"], "must be a string");
+      const value36 = value["mcpStdio"];
+      if (!(typeof value36 === "string")) report(issues, [...path, "mcpStdio"], "must be a string");
     }
     if (Object.hasOwn(value, "mcpStdioTextOnly")) {
-      const value35 = value["mcpStdioTextOnly"];
-      if (!(typeof value35 === "string")) report(issues, [...path, "mcpStdioTextOnly"], "must be a string");
+      const value37 = value["mcpStdioTextOnly"];
+      if (!(typeof value37 === "string")) report(issues, [...path, "mcpStdioTextOnly"], "must be a string");
     }
     if (Object.hasOwn(value, "mcpTextOnly")) {
-      const value36 = value["mcpTextOnly"];
-      if (!(typeof value36 === "string")) report(issues, [...path, "mcpTextOnly"], "must be a string");
+      const value38 = value["mcpTextOnly"];
+      if (!(typeof value38 === "string")) report(issues, [...path, "mcpTextOnly"], "must be a string");
     }
     if (Object.hasOwn(value, "pollBuffer")) {
-      const value37 = value["pollBuffer"];
-      if (!Number.isInteger(value37)) report(issues, [...path, "pollBuffer"], "must be an integer");
-      if (typeof value37 === "number") {
-        if (value37 < 1) report(issues, [...path, "pollBuffer"], "must be at least 1");
-        if (value37 > 97) report(issues, [...path, "pollBuffer"], "must be at most 97");
+      const value39 = value["pollBuffer"];
+      if (!Number.isInteger(value39)) report(issues, [...path, "pollBuffer"], "must be an integer");
+      if (typeof value39 === "number") {
+        if (value39 < 1) report(issues, [...path, "pollBuffer"], "must be at least 1");
+        if (value39 > 97) report(issues, [...path, "pollBuffer"], "must be at most 97");
       }
     }
     if (Object.hasOwn(value, "pollLease")) {
-      const value38 = value["pollLease"];
-      if (!isJsonObject(value38)) report(issues, [...path, "pollLease"], "must be an object");
-      if (isJsonObject(value38)) {
-        if (!Object.hasOwn(value38, "mcp")) report(issues, [...path, "pollLease"], "must have the property \"mcp\"");
-        if (!Object.hasOwn(value38, "ms")) report(issues, [...path, "pollLease"], "must have the property \"ms\"");
-        if (Object.hasOwn(value38, "mcp")) {
-          const value39 = value38["mcp"];
-          if (!(typeof value39 === "string")) report(issues, [...path, "pollLease", "mcp"], "must be a string");
+      const value40 = value["pollLease"];
+      if (!isJsonObject(value40)) report(issues, [...path, "pollLease"], "must be an object");
+      if (isJsonObject(value40)) {
+        if (!Object.hasOwn(value40, "mcp")) report(issues, [...path, "pollLease"], "must have the property \"mcp\"");
+        if (!Object.hasOwn(value40, "ms")) report(issues, [...path, "pollLease"], "must have the property \"ms\"");
+        if (Object.hasOwn(value40, "mcp")) {
+          const value41 = value40["mcp"];
+          if (!(typeof value41 === "string")) report(issues, [...path, "pollLease", "mcp"], "must be a string");
         }
-        if (Object.hasOwn(value38, "ms")) {
-          const value40 = value38["ms"];
-          if (!Number.isInteger(value40)) report(issues, [...path, "pollLease", "ms"], "must be an integer");
-          if (typeof value40 === "number") {
-            if (value40 < 1) report(issues, [...path, "pollLease", "ms"], "must be at least 1");
+        if (Object.hasOwn(value40, "ms")) {
+          const value42 = value40["ms"];
+          if (!Number.isInteger(value42)) report(issues, [...path, "pollLease", "ms"], "must be an integer");
+          if (typeof value42 === "number") {
+            if (value42 < 1) report(issues, [...path, "pollLease", "ms"], "must be at least 1");
           }
         }
       }
     }
     if (Object.hasOwn(value, "stopServer")) {
-      const value41 = value["stopServer"];
-      if (!(typeof value41 === "string")) report(issues, [...path, "stopServer"], "must be a string");
+      const value43 = value["stopServer"];
+      if (!(typeof value43 === "string")) report(issues, [...path, "stopServer"], "must be a string");
     }
     if (Object.hasOwn(value, "webhook")) {
-      const value42 = value["webhook"];
-      if (!isJsonObject(value42)) report(issues, [...path, "webhook"], "must be an object");
-      if (isJsonObject(value42)) {
-        if (!Object.hasOwn(value42, "principal")) report(issues, [...path, "webhook"], "must have the property \"principal\"");
-        if (!Object.hasOwn(value42, "cert")) report(issues, [...path, "webhook"], "must have the property \"cert\"");
-        if (!Object.hasOwn(value42, "key")) report(issues, [...path, "webhook"], "must have the property \"key\"");
-        if (Object.hasOwn(value42, "cert")) {
-          const value43 = value42["cert"];
-          if (!(typeof value43 === "string")) report(issues, [...path, "webhook", "cert"], "must be a string");
+      const value44 = value["webhook"];
+      if (!isJsonObject(value44)) report(issues, [...path, "webhook"], "must be an object");
+      if (isJsonObject(value44)) {
+        if (!Object.hasOwn(value44, "principal")) report(issues, [...path, "webhook"], "must have the property \"principal\"");
+        if (!Object.hasOwn(value44, "cert")) report(issues, [...path, "webhook"], "must have the property \"cert\"");
+        if (!Object.hasOwn(value44, "key")) report(issues, [...path, "webhook"], "must have the property \"key\"");
+        if (Object.hasOwn(value44, "cert")) {
+          const value45 = value44["cert"];
+          if (!(typeof value45 === "string")) report(issues, [...path, "webhook", "cert"], "must be a string");
         }
-        if (Object.hasOwn(value42, "key")) {
-          const value44 = value42["key"];
-          if (!(typeof value44 === "string")) report(issues, [...path, "webhook", "key"], "must be a string");
+        if (Object.hasOwn(value44, "key")) {
+          const value46 = value44["key"];
+          if (!(typeof value46 === "string")) report(issues, [...path, "webhook", "key"], "must be a string");
         }
-        if (Object.hasOwn(value42, "maxSubscriptions")) {
-          const value45 = value42["maxSubscriptions"];
-          if (!Number.isInteger(value45)) report(issues, [...path, "webhook", "maxSubscriptions"], "must be an integer");
-          if (typeof value45 === "number") {
-            if (value45 < 1) report(issues, [...path, "webhook", "maxSubscriptions"], "must be at least 1");
-          }
-        }
-        if (Object.hasOwn(value42, "maxTtlMs")) {
-          const value46 = value42["maxTtlMs"];
-          if (!Number.isInteger(value46)) report(issues, [...path, "webhook", "maxTtlMs"], "must be an integer");
-          if (typeof value46 === "number") {
-            if (value46 < 1) report(issues, [...path, "webhook", "maxTtlMs"], "must be at least 1");
-          }
-        }
-        if (Object.hasOwn(value42, "minTtlMs")) {
-          const value47 = value42["minTtlMs"];
-          if (!Number.isInteger(value47)) report(issues, [...path, "webhook", "minTtlMs"], "must be an integer");
+        if (Object.hasOwn(value44, "maxSubscriptions")) {
+          const value47 = value44["maxSubscriptions"];
+          if (!Number.isInteger(value47)) report(issues, [...path, "webhook", "maxSubscriptions"], "must be an integer");
           if (typeof value47 === "number") {
-            if (value47 < 1) report(issues, [...path, "webhook", "minTtlMs"], "must be at least 1");
+            if (value47 < 1) report(issues, [...path, "webhook", "maxSubscriptions"], "must be at least 1");
           }
         }
-        if (Object.hasOwn(value42, "otherPrincipal")) {
-          const value48 = value42["otherPrincipal"];
-          if (!(typeof value48 === "string")) report(issues, [...path, "webhook", "otherPrincipal"], "must be a string");
+        if (Object.hasOwn(value44, "maxTtlMs")) {
+          const value48 = value44["maxTtlMs"];
+          if (!Number.isInteger(value48)) report(issues, [...path, "webhook", "maxTtlMs"], "must be an integer");
+          if (typeof value48 === "number") {
+            if (value48 < 1) report(issues, [...path, "webhook", "maxTtlMs"], "must be at least 1");
+          }
         }
-        if (Object.hasOwn(value42, "principal")) {
-          const value49 = value42["principal"];
-          if (!(typeof value49 === "string")) report(issues, [...path, "webhook", "principal"], "must be a string");
+        if (Object.hasOwn(value44, "minTtlMs")) {
+          const value49 = value44["minTtlMs"];
+          if (!Number.isInteger(value49)) report(issues, [...path, "webhook", "minTtlMs"], "must be an integer");
+          if (typeof value49 === "number") {
+            if (value49 < 1) report(issues, [...path, "webhook", "minTtlMs"], "must be at least 1");
+          }
+        }
+        if (Object.hasOwn(value44, "otherPrincipal")) {
+          const value50 = value44["otherPrincipal"];
+          if (!(typeof value50 === "string")) report(issues, [...path, "webhook", "otherPrincipal"], "must be a string");
+        }
+        if (Object.hasOwn(value44, "principal")) {
+          const value51 = value44["principal"];
+          if (!(typeof value51 === "string")) report(issues, [...path, "webhook", "principal"], "must be a string");
         }
       }
     }
     if (Object.hasOwn(value, "webmcp")) {
-      const value50 = value["webmcp"];
-      if (!(typeof value50 === "string")) report(issues, [...path, "webmcp"], "must be a string");
+      const value52 = value["webmcp"];
+      if (!(typeof value52 === "string")) report(issues, [...path, "webmcp"], "must be a string");
     }
   }
   return issues.length === count;
@@ -647,8 +658,8 @@ export const FailureUnknownTarget = app.withJsonSchema(
 export type FailureUnknownTarget = typeof FailureUnknownTarget.Type;
 
 export const ImplementationConformInput = app.withJsonSchema(
-  checked(Schema.StructWithRest(Schema.Struct({ "allowedOrigin": Schema.optionalKey(Schema.String.annotate({ "description": "An origin that the remote surfaces allow for CORS preflight and response header checks." })), "capnp": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "address": Schema.String.annotate({ "description": "The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path)." }), "bufferLimit": Schema.optionalKey(Schema.Number.annotate({ "description": "Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "compression": Schema.optionalKey(Schema.Literals(["zstd", "zstd-stream"]).annotate({ "description": "Zstandard wire framing mode for TCP or Unix streams." })), "mode": Schema.optionalKey(Schema.Literals(["direct", "gate"]).annotate({ "description": "Cap'n Proto bootstrap mode.", "default": "direct" })), "token": Schema.optionalKey(Schema.String.annotate({ "description": "Bearer token for Gate.authenticate when --capnp-mode gate." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "Cap'n Proto" })), "capnpBindings": Schema.optionalKey(Schema.String.annotate({ "description": "Path to Cap'n Proto bindings JSON from acid-cat generate capnp --bindings." })), "cli": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts the command line." })), "corsCredentials": Schema.optionalKey(Schema.String.annotate({ "description": "The base URL of the context fixtures with credentialed CORS." })), "deadline": Schema.optionalKey(Schema.Number.annotate({ "description": "The time, in milliseconds, that each check has to settle.", "default": 30000 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "http": Schema.optionalKey(Schema.String.annotate({ "description": "The base URL of the HTTP API, before /capabilities." })), "maxBytes": Schema.optionalKey(Schema.Number.annotate({ "description": "The body limit of the remote surfaces, in bytes.", "default": 1048576 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "mcp": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "handshake": Schema.optionalKey(Schema.Boolean.annotate({ "description": "Check the initialize handshake of MCP revision 2025-11-25 through --mcp too.", "default": false })), "url": Schema.String.annotate({ "description": "The URL of the MCP server." }) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "MCP (HTTP)" })), "mcpHeartbeatMs": Schema.optionalKey(Schema.Number.annotate({ "description": "The default heartbeat interval of the MCP server, in milliseconds.", "default": 15000 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "mcpOauth": Schema.optionalKey(Schema.String.annotate({ "description": "The URL of the protected MCP fixture with OAuth discovery." })), "mcpStdio": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts the MCP server through standard input and output." })), "mcpStdioTextOnly": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts the MCP stdio server with textOnly enabled." })), "mcpTextOnly": Schema.optionalKey(Schema.String.annotate({ "description": "The URL of an MCP server mounted with textOnly enabled." })), "pollBuffer": Schema.optionalKey(Schema.Number.annotate({ "description": "The number of occurrences that a poll lease keeps, from 1 to 97." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(97).annotate({ "expected": "a value less than or equal to 97" }))), "pollLease": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "mcp": Schema.String.annotate({ "description": "The URL of an MCP server whose lease time is --poll-lease-ms." }), "ms": Schema.Number.annotate({ "description": "The lease time of the MCP server of --poll-lease-mcp, in milliseconds, shorter than the deadline." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "Poll lease" })), "stopServer": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts a fresh server for each server-stop check and stops gracefully on SIGTERM or SIGINT." })), "webhook": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "cert": Schema.String.annotate({ "description": "PEM certificate file for the local HTTPS receiver of the webhook tests." }), "key": Schema.String.annotate({ "description": "PEM private key file for --webhook-cert." }), "maxSubscriptions": Schema.optionalKey(Schema.Number.annotate({ "description": "Maximum number of webhook subscriptions of one principal." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "maxTtlMs": Schema.optionalKey(Schema.Number.annotate({ "description": "Maximum lifetime of a webhook subscription in milliseconds.", "default": 3600000 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "minTtlMs": Schema.optionalKey(Schema.Number.annotate({ "description": "Minimum lifetime of a webhook subscription in milliseconds, shorter than the deadline." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "otherPrincipal": Schema.optionalKey(Schema.String.annotate({ "description": "Second principal for Authorization: Bearer <principal> in webhook limit checks." })), "principal": Schema.String.annotate({ "description": "Principal for Authorization: Bearer <principal> in webhook delivery tests through --mcp." }) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "Webhook" })), "webmcp": Schema.optionalKey(Schema.String.annotate({ "description": "The URL of a web page that serves the app target, run in Chromium through Playwright." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), checkImplementationConformInput),
-  {"anyOf":[{"required":["mcp"]},{"required":["mcpOauth"]},{"required":["corsCredentials"]},{"required":["mcpStdio"]},{"required":["mcpTextOnly"]},{"required":["mcpStdioTextOnly"]},{"required":["http"]},{"required":["capnp"]},{"required":["cli"]},{"required":["webmcp"]},{"required":["stopServer"]},{"required":["pollLease"]}],"properties":{"allowedOrigin":{"description":"An origin that the remote surfaces allow for CORS preflight and response header checks.","type":"string"},"capnp":{"not":{"properties":{"address":{"pattern":"^wss?://","type":"string"}},"required":["address","compression"]},"properties":{"address":{"description":"The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path).","type":"string"},"bufferLimit":{"description":"Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation.","minimum":1,"type":"integer"},"compression":{"description":"Zstandard wire framing mode for TCP or Unix streams.","enum":["zstd","zstd-stream"],"type":"string"},"mode":{"default":"direct","description":"Cap'n Proto bootstrap mode.","enum":["direct","gate"],"type":"string"},"token":{"description":"Bearer token for Gate.authenticate when --capnp-mode gate.","type":"string"}},"required":["address"],"title":"Cap'n Proto","type":"object"},"capnpBindings":{"description":"Path to Cap'n Proto bindings JSON from acid-cat generate capnp --bindings.","type":"string"},"cli":{"description":"The command that starts the command line.","type":"string"},"corsCredentials":{"description":"The base URL of the context fixtures with credentialed CORS.","type":"string"},"deadline":{"default":30000,"description":"The time, in milliseconds, that each check has to settle.","minimum":1,"type":"integer"},"http":{"description":"The base URL of the HTTP API, before /capabilities.","type":"string"},"maxBytes":{"default":1048576,"description":"The body limit of the remote surfaces, in bytes.","minimum":1,"type":"integer"},"mcp":{"properties":{"handshake":{"default":false,"description":"Check the initialize handshake of MCP revision 2025-11-25 through --mcp too.","type":"boolean"},"url":{"description":"The URL of the MCP server.","type":"string"}},"required":["url"],"title":"MCP (HTTP)","type":"object"},"mcpHeartbeatMs":{"default":15000,"description":"The default heartbeat interval of the MCP server, in milliseconds.","minimum":1,"type":"integer"},"mcpOauth":{"description":"The URL of the protected MCP fixture with OAuth discovery.","type":"string"},"mcpStdio":{"description":"The command that starts the MCP server through standard input and output.","type":"string"},"mcpStdioTextOnly":{"description":"The command that starts the MCP stdio server with textOnly enabled.","type":"string"},"mcpTextOnly":{"description":"The URL of an MCP server mounted with textOnly enabled.","type":"string"},"pollBuffer":{"description":"The number of occurrences that a poll lease keeps, from 1 to 97.","maximum":97,"minimum":1,"type":"integer"},"pollLease":{"properties":{"mcp":{"description":"The URL of an MCP server whose lease time is --poll-lease-ms.","type":"string"},"ms":{"description":"The lease time of the MCP server of --poll-lease-mcp, in milliseconds, shorter than the deadline.","minimum":1,"type":"integer"}},"required":["mcp","ms"],"title":"Poll lease","type":"object"},"stopServer":{"description":"The command that starts a fresh server for each server-stop check and stops gracefully on SIGTERM or SIGINT.","type":"string"},"webhook":{"properties":{"cert":{"description":"PEM certificate file for the local HTTPS receiver of the webhook tests.","type":"string"},"key":{"description":"PEM private key file for --webhook-cert.","type":"string"},"maxSubscriptions":{"description":"Maximum number of webhook subscriptions of one principal.","minimum":1,"type":"integer"},"maxTtlMs":{"default":3600000,"description":"Maximum lifetime of a webhook subscription in milliseconds.","minimum":1,"type":"integer"},"minTtlMs":{"description":"Minimum lifetime of a webhook subscription in milliseconds, shorter than the deadline.","minimum":1,"type":"integer"},"otherPrincipal":{"description":"Second principal for Authorization: Bearer <principal> in webhook limit checks.","type":"string"},"principal":{"description":"Principal for Authorization: Bearer <principal> in webhook delivery tests through --mcp.","type":"string"}},"required":["principal","cert","key"],"title":"Webhook","type":"object"},"webmcp":{"description":"The URL of a web page that serves the app target, run in Chromium through Playwright.","type":"string"}},"type":"object"},
+  checked(Schema.StructWithRest(Schema.Struct({ "allowedOrigin": Schema.optionalKey(Schema.String.annotate({ "description": "An origin that the remote surfaces allow for CORS preflight and response header checks." })), "capnp": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "address": Schema.String.annotate({ "description": "The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path)." }), "bufferLimit": Schema.optionalKey(Schema.Number.annotate({ "description": "Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "compression": Schema.optionalKey(Schema.Literals(["zstd", "zstd-stream"]).annotate({ "description": "Zstandard wire framing mode for TCP or Unix streams." })), "mode": Schema.optionalKey(Schema.Literals(["direct", "gate"]).annotate({ "description": "Cap'n Proto bootstrap mode.", "default": "direct" })), "token": Schema.optionalKey(Schema.String.annotate({ "description": "Bearer token for Gate.authenticate when --capnp-mode gate." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "Cap'n Proto" })), "capnpBindings": Schema.optionalKey(Schema.String.annotate({ "description": "Path to Cap'n Proto bindings JSON from acid-cat generate capnp --bindings." })), "cli": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts the command line." })), "cliTargets": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts the command line of the fixture target that its next argument names." })), "corsCredentials": Schema.optionalKey(Schema.String.annotate({ "description": "The base URL of the context fixtures with credentialed CORS." })), "deadline": Schema.optionalKey(Schema.Number.annotate({ "description": "The time, in milliseconds, that each check has to settle.", "default": 30000 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "http": Schema.optionalKey(Schema.String.annotate({ "description": "The base URL of the HTTP API, before /capabilities." })), "maxBytes": Schema.optionalKey(Schema.Number.annotate({ "description": "The body limit of the remote surfaces, in bytes.", "default": 1048576 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "mcp": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "handshake": Schema.optionalKey(Schema.Boolean.annotate({ "description": "Check the initialize handshake of MCP revision 2025-11-25 through --mcp too.", "default": false })), "url": Schema.String.annotate({ "description": "The URL of the MCP server." }) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "MCP (HTTP)" })), "mcpHeartbeatMs": Schema.optionalKey(Schema.Number.annotate({ "description": "The default heartbeat interval of the MCP server, in milliseconds.", "default": 15000 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "mcpOauth": Schema.optionalKey(Schema.String.annotate({ "description": "The URL of the protected MCP fixture with OAuth discovery." })), "mcpStdio": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts the MCP server through standard input and output." })), "mcpStdioTextOnly": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts the MCP stdio server with textOnly enabled." })), "mcpTextOnly": Schema.optionalKey(Schema.String.annotate({ "description": "The URL of an MCP server mounted with textOnly enabled." })), "pollBuffer": Schema.optionalKey(Schema.Number.annotate({ "description": "The number of occurrences that a poll lease keeps, from 1 to 97." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(97).annotate({ "expected": "a value less than or equal to 97" }))), "pollLease": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "mcp": Schema.String.annotate({ "description": "The URL of an MCP server whose lease time is --poll-lease-ms." }), "ms": Schema.Number.annotate({ "description": "The lease time of the MCP server of --poll-lease-mcp, in milliseconds, shorter than the deadline." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "Poll lease" })), "stopServer": Schema.optionalKey(Schema.String.annotate({ "description": "The command that starts a fresh server for each server-stop check and stops gracefully on SIGTERM or SIGINT." })), "webhook": Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ "cert": Schema.String.annotate({ "description": "PEM certificate file for the local HTTPS receiver of the webhook tests." }), "key": Schema.String.annotate({ "description": "PEM private key file for --webhook-cert." }), "maxSubscriptions": Schema.optionalKey(Schema.Number.annotate({ "description": "Maximum number of webhook subscriptions of one principal." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "maxTtlMs": Schema.optionalKey(Schema.Number.annotate({ "description": "Maximum lifetime of a webhook subscription in milliseconds.", "default": 3600000 }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "minTtlMs": Schema.optionalKey(Schema.Number.annotate({ "description": "Minimum lifetime of a webhook subscription in milliseconds, shorter than the deadline." }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" }))), "otherPrincipal": Schema.optionalKey(Schema.String.annotate({ "description": "Second principal for Authorization: Bearer <principal> in webhook limit checks." })), "principal": Schema.String.annotate({ "description": "Principal for Authorization: Bearer <principal> in webhook delivery tests through --mcp." }) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "title": "Webhook" })), "webmcp": Schema.optionalKey(Schema.String.annotate({ "description": "The URL of a web page that serves the app target, run in Chromium through Playwright." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), checkImplementationConformInput),
+  {"anyOf":[{"required":["mcp"]},{"required":["mcpOauth"]},{"required":["corsCredentials"]},{"required":["mcpStdio"]},{"required":["mcpTextOnly"]},{"required":["mcpStdioTextOnly"]},{"required":["http"]},{"required":["capnp"]},{"required":["cli"]},{"required":["cliTargets"]},{"required":["webmcp"]},{"required":["stopServer"]},{"required":["pollLease"]}],"properties":{"allowedOrigin":{"description":"An origin that the remote surfaces allow for CORS preflight and response header checks.","type":"string"},"capnp":{"not":{"properties":{"address":{"pattern":"^wss?://","type":"string"}},"required":["address","compression"]},"properties":{"address":{"description":"The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path).","type":"string"},"bufferLimit":{"description":"Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation.","minimum":1,"type":"integer"},"compression":{"description":"Zstandard wire framing mode for TCP or Unix streams.","enum":["zstd","zstd-stream"],"type":"string"},"mode":{"default":"direct","description":"Cap'n Proto bootstrap mode.","enum":["direct","gate"],"type":"string"},"token":{"description":"Bearer token for Gate.authenticate when --capnp-mode gate.","type":"string"}},"required":["address"],"title":"Cap'n Proto","type":"object"},"capnpBindings":{"description":"Path to Cap'n Proto bindings JSON from acid-cat generate capnp --bindings.","type":"string"},"cli":{"description":"The command that starts the command line.","type":"string"},"cliTargets":{"description":"The command that starts the command line of the fixture target that its next argument names.","type":"string"},"corsCredentials":{"description":"The base URL of the context fixtures with credentialed CORS.","type":"string"},"deadline":{"default":30000,"description":"The time, in milliseconds, that each check has to settle.","minimum":1,"type":"integer"},"http":{"description":"The base URL of the HTTP API, before /capabilities.","type":"string"},"maxBytes":{"default":1048576,"description":"The body limit of the remote surfaces, in bytes.","minimum":1,"type":"integer"},"mcp":{"properties":{"handshake":{"default":false,"description":"Check the initialize handshake of MCP revision 2025-11-25 through --mcp too.","type":"boolean"},"url":{"description":"The URL of the MCP server.","type":"string"}},"required":["url"],"title":"MCP (HTTP)","type":"object"},"mcpHeartbeatMs":{"default":15000,"description":"The default heartbeat interval of the MCP server, in milliseconds.","minimum":1,"type":"integer"},"mcpOauth":{"description":"The URL of the protected MCP fixture with OAuth discovery.","type":"string"},"mcpStdio":{"description":"The command that starts the MCP server through standard input and output.","type":"string"},"mcpStdioTextOnly":{"description":"The command that starts the MCP stdio server with textOnly enabled.","type":"string"},"mcpTextOnly":{"description":"The URL of an MCP server mounted with textOnly enabled.","type":"string"},"pollBuffer":{"description":"The number of occurrences that a poll lease keeps, from 1 to 97.","maximum":97,"minimum":1,"type":"integer"},"pollLease":{"properties":{"mcp":{"description":"The URL of an MCP server whose lease time is --poll-lease-ms.","type":"string"},"ms":{"description":"The lease time of the MCP server of --poll-lease-mcp, in milliseconds, shorter than the deadline.","minimum":1,"type":"integer"}},"required":["mcp","ms"],"title":"Poll lease","type":"object"},"stopServer":{"description":"The command that starts a fresh server for each server-stop check and stops gracefully on SIGTERM or SIGINT.","type":"string"},"webhook":{"properties":{"cert":{"description":"PEM certificate file for the local HTTPS receiver of the webhook tests.","type":"string"},"key":{"description":"PEM private key file for --webhook-cert.","type":"string"},"maxSubscriptions":{"description":"Maximum number of webhook subscriptions of one principal.","minimum":1,"type":"integer"},"maxTtlMs":{"default":3600000,"description":"Maximum lifetime of a webhook subscription in milliseconds.","minimum":1,"type":"integer"},"minTtlMs":{"description":"Minimum lifetime of a webhook subscription in milliseconds, shorter than the deadline.","minimum":1,"type":"integer"},"otherPrincipal":{"description":"Second principal for Authorization: Bearer <principal> in webhook limit checks.","type":"string"},"principal":{"description":"Principal for Authorization: Bearer <principal> in webhook delivery tests through --mcp.","type":"string"}},"required":["principal","cert","key"],"title":"Webhook","type":"object"},"webmcp":{"description":"The URL of a web page that serves the app target, run in Chromium through Playwright.","type":"string"}},"type":"object"},
 );
 export type ImplementationConformInput = typeof ImplementationConformInput.Type;
 

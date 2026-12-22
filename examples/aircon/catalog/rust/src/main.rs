@@ -47,7 +47,7 @@ fn aircon_catalog() -> Catalog {
                         "export report": { "capability": "aircon.status.report" },
                         "restore": { "capability": "aircon.status.restore" },
                         "readings": { "capability": "aircon.readings.list" }
-                    }, "default": "status", "flagSets": {
+                    }, "default": "status", "generic": { "help": false }, "flagSets": {
                         "aircon.server.run": { "admin": { "primary": "token" } }
                     }, "preferredViews": { "aircon.status.report": ["source"] } }
                 })),

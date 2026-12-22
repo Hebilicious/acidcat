@@ -58,6 +58,27 @@ targets {
       default = "quick"
     }
   }
+  ["cli-renamed"] {
+    surfaces { "cli" }
+    cli { generic { callCapability = "call"; listCatalog = "ls"; watchEvent = "follow" } }
+  }
+  ["cli-hidden"] {
+    surfaces { "cli" }
+    cli {
+      aliases { ["ticks"] { event = "fixture.ticks" } }
+      generic { watchEvent = false; help = false }
+    }
+  }
+  ["cli-bare"] {
+    surfaces { "cli" }
+    cli {
+      aliases {
+        ["raw"] { capability = "fixture.raw" }
+        ["ticks"] { event = "fixture.ticks" }
+      }
+      generic = false
+    }
+  }
   ["api"] { surfaces { "http"; "capnp" } }
 }
 
@@ -316,7 +337,7 @@ capabilities {
   }
   ["fixture.raw"] {
     description = "Return the input. The input schema has no top-level properties member."
-    audience { "cli" }
+    audience { "cli"; "cli-renamed"; "cli-hidden"; "cli-bare" }
     input { type = "object" }
     output { type = "object" }
   }
@@ -500,7 +521,7 @@ capabilities {
 events {
   ["fixture.ticks"] {
     description = "Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input."
-    audience = allTargets
+    audience = (allTargets) { "cli-renamed"; "cli-hidden"; "cli-bare" }
     input {
       type = "object"
       required { "count" }

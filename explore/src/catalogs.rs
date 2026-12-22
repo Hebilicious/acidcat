@@ -65,6 +65,7 @@ pub struct TargetSpec {
     pub cli_aliases: Vec<CliAliasSpec>,
     pub cli_flag_sets: Vec<CliFlagSetSpec>,
     pub cli_default: Option<String>,
+    pub cli_generic: Option<Value>,
 }
 
 impl TargetSpec {
@@ -77,6 +78,7 @@ impl TargetSpec {
             cli_aliases: vec![],
             cli_flag_sets: vec![],
             cli_default: None,
+            cli_generic: None,
         }
     }
 }
@@ -167,7 +169,8 @@ pub fn catalog_size(spec: &CatalogSpec) -> u64 {
             + t.mcp_skills.len() as u64 * 2
             + t.cli_aliases.len() as u64 * 4
             + t.cli_flag_sets.len() as u64 * 4
-            + u64::from(t.cli_default.is_some());
+            + u64::from(t.cli_default.is_some())
+            + u64::from(t.cli_generic.is_some()) * 2;
     }
     for ty in &spec.types {
         size += 4 + ty.name.len() as u64;
@@ -515,6 +518,16 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
                 primary: g.bool_with(0.5).then(|| "cert".into()),
             });
         }
+        if g.bool_with(0.4) {
+            cli_target.cli_generic = Some(
+                [
+                    json!({ "help": false }),
+                    json!({ "listCatalog": "ls" }),
+                    json!({ "callCapability": "_call", "help": true, "listCatalog": false }),
+                ][g.index(3)]
+                .clone(),
+            );
+        }
         if cap_in_cli("device.status") && g.bool_with(0.5) {
             cli_target
                 .cli_aliases
@@ -632,6 +645,9 @@ fn shrink_catalog_spec(
                 s.targets[i].cli_flag_sets.pop();
             })?;
         }
+        if spec.targets[i].cli_generic.is_some() {
+            try_mut(&|s| s.targets[i].cli_generic = None)?;
+        }
         if !spec.targets[i].mcp_skills.is_empty() {
             try_mut(&|s| {
                 s.targets[i].mcp_skills.pop();
@@ -716,7 +732,11 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
             if !t.mcp_skills.is_empty() {
                 options.insert("mcp".into(), json!({ "skills": t.mcp_skills }));
             }
-            if !t.cli_aliases.is_empty() || !t.cli_flag_sets.is_empty() || t.cli_default.is_some() {
+            if !t.cli_aliases.is_empty()
+                || !t.cli_flag_sets.is_empty()
+                || t.cli_default.is_some()
+                || t.cli_generic.is_some()
+            {
                 let mut cli = Map::new();
                 if !t.cli_aliases.is_empty() {
                     let aliases = t
@@ -762,6 +782,7 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
                     "default",
                     t.cli_default.as_ref().map(|d| json!(d)),
                 );
+                insert_opt(&mut cli, "generic", t.cli_generic.clone());
                 options.insert("cli".into(), Value::Object(cli));
             }
             let mut obj = Map::from_iter([
@@ -1172,6 +1193,16 @@ fn render_pkl_source(wire: &Value) -> String {
                     }
                     if let Some(def) = cli.get("default").and_then(Value::as_str) {
                         lines.push(format!("      default = {}", pkl_string(def)));
+                    }
+                    if let Some(generic) = cli.get("generic").and_then(Value::as_object) {
+                        let members: Vec<String> = generic
+                            .iter()
+                            .map(|(name, value)| match value.as_str() {
+                                Some(text) => format!("{name} = {}", pkl_string(text)),
+                                None => format!("{name} = {value}"),
+                            })
+                            .collect();
+                        lines.push(format!("      generic {{ {} }}", members.join("; ")));
                     }
                     lines.push("    }".into());
                 }

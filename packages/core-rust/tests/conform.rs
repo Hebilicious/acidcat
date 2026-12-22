@@ -328,6 +328,12 @@ fn through_the_command_line() {
 }
 
 #[test]
+fn through_the_command_lines_that_rename_hide_or_remove_the_generic_commands() {
+    let command = format!("{} cli-target", fixture().display());
+    assert_conforms(&["--cli-targets", &command], 4);
+}
+
+#[test]
 fn through_the_language_surface() {
     let command = format!("{} language", fixture().display());
     assert_core_suite(&["--language", &command], 9);

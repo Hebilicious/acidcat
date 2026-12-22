@@ -326,6 +326,10 @@ func TestConformCLI(t *testing.T) {
 	assertCoreSuite(t, []string{"--cli-blocking", blocking}, 2)
 }
 
+func TestConformCLITargets(t *testing.T) {
+	assertConforms(t, []string{"--cli-targets", fixtureBinaryPath + " cli-target"}, 4)
+}
+
 func TestConformCLIForwarded(t *testing.T) {
 	server := startFixtureServer(t)
 	command := fmt.Sprintf("%s cli-forwarded %s/cli", fixtureBinaryPath, server.url)

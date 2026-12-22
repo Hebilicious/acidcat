@@ -676,6 +676,10 @@ Use `listCatalog` to find the views and their order. On a command, an alias or `
 
 Set `cli: { flagSets: { "aircon.server.run": { admin: { primary: "token" } } } }` (or `options.cli.flagSets`) on the `cli` target to flatten top-level object properties into command-line flags as the [flag sets](../../spec/surfaces/cli.md#flag-sets) rules define. Each flag set renders its own `--help` section, verifies required child flags before reading standard input (`-`), and reconstructs the nested object for the capability. `callCapability <id> '<json>'` keeps nested JSON directly.
 
+#### Generic commands
+
+`cli: { generic: … }` on the `cli` target sets the [generic commands](../../spec/surfaces/cli.md#generic-commands): `false` removes the three, `{ listCatalog: "ls", watchEvent: false }` renames one and removes one, and `{ help: false }` keeps them and leaves them out of root `--help`. The program stops when it starts if an event or a capability then has no command.
+
 #### Output for a person
 
 The default form is JSON. A result, a failure and the output of `listCatalog` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. The layout follows the `Cli.Terminal` reference, also without the `output` option.

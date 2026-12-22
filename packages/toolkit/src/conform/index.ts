@@ -7,6 +7,7 @@ import { checkHttp } from "./http.ts";
 import { checkMcp, checkMcpOAuth, httpChannel } from "./mcp.ts";
 import { checkMcpStdio } from "./mcp-stdio.ts";
 import { checkMcpSkills } from "./mcp-skills.ts";
+import { checkCliTargets } from "./cli-generic.ts";
 import { checkMcpStdioTextOnly, checkMcpTextOnly } from "./mcp-text-only.ts";
 import { checkProperties, httpInvoke, mcpInvoke } from "./properties.ts";
 import { browserDriver, checkWebMcp, processDriver } from "./webmcp.ts";
@@ -90,6 +91,11 @@ export interface ConformOptions {
   readonly http?: string | undefined;
   /** The command that starts the command line, for example `["node", "fixture-cli.ts"]`. */
   readonly cli?: readonly string[] | undefined;
+  /**
+   * The command that starts the command line of the fixture target that its next argument names, for example
+   * `["node", "fixture-cli-target.ts"]`. conform gives it the targets `cli-renamed`, `cli-hidden` and `cli-bare`.
+   */
+  readonly cliTargets?: readonly string[] | undefined;
   /**
    * The WebMCP surface: the URL of a page that serves the `app` target, or a function that installs the implementation
    * on a host in the same process. A page runs in Chromium, through Playwright.
@@ -200,6 +206,10 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
   }
   if (options.cli !== undefined) {
     results.push(...(await checkCli(options.cli, { deadline, signal })).results);
+    signal?.throwIfAborted();
+  }
+  if (options.cliTargets !== undefined) {
+    results.push(...(await checkCliTargets(options.cliTargets, { deadline, signal })).results);
     signal?.throwIfAborted();
   }
   if (options.webmcp !== undefined) {

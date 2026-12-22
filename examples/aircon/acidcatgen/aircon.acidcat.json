@@ -97,6 +97,9 @@
               }
             }
           },
+          "generic": {
+            "help": false
+          },
           "preferredViews": {
             "aircon.status.report": [
               "source"

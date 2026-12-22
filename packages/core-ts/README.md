@@ -501,6 +501,10 @@ After an interrupt (`SIGINT`), `cliMain` waits one second (`INTERRUPT_GRACE_MS` 
 
 Each command of the command line is the command of a capability, an alias, `watchEvent` of an event, or `callCapability` and `listCatalog`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows. The `description` option sets the text at the top of the help; the default is the application's description, then its title, then the program name.
 
+#### Generic commands
+
+`cli: { generic: … }` on the `cli` target sets the [generic commands](../../spec/surfaces/cli.md#generic-commands): `false` removes the three, `{ listCatalog: "ls", watchEvent: false }` renames one and removes one, and `{ help: false }` keeps them and leaves them out of root `--help`. The program stops when it starts if an event or a capability then has no command.
+
 #### Aliases
 
 Declare [aliases](../../spec/surfaces/cli.md#aliases) in the `cli` member of the `cli` target. `cliAlias(capabilityOrEvent, fixedInput?)` types the fixed input from the input schema, and `cliAliasDefault(…)` makes the default alias. `cliAliasArguments(capabilityOrEvent, ["path"], fixedInput?)` makes an alias that takes properties of the input as [positional arguments](../../spec/surfaces/cli.md#positional-arguments), in order. Each name is a property of the input. The catalog writes them in `options.cli`.

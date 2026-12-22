@@ -227,6 +227,7 @@ const implementationConform = Capability.make({
         mcpStdio: words(input.mcpStdio),
         mcpStdioTextOnly: words(input.mcpStdioTextOnly),
         cli: words(input.cli),
+        cliTargets: words(input.cliTargets),
         stopServer: words(input.stopServer),
         capnpBindings,
         webhook,
