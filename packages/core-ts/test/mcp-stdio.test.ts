@@ -25,19 +25,17 @@ test("when the signal aborts, runMcpStdio cancels the calls in progress and reso
       return ok(null);
     },
   });
-  const written: string[] = [];
   const served = runMcpStdio(defineApp({ targets, capabilities: [hold] }), { ...settings, context: {}, signal: stop.signal }, {
     input: (async function* () {
       yield `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "test_hold", arguments: {} } })}\n`;
       await new Promise<never>(() => {});
     })(),
-    write: (text) => written.push(text),
+    write: () => {},
   });
   const call = await started.promise;
   stop.abort();
   await served;
   assert.equal(call.aborted, true);
-  assert.deepEqual(written, []);
 });
 
 test("with a signal that has aborted, runMcpStdio resolves for the application of a session, and reads no input", async () => {

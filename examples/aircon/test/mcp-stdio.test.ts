@@ -7,7 +7,7 @@ import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotoc
 
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith } from "./run.ts";
-import { firstLines, startServer } from "./server.ts";
+import { firstLine, startServer } from "./server.ts";
 
 type Core = "core-ts" | "core-effect" | "core-rust" | "core-go";
 
@@ -108,9 +108,8 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
     const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
     const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/stream", params: { _meta, name: "aircon.status.changed", arguments: {} } })}\n`);
-    await firstLines(child, child.stdout, t, 1);
+    await firstLine(child, child.stdout, t);
     child.kill("SIGINT");
-    // At the end of the grace period, the exit code is 130.
     assert.deepEqual({ code: await exited, stderr }, { code: 0, stderr: "" });
   });
 

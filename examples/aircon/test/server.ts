@@ -442,7 +442,7 @@ export function firstLine(child: ChildProcess, output: Readable, context: TestCo
   return firstLines(child, output, context, 1).then((lines) => lines.join(""));
 }
 
-export function firstLines(child: ChildProcess, output: Readable, context: TestContext, count: number): Promise<string[]> {
+function firstLines(child: ChildProcess, output: Readable, context: TestContext, count: number): Promise<string[]> {
   context.after(() => child.kill());
   return new Promise((resolve, reject) => {
     let text = "";

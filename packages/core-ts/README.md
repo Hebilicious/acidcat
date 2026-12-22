@@ -420,7 +420,7 @@ const mcpServe = capability({
 });
 ```
 
-With `finishAfterCancel: true`, Ctrl+C ends the call with its value, and the process exits with 0. Without it, the call ends as `cancelled`, and the process exits with 130. Without `signal`, the open standard input keeps the process running until the grace period of the interrupt ends.
+With `finishAfterCancel: true`, Ctrl+C ends the call with its value, and the process exits with 0. Without `signal`, the open standard input keeps the process running until the grace period of the interrupt ends.
 
 ### Typed calls and handles
 
