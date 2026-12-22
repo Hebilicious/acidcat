@@ -41,7 +41,7 @@ func airconCatalog() *catalog.Catalog {
 				"export report": schema{"capability": "aircon.status.report"},
 				"restore":       schema{"capability": "aircon.status.restore"},
 				"readings":      schema{"capability": "aircon.readings.list"},
-			}, "default": "status", "flagSets": schema{
+			}, "default": "status", "generic": schema{"help": false}, "flagSets": schema{
 				"aircon.server.run": schema{"admin": schema{"primary": "token"}},
 			}, "preferredViews": schema{"aircon.status.report": []string{"source"}}},
 		}}).

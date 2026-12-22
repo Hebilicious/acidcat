@@ -194,6 +194,56 @@
         }
       }
     },
+    "cli-bare": {
+      "surfaces": [
+        "cli"
+      ],
+      "options": {
+        "cli": {
+          "aliases": {
+            "raw": {
+              "capability": "fixture.raw"
+            },
+            "ticks": {
+              "event": "fixture.ticks"
+            }
+          },
+          "generic": false
+        }
+      }
+    },
+    "cli-hidden": {
+      "surfaces": [
+        "cli"
+      ],
+      "options": {
+        "cli": {
+          "aliases": {
+            "ticks": {
+              "event": "fixture.ticks"
+            }
+          },
+          "generic": {
+            "help": false,
+            "watchEvent": false
+          }
+        }
+      }
+    },
+    "cli-renamed": {
+      "surfaces": [
+        "cli"
+      ],
+      "options": {
+        "cli": {
+          "generic": {
+            "callCapability": "call",
+            "listCatalog": "ls",
+            "watchEvent": "follow"
+          }
+        }
+      }
+    },
     "mcp": {
       "surfaces": [
         "mcp"
@@ -1135,7 +1185,10 @@
     "fixture.raw": {
       "description": "Return the input. The input schema has no top-level properties member.",
       "audience": [
-        "cli"
+        "cli",
+        "cli-renamed",
+        "cli-hidden",
+        "cli-bare"
       ],
       "input": {
         "type": "object"
@@ -1470,7 +1523,10 @@
         "app",
         "mcp",
         "cli",
-        "api"
+        "api",
+        "cli-renamed",
+        "cli-hidden",
+        "cli-bare"
       ],
       "input": {
         "properties": {

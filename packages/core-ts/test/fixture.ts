@@ -270,6 +270,7 @@ const AttachmentProduceInput = z.object({ text: z.string(), mediaType: z.string(
 const AttachmentProduceOutput = z.object({ file: AttachmentHandle });
 
 const everywhere = ["app", "mcp", "cli", "api"];
+const genericTargets = ["cli-renamed", "cli-hidden", "cli-bare"];
 const capability = capabilitiesFor<Context>();
 const event = eventsFor<Context>();
 
@@ -300,6 +301,12 @@ export const fixture = defineApp<Context>({
     app: { surfaces: ["typescript", "webmcp"] },
     mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["fixture-guide"] } } },
     "mcp-other": { surfaces: ["mcp"], options: { mcp: { skills: ["fixture-other"] } } },
+    "cli-renamed": { surfaces: ["cli"], cli: { generic: { callCapability: "call", listCatalog: "ls", watchEvent: "follow" } } },
+    "cli-hidden": { surfaces: ["cli"], options: { cli: { aliases: { ticks: { event: "fixture.ticks" } }, generic: { watchEvent: false, help: false } } } },
+    "cli-bare": {
+      surfaces: ["cli"],
+      options: { cli: { aliases: { raw: { capability: "fixture.raw" }, ticks: { event: "fixture.ticks" } }, generic: false } },
+    },
     cli: {
       surfaces: ["cli"],
       options: {
@@ -494,7 +501,7 @@ export const fixture = defineApp<Context>({
     defineCapability({
       id: "fixture.raw",
       description: "Return the input. The input schema has no top-level properties member.",
-      audience: ["cli"],
+      audience: ["cli", ...genericTargets],
       input: z.record(z.string(), z.unknown()),
       output: z.record(z.string(), z.unknown()),
       run: (input) => ok(input),
@@ -607,7 +614,7 @@ export const fixture = defineApp<Context>({
     event({
       id: "fixture.ticks",
       description: "Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
-      audience: everywhere,
+      audience: [...everywhere, ...genericTargets],
       input: z.object({
         count: z.number().int().min(0).max(100),
         gap: z.number().int().min(1).max(100).optional(),

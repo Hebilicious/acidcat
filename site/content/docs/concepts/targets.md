@@ -17,7 +17,7 @@ The air conditioner has five targets: `app`, `taskbar`, `cli`, `mcp` and `api`. 
 | --- | --- | --- |
 | `surfaces` | Yes | The surfaces that serve the target |
 | `description` | No | The clients of the target |
-| `options` | No | Settings for the surfaces, in a member with the name of the surface. For example, `options.cli` holds command-line aliases, [flag sets](/spec/surfaces/cli/#flag-sets) and preferred output views, and `options.mcp.skills` names the [skills](/spec/surfaces/mcp/#skills) that the MCP server of the target serves |
+| `options` | No | Settings for the surfaces, in a member with the name of the surface. For example, `options.cli` holds command-line aliases, the names of the [generic commands](/spec/surfaces/cli/#generic-commands), [flag sets](/spec/surfaces/cli/#flag-sets) and preferred output views, and `options.mcp.skills` names the [skills](/spec/surfaces/mcp/#skills) that the MCP server of the target serves |
 
 - You choose the target names. The specification reserves none.
 - A target can use more than one surface. A web page can use `typescript` and `webmcp`.

@@ -654,6 +654,11 @@
           },
           {
             "required": [
+              "cliTargets"
+            ]
+          },
+          {
+            "required": [
               "webmcp"
             ]
           },
@@ -730,6 +735,10 @@
           },
           "cli": {
             "description": "The command that starts the command line.",
+            "type": "string"
+          },
+          "cliTargets": {
+            "description": "The command that starts the command line of the fixture target that its next argument names.",
             "type": "string"
           },
           "corsCredentials": {

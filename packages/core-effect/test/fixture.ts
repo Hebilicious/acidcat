@@ -291,6 +291,7 @@ const AttachmentProduceInput = Schema.Struct({ text: Schema.String, mediaType: S
 const AttachmentProduceOutput = Schema.Struct({ file: AttachmentHandle });
 
 const everywhere = ["app", "mcp", "cli", "api"];
+const genericTargets = ["cli-renamed", "cli-hidden", "cli-bare"];
 
 export const echo = Capability.make({
   id: "fixture.echo",
@@ -324,6 +325,12 @@ export const fixture = App.make({
     app: { surfaces: ["typescript", "webmcp"] },
     mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["fixture-guide"] } } },
     "mcp-other": { surfaces: ["mcp"], options: { mcp: { skills: ["fixture-other"] } } },
+    "cli-renamed": { surfaces: ["cli"], cli: { generic: { callCapability: "call", listCatalog: "ls", watchEvent: "follow" } } },
+    "cli-hidden": { surfaces: ["cli"], options: { cli: { aliases: { ticks: { event: "fixture.ticks" } }, generic: { watchEvent: false, help: false } } } },
+    "cli-bare": {
+      surfaces: ["cli"],
+      options: { cli: { aliases: { raw: { capability: "fixture.raw" }, ticks: { event: "fixture.ticks" } }, generic: false } },
+    },
     cli: {
       surfaces: ["cli"],
       options: {
@@ -493,7 +500,7 @@ export const fixture = App.make({
     Capability.make({
       id: "fixture.raw",
       description: "Return the input. The input schema has no top-level properties member.",
-      audience: ["cli"],
+      audience: ["cli", ...genericTargets],
       input: Schema.Record(Schema.String, Schema.Unknown),
       output: Schema.Record(Schema.String, Schema.Unknown),
       run: (input) => Effect.succeed(input),
@@ -612,7 +619,7 @@ export const fixture = App.make({
     Event.make({
       id: "fixture.ticks",
       description: "Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
-      audience: everywhere,
+      audience: [...everywhere, ...genericTargets],
       input: Schema.Struct({
         count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
         gap: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),

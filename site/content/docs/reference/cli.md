@@ -18,7 +18,7 @@ acid-cat generate proto <catalog.json> [--out <file>] [--lock <file>] [--proto-p
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
   --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> \
-  --capnp <endpoint> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] [--capnp-compression zstd|zstd-stream] [--capnp-bindings <file>] --cli "<command>" --webmcp <url> \
+  --capnp <endpoint> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] [--capnp-compression zstd|zstd-stream] [--capnp-bindings <file>] --cli "<command>" [--cli-targets "<command>"] --webmcp <url> \
   [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output human|json | --json] \
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
@@ -43,7 +43,7 @@ Declare `scopes` in the catalog. Set `access` on each capability and event to `"
 
 ## check
 
-Tests catalogs against the JSON Schema of catalogs, and against the [catalog rules](/spec/conformance/#catalog) that the schema cannot express. It also checks each alias and [flag set](/spec/surfaces/cli/#flag-sets) in `options.cli` against the [alias rules](/spec/surfaces/cli/#aliases) (its [positional arguments](/spec/surfaces/cli/#positional-arguments) included) and flag-set rules.
+Tests catalogs against the JSON Schema of catalogs, and against the [catalog rules](/spec/conformance/#catalog) that the schema cannot express. It also checks each alias and [flag set](/spec/surfaces/cli/#flag-sets) in `options.cli` against the [alias rules](/spec/surfaces/cli/#aliases) (its [positional arguments](/spec/surfaces/cli/#positional-arguments) included) and flag-set rules, and `options.cli.generic` against the rules of the [generic commands](/spec/surfaces/cli/#generic-commands).
 
 ```sh
 acid-cat check --strict aircon.acidcat.json
@@ -129,6 +129,7 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--capnp-compression <mode>` | `capnp.compression` | Use Zstandard framing (`zstd` stateless or `zstd-stream` connection-scoped streaming) on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
 | `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate capnp --bindings` (JSON text in code) to check Layer 2 typed RPC calls, compact occurrences, and 128-event batching on `--capnp`, and binary `application/capnp` payloads on `--http` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
+| `--cli-targets "<command>"` | `cliTargets` | Test the [settings of the generic commands](/spec/surfaces/cli/#generic-commands). The command starts the command line of the fixture target that its next argument names |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
 | `--max-bytes <n>` | `maxBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |

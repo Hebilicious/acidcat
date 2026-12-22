@@ -42,6 +42,19 @@ A two-word alias such as `export report` takes precedence over the positional pa
 
 A positional `-` has the same meaning as `--name=-`. A document input reads standard input. A plain string or a repeated path keeps the literal `-`.
 
+### Generic commands
+
+`callCapability`, `listCatalog` and `watchEvent` work for each id of the target. Not each program needs them. Set `generic` in the target's `options.cli`:
+
+| `generic` | Result |
+| --- | --- |
+| Not set | The three commands work, and `--help` lists them |
+| `false` | The program does not have them |
+| `{ "help": false }` | They work, and `--help` does not list them |
+| `{ "listCatalog": "ls", "watchEvent": false }` | One has a new name, and one is removed |
+
+`acid-cat check` rejects a setting that leaves an event or a capability with no command. Give it an [alias](/spec/surfaces/cli/#aliases). See the [rules](/spec/surfaces/cli/#generic-commands).
+
 ### Output views
 
 A formatter can return changed paths and the formatted text in one result. An editor needs the text with its exact line endings. A script can use the paths. Declare both views on the capability.

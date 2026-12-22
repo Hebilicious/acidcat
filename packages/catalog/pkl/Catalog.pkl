@@ -171,9 +171,29 @@ class CliOptions {
   /// Top-level object input properties whose child properties appear as command-line flags.
   flagSets: Mapping<Id, Mapping<String, CliFlagSet>(!isEmpty)>
 
+  /// The generic commands. `false` removes them all.
+  generic: (*CliGeneric|Removed)?
+
   /// Members that this specification does not define, rendered with an `x-` prefix.
   extensions: Mapping<String, Any>
 }
+
+/// The generic commands of the command line of a target (spec/surfaces/cli.md#generic-commands).
+class CliGeneric {
+  callCapability: (String|Removed)?
+
+  listCatalog: (String|Removed)?
+
+  watchEvent: (String|Removed)?
+
+  /// `false` leaves the generic commands out of the help of the program.
+  help: Boolean?
+
+  /// Members that this specification does not define, rendered with an `x-` prefix.
+  extensions: Mapping<String, Any>
+}
+
+typealias Removed = Boolean(!this)
 
 /// A flag-set definition for one top-level object input property (spec/surfaces/cli.md#flag-sets).
 class CliFlagSet {
@@ -299,6 +319,7 @@ output {
       [CliOptions] = (options) -> rendered(options)
       [CliAlias] = (alias) -> rendered(alias)
       [CliFlagSet] = (flagSet) -> rendered(flagSet)
+      [CliGeneric] = (generic) -> rendered(generic)
       [Capability] = (capability) -> rendered(capability)
       [Event] = (event) -> rendered(event)
     }

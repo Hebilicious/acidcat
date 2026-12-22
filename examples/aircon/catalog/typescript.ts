@@ -44,6 +44,7 @@ export function airconCatalog(): Catalog {
             },
           },
           default: "status",
+          generic: { help: false },
         },
       },
     })

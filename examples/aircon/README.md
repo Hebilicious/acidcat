@@ -139,6 +139,7 @@ What to look at:
 - `--mode` takes a shared type, so it accepts only that type's values.
 - `--days` and `--hours` are repeated flags: the command above sets `["mon", "fri"]` and `[7, 18]`. `--days '["mon","fri"]'` does the same. In `listCatalog`, a repeated flag ends with `...`.
 - `aircon status --help` prints the command list of the shared prefix `aircon status`. `aircon status` alone prints it to standard error and exits with code 2.
+- `aircon --help` does not show the [generic commands](../../spec/surfaces/cli.md#generic-commands), because `options.cli.generic` has `help: false`. They still work: `aircon listCatalog` writes each command as JSON.
 - Ctrl+C cancels a call or a subscription such as `follow`, with exit code 130.
 
 ### Output views

@@ -54,6 +54,7 @@ def aircon_catalog() -> Catalog:
                     }
                 },
                 "default": "status",
+                "generic": {"help": False},
             }
         },
     )

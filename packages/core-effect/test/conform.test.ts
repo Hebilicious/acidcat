@@ -209,6 +209,10 @@ describe("the Effect core passes acid-cat conform", { concurrency: 3 }, () => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli.ts")] }), 20);
   });
 
+  test("through the command lines that rename, hide or remove the generic commands", { timeout: CONFORM_TIMEOUT }, async (t) => {
+    assertConforms(await conform({ signal: t.signal, cliTargets: [process.execPath, bundledProgram("test/fixture-cli-target.ts")] }), 4);
+  });
+
   test("on repeated interrupts through the command line", { timeout: CONFORM_TIMEOUT }, async (t) => {
     assertConforms(await coreSuite({ signal: t.signal, cliBlocking: [process.execPath, bundledProgram("test/fixture-cli-ignoring-interruption.ts")] }), 2);
   });

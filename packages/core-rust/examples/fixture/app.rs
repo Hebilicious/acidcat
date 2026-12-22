@@ -661,6 +661,13 @@ struct Watch {
 }
 
 const EVERYWHERE: [&str; 4] = ["app", "mcp", "cli", "api"];
+fn cli_target(settings: Value) -> Target {
+    Target {
+        surfaces: vec!["cli".into()],
+        options: Some(json!({ "cli": settings })),
+        ..Target::default()
+    }
+}
 
 trait ForwardedWhenGiven {
     fn capability_forwarded_when_given<X, O, F>(
@@ -728,6 +735,24 @@ pub fn fixture_forwarded_to(
         .target_with("mcp-other", mcp_target("fixture-other"))
         .skill(fixture_skill(skills_dir, "fixture-guide"))
         .skill(fixture_skill(skills_dir, "fixture-other"))
+        .target_with(
+            "cli-renamed",
+            cli_target(json!({ "generic": { "callCapability": "call", "listCatalog": "ls", "watchEvent": "follow" } })),
+        )
+        .target_with(
+            "cli-hidden",
+            cli_target(json!({
+                "aliases": { "ticks": { "event": "fixture.ticks" } },
+                "generic": { "watchEvent": false, "help": false }
+            })),
+        )
+        .target_with(
+            "cli-bare",
+            cli_target(json!({
+                "aliases": { "raw": { "capability": "fixture.raw" }, "ticks": { "event": "fixture.ticks" } },
+                "generic": false
+            })),
+        )
         .target_with(
             "cli",
             Target {
@@ -916,7 +941,7 @@ pub fn fixture_forwarded_to(
                 "fixture.raw",
                 "Return the input. The input schema has no top-level properties member.",
             )
-            .audience(["cli"])
+            .audience(["cli", "cli-renamed", "cli-hidden", "cli-bare"])
             .input_schema::<Map<String, Value>>(json!({ "type": "object" }))
             .output_schema::<Map<String, Value>>(json!({ "type": "object" }))
             .run(|input, _| async move { Ok(input) }),
@@ -1202,7 +1227,7 @@ pub fn fixture_forwarded_to(
                 "fixture.ticks",
                 "Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
             )
-            .audience(EVERYWHERE)
+            .audience(["app", "mcp", "cli", "api", "cli-renamed", "cli-hidden", "cli-bare"])
             .input::<Ticks>()
             .payload::<Tick>()
             .subscribe(|Ticks { count, gap, .. }, subscription| {

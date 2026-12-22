@@ -1213,6 +1213,9 @@ export const application = {
               }
             }
           },
+          "generic": {
+            "help": false
+          },
           "preferredViews": {
             "aircon.status.report": [
               "source"

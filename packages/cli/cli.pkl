@@ -320,6 +320,7 @@ capabilities {
         mcpHeartbeatMs { type = "integer"; minimum = 1; ["default"] = 15000; description = "The default heartbeat interval of the MCP server, in milliseconds." }
         http { type = "string"; description = "The base URL of the HTTP API, before /capabilities." }
         cli { type = "string"; description = "The command that starts the command line." }
+        cliTargets { type = "string"; description = "The command that starts the command line of the fixture target that its next argument names." }
         webmcp { type = "string"; description = "The URL of a web page that serves the app target, run in Chromium through Playwright." }
         stopServer { type = "string"; description = "The command that starts a fresh server for each server-stop check and stops gracefully on SIGTERM or SIGINT." }
         pollBuffer { type = "integer"; minimum = 1; maximum = 97; description = "The number of occurrences that a poll lease keeps, from 1 to 97." }
@@ -337,6 +338,7 @@ capabilities {
         new { required { "http" } }
         new { required { "capnp" } }
         new { required { "cli" } }
+        new { required { "cliTargets" } }
         new { required { "webmcp" } }
         new { required { "stopServer" } }
         new { required { "pollLease" } }
