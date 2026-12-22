@@ -431,7 +431,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
   const onDefect = options.onDefect ?? ((id, cause) => console.error(`A capability or an event failed with a defect: ${id}`, cause));
   const attachmentRegistry = createSessionAttachmentRegistry(
     options.attachments ?? memoryAttachmentStore(),
-    options.attachmentOwner ?? crypto.randomUUID(),
+    options.attachmentOwner ?? (() => crypto.randomUUID()),
     { releaseOnClose: options.releaseAttachmentsOnClose },
   );
 
