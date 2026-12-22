@@ -424,6 +424,44 @@ func TestCLIAliasModelCases(t *testing.T) {
 		}
 	})
 
+	t.Run("generic commands", func(t *testing.T) {
+		generic := fixture["generic"].(map[string]any)
+		capabilities := targetEntries(generic["capabilities"])
+		events := targetEntries(generic["events"])
+		cases := generic["cases"].([]any)
+		if len(cases) == 0 {
+			t.Fatal("empty generic command cases")
+		}
+		nameOrNull := func(name string) any {
+			if name == "" {
+				return nil
+			}
+			return name
+		}
+		for i, raw := range cases {
+			c := raw.(map[string]any)
+			res := checkAliases(map[string]any{
+				"targets":      map[string]any{target: map[string]any{"surfaces": []any{"cli"}, "options": map[string]any{"cli": c["settings"]}}},
+				"capabilities": capabilities,
+				"events":       events,
+			}, target)
+			if !acidcat.JSONEqual(res.errors, c["errors"]) {
+				t.Fatalf("case %d (%v):\n got: %v\nwant: %v", i, c, res.errors, c["errors"])
+			}
+			if len(res.errors) > 0 {
+				continue
+			}
+			actual := map[string]any{
+				callCapability: nameOrNull(res.generic.call),
+				listCatalog:    nameOrNull(res.generic.list),
+				watchEvent:     nameOrNull(res.generic.watch),
+			}
+			if !acidcat.JSONEqual(actual, c["commands"]) || res.generic.help != c["help"] {
+				t.Fatalf("case %d (%v): got %v, help %v", i, c, actual, res.generic.help)
+			}
+		}
+	})
+
 	t.Run("readings", func(t *testing.T) {
 		readings := fixture["readings"].(map[string]any)
 		valueFlags := asStrings(t, readings["valueFlags"])

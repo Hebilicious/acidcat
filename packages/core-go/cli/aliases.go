@@ -145,6 +145,7 @@ type aliasEntry struct {
 type aliasesResult struct {
 	aliases      []aliasEntry
 	defaultAlias *aliasEntry
+	generic      genericNames
 	errors       []string
 }
 
@@ -186,6 +187,14 @@ func isAliasName(name string) bool {
 }
 
 func checkAliases(catalog map[string]any, target string) aliasesResult {
+	result := readAliases(catalog, target)
+	generic, errors := checkGeneric(catalog, target, result.aliases)
+	result.generic = generic
+	result.errors = append(result.errors, errors...)
+	return result
+}
+
+func readAliases(catalog map[string]any, target string) aliasesResult {
 	result := aliasesResult{
 		aliases: []aliasEntry{},
 		errors:  []string{},
