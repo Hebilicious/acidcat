@@ -105,7 +105,7 @@ func connectTracking[M any](t *testing.T, session bool, compression string, even
 }
 
 func trackingBindings(t *testing.T, batch int) *capnpapi.Bindings {
-	raw, err := os.ReadFile("parcel.bindings.json")
+	raw, err := os.ReadFile("acidcatgen/parcel.bindings.json")
 	if err != nil {
 		t.Fatal(err)
 	}

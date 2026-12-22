@@ -57,11 +57,11 @@ tasks:
 
   catalog:
     deps: ["build"]
-    description: "Write the catalog of the AcidCat app of the site, site.acidcat.json, from the catalog that the built Worker serves."
+    description: "Write the catalog of the AcidCat app of the site, acidcatgen/site.acidcat.json, from the catalog that the built Worker serves."
     command: "node"
     args: ["src/lib/agent/write-catalog.ts"]
     inputs: ["src/lib/agent/write-catalog.ts"]
-    outputs: ["site.acidcat.json"]
+    outputs: ["acidcatgen/site.acidcat.json"]
     options:
       runInCI: false
 
@@ -104,7 +104,7 @@ tasks:
     deps: ["build"]
     description: "Test the geometry of the art, render the homepage in Chromium at desktop and phone widths, and call the AcidCat app of the site through the Worker, MCP, HTTP and WebMCP."
     script: "node --test ${SITE_TEST_SHARD:+--test-shard=$SITE_TEST_SHARD} 'test/!(gpu-parity|browsers).test.ts'"
-    inputs: ["$SITE_TEST_SHARD", "src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "!test/gpu-parity.test.ts", "!test/browsers.test.ts", "test/routes.txt", "site.acidcat.json", "/skills/**/*", "/packages/**/go.mod", "/examples/**/go.mod", "/packages/core-go/README.md", "/packages/catalog/go/README.md"]
+    inputs: ["$SITE_TEST_SHARD", "src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "!test/gpu-parity.test.ts", "!test/browsers.test.ts", "test/routes.txt", "acidcatgen/site.acidcat.json", "/skills/**/*", "/packages/**/go.mod", "/examples/**/go.mod", "/packages/core-go/README.md", "/packages/catalog/go/README.md"]
 
   test-browsers:
     deps: ["build"]

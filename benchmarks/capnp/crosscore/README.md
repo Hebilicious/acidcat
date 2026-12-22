@@ -8,8 +8,8 @@ Run from the repository root with the workspace dependencies installed.
 
 ```sh
 mkdir -p .tmp/crossbench
-node packages/cli/src/main.ts generate packages/cli/conformance/fixture.acidcat.json \
-  --capnp --target api --out .tmp/crossbench/fixture.capnp --bindings .tmp/crossbench/fixture.bindings.json
+node packages/cli/src/main.ts generate capnp packages/cli/conformance/acidcatgen/fixture.acidcat.json \
+  --target api --out .tmp/crossbench/fixture.capnp --bindings .tmp/crossbench/fixture.bindings.json
 cargo build --release --locked --manifest-path packages/core-rust/Cargo.toml --example fixture
 go -C packages/core-go build -o "$PWD/.tmp/crossbench/go-fixture" ./cmd/fixture
 go -C benchmarks/capnp build -o "$PWD/.tmp/crossbench/driver" ./crosscore

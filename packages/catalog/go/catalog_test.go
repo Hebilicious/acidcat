@@ -19,7 +19,7 @@ func TestWritesTheGarageCatalogInCanonicalForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectBytes(t, rendered, "examples/garage/garage.acidcat.json")
+	expectBytes(t, rendered, "examples/garage/acidcatgen/garage.acidcat.json")
 }
 
 func TestWritesEveryValueOfTheSharedTestCatalog(t *testing.T) {
@@ -35,7 +35,7 @@ func TestWritesEveryValueOfTheSharedTestCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectBytes(t, text, "../testdata/canonical.acidcat.json")
+	expectBytes(t, text, "../testdata/acidcatgen/canonical.acidcat.json")
 }
 
 // JSON gives Go only float64 numbers, so the integer types are written here.
@@ -212,7 +212,7 @@ func TestWritesTheHintsOfACapabilityInCanonicalOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectBytes(t, rendered, "../testdata/hints.acidcat.json")
+	expectBytes(t, rendered, "../testdata/acidcatgen/hints.acidcat.json")
 }
 
 func TestWritesTheFiltersOfAnItemSchema(t *testing.T) {
@@ -255,7 +255,7 @@ func TestWritesTheFiltersOfAnItemSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectBytes(t, rendered, "../testdata/where.acidcat.json")
+	expectBytes(t, rendered, "../testdata/acidcatgen/where.acidcat.json")
 }
 
 func TestRefusesFiltersForAnItemSchemaWithNoFilterableField(t *testing.T) {
@@ -312,7 +312,7 @@ func TestWritesOptionsCliFlagSetsInCanonicalForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectBytes(t, rendered, "../testdata/flagsets.acidcat.json")
+	expectBytes(t, rendered, "../testdata/acidcatgen/flagsets.acidcat.json")
 }
 
 func expectBytes(t *testing.T, rendered, path string) {

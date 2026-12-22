@@ -15,10 +15,9 @@ export const pklSources = (): string[] =>
 
 const RENDERED_PATHS: Readonly<Record<string, string>> = {
   "examples/aircon/catalog/aircon.pkl": "examples/aircon/acidcatgen/aircon.acidcat.json",
-  "packages/cli/cli.pkl": "packages/cli/acidcatgen/cli.acidcat.json",
 };
 
 export const renderedPath = (source: string): string =>
-  RENDERED_PATHS[source] ?? source.replace(/\.pkl$/, ".acidcat.json");
+  RENDERED_PATHS[source] ?? path.posix.join(path.posix.dirname(source), "acidcatgen", `${path.posix.basename(source, ".pkl")}.acidcat.json`);
 
 export const catalogFiles = (): string[] => globSync("**/*.acidcat.json", { cwd: root, exclude: ignored }).sort();

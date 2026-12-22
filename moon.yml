@@ -122,7 +122,7 @@ tasks:
       - "scripts/check-npm-install.ts"
       - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,catalog/typescript}/{package.json,README.md,LICENSE}"
       - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,catalog/typescript}/dist/**/*"
-      - "packages/cli/conformance/*"
+      - "packages/cli/conformance/**/*"
 
   go-modules:
     description: "Check that each published Go module requires no module version (including locally replaced modules) whose declared Go version exceeds its own."

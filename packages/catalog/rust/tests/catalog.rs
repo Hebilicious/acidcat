@@ -18,14 +18,20 @@ fn writes_the_player_catalog_in_canonical_form() {
     let rendered = player::player_catalog()
         .render()
         .expect("the catalog conforms");
-    assert_eq!(rendered, expected("examples/player.acidcat.json"));
+    assert_eq!(
+        rendered,
+        expected("examples/acidcatgen/player.acidcat.json")
+    );
 }
 
 #[test]
 fn writes_every_value_of_the_shared_test_catalog() {
     let catalog: serde_json::Value =
         serde_json::from_str(&testdata("canonical.json")).expect("the shared test catalog is JSON");
-    assert_eq!(canonical_text(&catalog), testdata("canonical.acidcat.json"));
+    assert_eq!(
+        canonical_text(&catalog),
+        testdata("acidcatgen/canonical.acidcat.json")
+    );
 }
 
 #[test]
@@ -53,7 +59,7 @@ fn writes_the_hints_of_a_capability_in_canonical_order() {
         );
     assert_eq!(
         catalog.render().expect("the catalog conforms"),
-        testdata("hints.acidcat.json")
+        testdata("acidcatgen/hints.acidcat.json")
     );
 }
 
@@ -115,7 +121,7 @@ fn writes_the_filters_of_an_item_schema() {
     );
     assert_eq!(
         catalog.render().expect("the catalog conforms"),
-        testdata("where.acidcat.json")
+        testdata("acidcatgen/where.acidcat.json")
     );
 }
 
@@ -375,6 +381,6 @@ fn writes_options_cli_flag_sets_in_canonical_form() {
         );
     assert_eq!(
         catalog.render().expect("valid catalog"),
-        testdata("flagsets.acidcat.json")
+        testdata("acidcatgen/flagsets.acidcat.json")
     );
 }

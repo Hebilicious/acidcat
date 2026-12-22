@@ -16,7 +16,7 @@ tasks:
     inputs:
       - "src/**/*.ts"
       - "test/**/*.ts"
-      - "/packages/cli/conformance/*.json"
+      - "/packages/cli/conformance/**/*.json"
       - "/packages/cli/conformance/mcp-skills/**/*"
       - "/model/lifecycle/*.tla"
       - "/schemas/**/*.json"
@@ -33,7 +33,7 @@ tasks:
     inputs:
       - "src/**/*.ts"
       - "test/**/*.ts"
-      - "/packages/cli/conformance/*.json"
+      - "/packages/cli/conformance/**/*.json"
       - "/schemas/**/*.json"
       - "/test-support/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { isJsonObject } from "../packages/spec-ts/src/index.ts";
 import type { JsonObject } from "../packages/spec-ts/src/index.ts";
 
-export const carriedCatalog = readFileSync(new URL("carried-schemas.acidcat.json", import.meta.url), "utf-8");
+export const carriedCatalog = readFileSync(new URL("acidcatgen/carried-schemas.acidcat.json", import.meta.url), "utf-8");
 
 const catalog: unknown = JSON.parse(carriedCatalog);
 
