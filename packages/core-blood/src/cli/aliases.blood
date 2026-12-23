@@ -1,0 +1,771 @@
+namespace acidcat.core
+
+pub const CMD_CALL_CAPABILITY: str = "callCapability"
+pub const CMD_LIST_CATALOG: str = "listCatalog"
+pub const CMD_WATCH_EVENT: str = "watchEvent"
+
+@derive(std.Eq, std.Copy)
+pub enum AliasKind {
+    Capability,
+    Event,
+}
+
+pub fn AliasKind.as_str(k: AliasKind) -> str {
+    match k {
+        .Capability => "capability",
+        .Event => "event",
+    }
+}
+
+pub fn AliasKind.catalog_member(k: AliasKind) -> str {
+    match k {
+        .Capability => "capabilities",
+        .Event => "events",
+    }
+}
+
+pub struct AliasEntry {
+    pub name: str,
+    pub kind: AliasKind,
+    pub id: str,
+    pub fixed_input: Option<std.json.Value>,
+    pub arguments: Vec<str>,
+}
+
+pub struct GenericNames {
+    pub call: str,
+    pub list: str,
+    pub watch: str,
+    pub help: bool,
+}
+
+pub fn GenericNames.default_names() -> GenericNames {
+    GenericNames {
+        call: CMD_CALL_CAPABILITY,
+        list: CMD_LIST_CATALOG,
+        watch: CMD_WATCH_EVENT,
+        help: true,
+    }
+}
+
+pub fn GenericNames.help_lines(g: GenericNames, has_events: bool) -> Vec<str> {
+    if !g.help {
+        return []
+    }
+    let lines: Vec<str> = []
+    if g.call.len() > 0u64 {
+        lines.push("  ${g.call} <id> [input]")
+    }
+    if g.list.len() > 0u64 {
+        lines.push("  ${g.list}")
+    }
+    if g.watch.len() > 0u64 && has_events {
+        lines.push("  ${g.watch} <id> [flags] [--cursor <string>] [--max-age-ms <integer>]")
+    }
+    lines
+}
+
+pub struct AliasesResult {
+    pub aliases: Vec<AliasEntry>,
+    pub default_alias: Option<AliasEntry>,
+    pub generic: GenericNames,
+    pub errors: Vec<str>,
+}
+
+pub fn AliasesResult.invocation(r: AliasesResult, kind: AliasKind, id: str) -> str {
+    let name = match kind {
+        .Capability => r.generic.call,
+        .Event => r.generic.watch,
+    }
+    if name.len() > 0u64 {
+        return "${name} ${id}"
+    }
+    if first_alias(r.aliases, kind, id) is .Some(a) {
+        return a.name
+    }
+    id.clone()
+}
+
+pub fn first_alias(aliases: Vec<AliasEntry>, kind: AliasKind, id: str) -> Option<AliasEntry> {
+    for a in aliases {
+        if a.kind == kind && a.id == id {
+            return .Some(a.clone())
+        }
+    }
+    .None
+}
+
+pub fn is_word(word: str) -> bool {
+    if word.len() == 0u64 { return false }
+    let first = word.byte(0u64)
+    if first < 97u8 || first > 122u8 { return false }
+    for part in word.split("-") {
+        if part.len() == 0u64 { return false }
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            let ok = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8)
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+pub fn is_alias_name(name: str) -> bool {
+    if name.starts_with("--") {
+        return is_word(name[2..name.len()].clone())
+    }
+    let parts = name.split(" ")
+    if parts.len() > 2u64 { return false }
+    for part in parts {
+        if !is_word(part) { return false }
+    }
+    true
+}
+
+pub fn is_generic_name(name: str) -> bool {
+    if name.len() == 0u64 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let letter = (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || c == 95u8
+        if !letter && (i == 0u64 || !((c >= 48u8 && c <= 57u8) || c == 45u8)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn check_aliases(catalog: std.json.Value, target: str) -> AliasesResult {
+    let res = read_aliases(catalog, target)
+    let (generic, gen_errors) = check_generic(catalog, target, res.aliases)
+    let all_errors = res.errors.clone()
+    for e in gen_errors {
+        all_errors.push(e.clone())
+    }
+    AliasesResult {
+        aliases: res.aliases,
+        default_alias: res.default_alias,
+        generic,
+        errors: all_errors,
+    }
+}
+
+priv fn read_aliases(catalog: std.json.Value, target: str) -> AliasesResult {
+    let empty = AliasesResult {
+        aliases: [],
+        default_alias: .None,
+        generic: GenericNames.default_names(),
+        errors: [],
+    }
+    let .Some(targets) = json_get(catalog, "targets") else { return empty }
+    let .Some(declared) = json_get(targets, target) else { return empty }
+    let .Some(options) = json_get(declared, "options") else { return empty }
+    let .Some(raw_settings) = json_get(options, "cli") else { return empty }
+    let place = "target ${target}"
+    let errors: Vec<str> = []
+    if !raw_settings.is_object() {
+        errors.push(fill_template(ALIAS_MSG_SETTINGS_NOT_OBJECT, [("where", place.clone())]))
+        return AliasesResult { aliases: [], default_alias: .None, generic: GenericNames.default_names(), errors }
+    }
+    if !target_has_cli_surface(declared) {
+        errors.push(fill_template(ALIAS_MSG_NO_CLI_SURFACE, [("where", place.clone())]))
+    }
+    let members = json_object([])
+    if json_get(raw_settings, "aliases") is .Some(raw_members) {
+        if !raw_members.is_object() {
+            errors.push(fill_template(ALIAS_MSG_ALIASES_NOT_OBJECT, [("where", place.clone())]))
+            return AliasesResult { aliases: [], default_alias: .None, generic: GenericNames.default_names(), errors }
+        }
+        members = raw_members
+    }
+
+    let types = defs_map(catalog)
+    let capabilities = json_get(catalog, "capabilities") ?? json_object([])
+    let events = json_get(catalog, "events") ?? json_object([])
+    let paths: Vec<str> = []
+    for id in json_obj_sorted_keys(capabilities) {
+        paths.push(id.replace(".", " "))
+    }
+    let prog_flags = cli_program_flags()
+    let aliases: Vec<AliasEntry> = []
+
+    for name in json_obj_sorted_keys(members) {
+        if !is_alias_name(name) {
+            errors.push(fill_template(ALIAS_MSG_BAD_NAME, [("where", place.clone()), ("name", name.clone())]))
+            continue
+        }
+        if prog_flags.contains(name) {
+            errors.push(fill_template(ALIAS_MSG_RESERVED_NAME, [("where", place.clone()), ("name", name.clone())]))
+            continue
+        }
+        if paths.contains(name) {
+            errors.push(fill_template(ALIAS_MSG_COMMAND_PATH, [("where", place.clone()), ("name", name.clone())]))
+            continue
+        }
+        let val = json_get(members, name) ?? json_null()
+        if !val.is_object() {
+            errors.push(fill_template(ALIAS_MSG_BAD_TARGET, [("where", place.clone()), ("name", name.clone())]))
+            continue
+        }
+        let cap_raw = json_get(val, "capability")
+        let ev_raw = json_get(val, "event")
+        if cap_raw is .Some(_) && ev_raw is .Some(_) {
+            errors.push(fill_template(ALIAS_MSG_BAD_TARGET, [("where", place.clone()), ("name", name.clone())]))
+            continue
+        }
+        let id = ""
+        let kind = AliasKind.Capability
+        let entries = capabilities.clone()
+        let what = "a capability"
+        if cap_raw is .Some(cv) {
+            match cv.as_str_view() {
+                .Some(s) => { id = s.to_owned() },
+                .None => {
+                    errors.push(fill_template(ALIAS_MSG_BAD_TARGET, [("where", place.clone()), ("name", name.clone())]))
+                    continue
+                },
+            }
+        } else if ev_raw is .Some(ev) {
+            match ev.as_str_view() {
+                .Some(s) => {
+                    id = s.to_owned()
+                    kind = AliasKind.Event
+                    entries = events.clone()
+                    what = "an event"
+                },
+                .None => {
+                    errors.push(fill_template(ALIAS_MSG_BAD_TARGET, [("where", place.clone()), ("name", name.clone())]))
+                    continue
+                },
+            }
+        } else {
+            errors.push(fill_template(ALIAS_MSG_BAD_TARGET, [("where", place.clone()), ("name", name.clone())]))
+            continue
+        }
+
+        let unknown: Vec<str> = []
+        for k in json_obj_sorted_keys(val) {
+            if k != "capability" && k != "event" && k != "input" && k != "arguments" && !k.starts_with("x-") {
+                unknown.push(k.clone())
+            }
+        }
+        if unknown.len() > 0u64 {
+            errors.push(fill_template(ALIAS_MSG_UNKNOWN_MEMBER, [
+                ("where", place.clone()),
+                ("name", name.clone()),
+                ("members", std.text.join(unknown, ", ")),
+            ]))
+            continue
+        }
+
+        let .Some(entry) = json_get(entries, id) else {
+            errors.push(fill_template(ALIAS_MSG_NOT_IN_TARGET, [
+                ("where", place.clone()),
+                ("name", name.clone()),
+                ("id", id),
+                ("kind", what),
+            ]))
+            continue
+        }
+        let schema_opt: Option<std.json.Value> = match json_get(entry, "input") {
+            .Some(raw_in) => if raw_in.is_object() { .Some(resolve_schema(raw_in, types)) } else { .None },
+            .None => .None,
+        }
+        let props_opt: Option<std.json.Value> = match schema_opt {
+            .Some(sc) => match json_get(sc, "properties") {
+                .Some(p) => if p.is_object() { .Some(p) } else { .None },
+                .None => .None,
+            },
+            .None => .None,
+        }
+
+        let fixed_opt: Option<std.json.Value> = .None
+        if json_get(val, "input") is .Some(raw_fixed) {
+            if !raw_fixed.is_object() {
+                errors.push(fill_template(ALIAS_MSG_INPUT_NOT_OBJECT, [("where", place.clone()), ("name", name.clone())]))
+                continue
+            }
+            let .Some(props) = props_opt else {
+                errors.push(fill_template(ALIAS_MSG_NO_PROPERTIES, [
+                    ("where", place.clone()),
+                    ("name", name.clone()),
+                    ("id", id),
+                ]))
+                continue
+            }
+            let extra: Vec<str> = []
+            for k in json_obj_sorted_keys(raw_fixed) {
+                if props.get_view(k) is .None {
+                    extra.push(k.clone())
+                }
+            }
+            if extra.len() > 0u64 {
+                errors.push(fill_template(ALIAS_MSG_NOT_A_PROPERTY, [
+                    ("where", place.clone()),
+                    ("name", name.clone()),
+                    ("members", std.text.join(extra, ", ")),
+                    ("id", id),
+                ]))
+                continue
+            }
+            fixed_opt = .Some(raw_fixed)
+        }
+
+        let required: Vec<str> = match schema_opt {
+            .Some(sc) => match json_get(sc, "required") {
+                .Some(r) => json_as_string_vec(r) ?? [],
+                .None => [],
+            },
+            .None => [],
+        }
+
+        let id_flag_sets: Map<str, CliFlagSet> = if kind == AliasKind.Capability {
+            flag_sets_of(catalog, target, id)
+        } else {
+            Map.new()
+        }
+        let arg_parse = parse_alias_arguments(
+            name,
+            json_get(val, "arguments"),
+            paths,
+            props_opt,
+            required,
+            fixed_opt,
+            types,
+            id_flag_sets,
+        )
+        if arg_parse.error_template.len() > 0u64 {
+            errors.push(fill_template(arg_parse.error_template, [
+                ("where", place.clone()),
+                ("name", name.clone()),
+                ("argument", arg_parse.error_arg),
+                ("id", id),
+            ]))
+            continue
+        }
+        aliases.push(AliasEntry {
+            name: name.clone(),
+            kind,
+            id,
+            fixed_input: fixed_opt,
+            arguments: arg_parse.arguments,
+        })
+    }
+
+    let default_alias: Option<AliasEntry> = .None
+    if json_get(raw_settings, "default") is .Some(raw_default) {
+        let def_name_opt: Option<str> = match raw_default.as_str_view() {
+            .Some(s) => .Some(s.to_owned()),
+            .None => .None,
+        }
+        let is_bad = match def_name_opt {
+            .Some(dn) => dn.starts_with("--") || members.get_view(dn) is .None,
+            .None => true,
+        }
+        if is_bad {
+            errors.push(fill_template(ALIAS_MSG_BAD_DEFAULT, [("where", place.clone())]))
+        } else if def_name_opt is .Some(dn) {
+            let found_def: Option<AliasEntry> = .None
+            for a in aliases {
+                if a.name == dn {
+                    found_def = .Some(a.clone())
+                    break
+                }
+            }
+            if found_def is .Some(fb) {
+                if fb.arguments.len() > 0u64 {
+                    errors.push(fill_template(ALIAS_MSG_DEFAULT_ARGUMENTS, [
+                        ("where", place.clone()),
+                        ("name", fb.name.clone()),
+                    ]))
+                }
+                let flags = alias_flag_names(catalog, target, fb, flag_case_of(catalog, target))
+                for reserved in prog_flags {
+                    let trimmed = if reserved.starts_with("--") { reserved[2..reserved.len()].clone() } else { reserved.clone() }
+                    if flags.contains(trimmed) {
+                        errors.push(fill_template(ALIAS_MSG_DEFAULT_HAS_RESERVED_FLAG, [
+                            ("where", place.clone()),
+                            ("name", fb.name.clone()),
+                            ("flag", reserved.clone()),
+                        ]))
+                    }
+                }
+                for a in aliases {
+                    if a.name.starts_with("--") {
+                        let fname = a.name[2..a.name.len()].clone()
+                        if flags.contains(fname) {
+                            errors.push(fill_template(ALIAS_MSG_FLAG_OF_DEFAULT, [
+                                ("where", place.clone()),
+                                ("name", a.name.clone()),
+                                ("default", fb.name.clone()),
+                            ]))
+                        }
+                    }
+                }
+                default_alias = .Some(fb)
+            }
+        }
+    }
+
+    AliasesResult {
+        aliases,
+        default_alias,
+        generic: GenericNames.default_names(),
+        errors,
+    }
+}
+
+priv struct AliasArgParseResult {
+    arguments: Vec<str>,
+    error_template: str,
+    error_arg: str,
+}
+
+priv fn parse_alias_arguments(
+    name: str,
+    raw_opt: Option<std.json.Value>,
+    paths: Vec<str>,
+    props_opt: Option<std.json.Value>,
+    required: Vec<str>,
+    fixed_opt: Option<std.json.Value>,
+    types: Map<str, std.json.Value>,
+    flag_sets: Map<str, CliFlagSet>,
+) -> AliasArgParseResult {
+    let .Some(raw) = raw_opt else {
+        return AliasArgParseResult { arguments: [], error_template: "", error_arg: "" }
+    }
+    let .Some(arguments) = json_as_string_vec(raw) else {
+        return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_ARGUMENTS_NOT_LIST, error_arg: "" }
+    }
+    if arguments.len() == 0u64 {
+        return AliasArgParseResult { arguments: [], error_template: "", error_arg: "" }
+    }
+    if name.starts_with("--") {
+        return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_FLAG_ALIAS_ARGUMENTS, error_arg: "" }
+    }
+    let prefix = "${name} "
+    for p in paths {
+        if p.starts_with(prefix) {
+            return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_PREFIX_DEFAULT_ARGUMENTS, error_arg: "" }
+        }
+    }
+    let .Some(props) = props_opt else {
+        return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_ARGUMENTS_NO_PROPERTIES, error_arg: "" }
+    }
+    for i in 0..arguments.len() {
+        let arg = match arguments.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => continue,
+        }
+        if props.get_view(arg) is .None {
+            return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_ARGUMENT_NOT_A_PROPERTY, error_arg: arg }
+        }
+        if fixed_opt is .Some(fixed) {
+            if fixed.get_view(arg) is .Some(_) {
+                return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_ARGUMENT_FIXED, error_arg: arg }
+            }
+        }
+        if flag_sets.contains(arg) {
+            return AliasArgParseResult {
+                arguments: [],
+                error_template: "{where}: the alias {name} has the argument {argument}, which is a flag set property",
+                error_arg: arg,
+            }
+        }
+        let dup = false
+        for prev_i in 0..i {
+            if arguments.get_view(prev_i) is .Some(prev_v) {
+                if prev_v == arg { dup = true }
+            }
+        }
+        if dup {
+            return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_ARGUMENT_TWICE, error_arg: arg }
+        }
+        let declared = json_get(props, arg) ?? json_object([])
+        let prop = resolve_schema(declared, types)
+        let is_repeated = repeated_items_of(prop, types) is .Some(_)
+        let is_enum = string_enum_of(prop) is .Some(_)
+        let kind = json_get_str(prop, "type") ?? ""
+        let is_simple = is_enum || kind == "integer" || kind == "number" || kind == "string"
+        if !is_repeated && !is_simple {
+            return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_ARGUMENT_KIND, error_arg: arg }
+        }
+        if is_repeated && i + 1u64 < arguments.len() {
+            return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_REPEATED_NOT_LAST, error_arg: arg }
+        }
+        if !required.contains(arg) {
+            for later_i in (i + 1u64)..arguments.len() {
+                if arguments.get_view(later_i) is .Some(lv) {
+                    if required.contains(lv.to_owned()) {
+                        return AliasArgParseResult { arguments: [], error_template: ALIAS_MSG_OPTIONAL_BEFORE_REQUIRED, error_arg: arg }
+                    }
+                }
+            }
+        }
+    }
+    AliasArgParseResult { arguments, error_template: "", error_arg: "" }
+}
+
+priv fn check_generic(
+    catalog: std.json.Value,
+    target: str,
+    aliases: Vec<AliasEntry>,
+) -> (GenericNames, Vec<str>) {
+    let settings = target_cli_options(catalog, target)
+    let .Some(raw) = json_get(settings, "generic") else {
+        return (GenericNames.default_names(), [])
+    }
+    let place = "target ${target}"
+    let errors: Vec<str> = []
+    let members: std.json.Value = if raw is .Bool { value: false } {
+        json_object([
+            (CMD_CALL_CAPABILITY, json_bool(false)),
+            (CMD_LIST_CATALOG, json_bool(false)),
+            (CMD_WATCH_EVENT, json_bool(false)),
+        ])
+    } else if raw.is_object() {
+        raw
+    } else {
+        errors.push(fill_template(GENERIC_MSG_NOT_OBJECT, [("where", place.clone())]))
+        return (GenericNames.default_names(), errors)
+    }
+
+    let unknown: Vec<str> = []
+    for k in json_obj_sorted_keys(members) {
+        let known = k == "help" || k == CMD_CALL_CAPABILITY || k == CMD_LIST_CATALOG || k == CMD_WATCH_EVENT || k.starts_with("x-")
+        if !known {
+            unknown.push(k.clone())
+        }
+    }
+    if unknown.len() > 0u64 {
+        errors.push(fill_template(GENERIC_MSG_UNKNOWN_MEMBER, [
+            ("where", place.clone()),
+            ("members", std.text.join(unknown, ", ")),
+        ]))
+    }
+
+    let help_flag = true
+    if json_get(members, "help") is .Some(hv) {
+        match hv {
+            .Bool { value } => { help_flag = value },
+            .Null | .Number { .. } | .Str { .. } | .List { .. } | .Object { .. } => {
+                errors.push(fill_template(GENERIC_MSG_BAD_HELP, [("where", place.clone())]))
+            },
+        }
+    }
+
+    let capabilities = json_get(catalog, "capabilities") ?? json_object([])
+    let events = json_get(catalog, "events") ?? json_object([])
+    let taken: Set<str> = Set.new()
+    for id in json_obj_sorted_keys(capabilities) {
+        let dot: Option<u64> = try { .Some(id.find(".")?) } catch { std.NotFound { .. } => .None }
+        let word = match dot {
+            .Some(pos) => id[0..pos].clone(),
+            .None => id.clone(),
+        }
+        let _ = taken.insert(word)
+    }
+    for a in aliases {
+        let sp: Option<u64> = try { .Some(a.name.find(" ")?) } catch { std.NotFound { .. } => .None }
+        let word = match sp {
+            .Some(pos) => a.name[0..pos].clone(),
+            .None => a.name.clone(),
+        }
+        let _ = taken.insert(word)
+    }
+
+    let used: Set<str> = Set.new()
+    let call_name = resolve_generic_name(place, members, CMD_CALL_CAPABILITY, taken, mut used, mut errors)
+    let list_name = resolve_generic_name(place, members, CMD_LIST_CATALOG, taken, mut used, mut errors)
+    let watch_name = resolve_generic_name(place, members, CMD_WATCH_EVENT, taken, mut used, mut errors)
+    let names = GenericNames {
+        call: call_name,
+        list: list_name,
+        watch: watch_name,
+        help: help_flag,
+    }
+
+    if json_get(members, CMD_CALL_CAPABILITY) is .Some(.Bool { value: false }) {
+        let types = defs_map(catalog)
+        for id in json_obj_sorted_keys(capabilities) {
+            let cap = json_get(capabilities, id) ?? json_object([])
+            let .Some(in_schema) = json_get(cap, "input") else { continue }
+            if !in_schema.is_object() { continue }
+            let resolved = resolve_schema(in_schema, types)
+            let has_props = match json_get(resolved, "properties") {
+                .Some(p) => p.is_object(),
+                .None => false,
+            }
+            if !has_props && first_alias(aliases, AliasKind.Capability, id) is .None {
+                errors.push(fill_template(GENERIC_MSG_CAPABILITY_UNREACHABLE, [
+                    ("where", place.clone()),
+                    ("id", id.clone()),
+                ]))
+            }
+        }
+    }
+    if json_get(members, CMD_WATCH_EVENT) is .Some(.Bool { value: false }) {
+        for id in json_obj_sorted_keys(events) {
+            if first_alias(aliases, AliasKind.Event, id) is .None {
+                errors.push(fill_template(GENERIC_MSG_EVENT_UNREACHABLE, [
+                    ("where", place.clone()),
+                    ("id", id.clone()),
+                ]))
+            }
+        }
+    }
+
+    (names, errors)
+}
+
+priv fn resolve_generic_name(
+    place: str,
+    members: std.json.Value,
+    command: str,
+    taken: Set<str>,
+    mut used: Set<str>,
+    mut errors: Vec<str>,
+) -> str {
+    let val_opt = json_get(members, command)
+    let name = match val_opt {
+        .None => command.clone(),
+        .Some(.Bool { value: false }) => return "",
+        .Some(.Str { value }) => value.clone(),
+        .Some(_) => {
+            errors.push(fill_template(GENERIC_MSG_BAD_VALUE, [
+                ("where", place.clone()),
+                ("command", command.clone()),
+            ]))
+            return command.clone()
+        },
+    }
+    if !is_generic_name(name) {
+        errors.push(fill_template(GENERIC_MSG_BAD_NAME, [
+            ("where", place.clone()),
+            ("name", name.clone()),
+            ("command", command.clone()),
+        ]))
+    } else if taken.contains(name) {
+        errors.push(fill_template(GENERIC_MSG_NAME_TAKEN, [
+            ("where", place.clone()),
+            ("name", name.clone()),
+            ("command", command.clone()),
+        ]))
+    } else if used.contains(name) {
+        errors.push(fill_template(GENERIC_MSG_NAME_TWICE, [
+            ("where", place.clone()),
+            ("name", name.clone()),
+        ]))
+    }
+    let _ = used.insert(name.clone())
+    name
+}
+
+pub struct Position {
+    pub name: str,
+    pub repeated: bool,
+}
+
+pub struct ArgumentsRead {
+    pub args: Vec<str>,
+    pub missing_value: Option<str>,
+}
+
+@derive(std.Eq, std.Copy)
+priv enum ArgRole {
+    Flag,
+    FlagValue,
+    Positional,
+}
+
+pub fn read_arguments(args: Vec<str>, positions: Vec<Position>, value_flags: Vec<str>) -> ArgumentsRead {
+    let roles: Vec<ArgRole> = Vec.with_capacity(args.len())
+    for i in 0..args.len() {
+        let arg = match args.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => "",
+        }
+        let prev_takes_value = if i > 0u64 {
+            let prev = match args.get_view(i - 1u64) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+            let prev_role = roles[i - 1u64]
+            prev_role == ArgRole.Flag && !prev.contains("=") && value_flags.contains(prev)
+        } else {
+            false
+        }
+        if prev_takes_value {
+            roles.push(ArgRole.FlagValue)
+        } else if arg != "-" && arg.starts_with("-") {
+            roles.push(ArgRole.Flag)
+        } else {
+            roles.push(ArgRole.Positional)
+        }
+    }
+    if args.len() > 0u64 {
+        let last_idx = args.len() - 1u64
+        let last_arg = match args.get_view(last_idx) {
+            .Some(v) => v.to_owned(),
+            .None => "",
+        }
+        if roles[last_idx] == ArgRole.Flag && !last_arg.contains("=") && value_flags.contains(last_arg) {
+            return ArgumentsRead { args: [], missing_value: .Some(last_arg) }
+        }
+    }
+    let given: Vec<str> = []
+    for i in 0..args.len() {
+        if roles[i] == ArgRole.Flag {
+            if args.get_view(i) is .Some(a) {
+                let sp = split_flag(a.to_owned())
+                if sp.ok {
+                    given.push(sp.name)
+                }
+            }
+        }
+    }
+    let open: Vec<Position> = []
+    for pos in positions {
+        if !given.contains(pos.name) {
+            open.push(pos.clone())
+        }
+    }
+    let read: Vec<str> = Vec.with_capacity(args.len())
+    let next: u64 = 0u64
+    for i in 0..args.len() {
+        let arg = match args.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => continue,
+        }
+        match roles[i] {
+            .Flag => read.push(arg),
+            .FlagValue => {
+                if read.len() > 0u64 {
+                    let prev_idx = read.len() - 1u64
+                    let prev_flag = match read.get_view(prev_idx) {
+                        .Some(v) => v.to_owned(),
+                        .None => "",
+                    }
+                    let _ = try {
+                        let _ = std.Vec.replace<str>(mut read, prev_idx, "${prev_flag}=${arg}")?
+                        true
+                    } catch {
+                        std.NotFound { .. } => false,
+                    }
+                }
+            },
+            .Positional => {
+                if next < open.len() {
+                    if open.get_view(next) is .Some(pos) {
+                        read.push("--${pos.name}=${arg}")
+                        if !pos.repeated {
+                            next = next + 1u64
+                        }
+                    }
+                } else {
+                    read.push(arg)
+                }
+            },
+        }
+    }
+    ArgumentsRead { args: read, missing_value: .None }
+}

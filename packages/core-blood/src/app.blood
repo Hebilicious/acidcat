@@ -1,0 +1,958 @@
+namespace acidcat.core
+
+priv const CAPABILITY_FAILED_MESSAGE: str = "The capability failed."
+
+pub struct SubContext {
+    pub target: str,
+    pub cursor: Option<str>,
+    pub max_age_ms: Option<u64>,
+    pub payload_validator: Option<acidcat.jsonschema.Schema>,
+}
+
+pub enum SubscribeStart {
+    Ready,
+    NeedsRunner,
+    Refused { failure: CallFailure },
+}
+
+pub shareable service AppBackend {
+    fn invoke(
+        backend_id: u64,
+        target: str,
+        id: str,
+        input: std.json.Value,
+        attachments: SessionAttachments,
+        cancel: CallCancel,
+    ) -> HandlerOutcome
+
+    fn start_subscription(
+        backend_id: u64,
+        ctx: SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: OccurrenceEmitter,
+        cancel: CallCancel,
+    ) -> SubscribeStart
+
+    fn run_subscription(
+        backend_id: u64,
+        ctx: SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: OccurrenceEmitter,
+        cancel: CallCancel,
+    )
+
+    fn availability(backend_id: u64, id: str) -> Option<AvailabilitySubscription>
+    fn state(backend_id: u64, id: str) -> Option<StateSubscription>
+    fn resolve_scope(backend_id: u64, scope: str) -> Option<CallFailure>
+    fn run_guards(backend_id: u64, id: str) -> Option<CallFailure>
+    fn on_defect(backend_id: u64, id: str, message: str)
+    fn is_forwarded(backend_id: u64, id: str) -> bool
+    fn forwarded_capabilities(backend_id: u64, cancel: CancelToken) -> Result<Vec<CapabilityAvailability>, CallFailure>
+    fn forwarded_invoke(backend_id: u64, cancel: CancelToken, id: str, input: std.json.Value) -> Outcome
+    fn forwarded_attachment_store(backend_id: u64, id: str) -> Option<AttachmentStore>
+}
+
+priv struct CompiledCapability {
+    id: str,
+    audience: Vec<str>,
+    access: Option<std.json.Value>,
+    has_input: bool,
+    input_props: Set<str>,
+    input_validator: Option<acidcat.jsonschema.Schema>,
+    output_validator: Option<acidcat.jsonschema.Schema>,
+    failure_validators: Map<str, acidcat.jsonschema.Schema>,
+    has_state_schema: bool,
+    finish_after_cancel: bool,
+    entry_json: std.json.Value,
+}
+
+priv struct CompiledEvent {
+    id: str,
+    audience: Vec<str>,
+    access: Option<std.json.Value>,
+    has_input: bool,
+    input_validator: Option<acidcat.jsonschema.Schema>,
+    payload_validator: Option<acidcat.jsonschema.Schema>,
+}
+
+pub struct App {
+    priv catalog: std.json.Value,
+    priv canonical_text: str,
+    priv declared_scopes: Option<Vec<str>>,
+    priv capabilities: Map<str, CompiledCapability>,
+    priv capability_order: Vec<str>,
+    priv events: Map<str, CompiledEvent>,
+    priv event_order: Vec<str>,
+    priv target_catalogs: Map<str, std.json.Value>,
+}
+
+pub struct AppBuildOptions {
+    pub finish_after_cancel: Vec<str> = [],
+}
+
+pub fn App.from_catalog(
+    cat: acidcat.catalog.Catalog,
+    opts: AppBuildOptions,
+) -> Result<App, str> {
+    let json_val = try { cat.to_json()? } catch {
+        err => return .Err(err.format()),
+    }
+    let text = try { acidcat.catalog.canonical_text(json_val)? } catch {
+        err => return .Err(err.format()),
+    }
+    App.from_json_with_text(json_val, text, opts)
+}
+
+pub fn App.from_json(
+    catalog: std.json.Value,
+    opts: AppBuildOptions,
+) -> Result<App, str> {
+    let text = try { acidcat.catalog.canonical_text(catalog)? } catch {
+        err => return .Err(err.format()),
+    }
+    App.from_json_with_text(catalog, text, opts)
+}
+
+priv fn App.from_json_with_text(
+    catalog: std.json.Value,
+    canonical_text: str,
+    opts: AppBuildOptions,
+) -> Result<App, str> {
+    let defs = defs_map(catalog)
+    let declared_scopes: Option<Vec<str>> = match json_get(catalog, "scopes") {
+        .Some(v) => json_as_string_vec(v),
+        .None => .None,
+    }
+    let capabilities: Map<str, CompiledCapability> = Map.new()
+    let capability_order: Vec<str> = []
+    if json_get(catalog, "capabilities") is .Some(caps_val) {
+        let cm = json_obj_to_map(caps_val)
+        for id in sorted_map_keys<std.json.Value>(cm) {
+            let .Some(cap_view) = cm.get_view(id) else { continue }
+            let cap = cap_view.to_owned()
+            let audience = match json_get(cap, "audience") {
+                .Some(a) => match json_as_string_vec(a) {
+                    .Some(list) => list,
+                    .None => [],
+                },
+                .None => [],
+            }
+            let access = json_get(cap, "access")
+            let has_input = cap.get_view("input") is .Some(_)
+            let input_props: Set<str> = Set.new()
+            let input_validator: Option<acidcat.jsonschema.Schema> = match json_get(cap, "input") {
+                .Some(in_schema) => {
+                    let resolved = resolve_schema(in_schema, defs)
+                    if json_get(resolved, "properties") is .Some(props_val) {
+                        for k in json_obj_sorted_keys(props_val) {
+                            let _ = input_props.insert(k.clone())
+                        }
+                    }
+                    match compile_schema(in_schema, defs) {
+                        .Ok(s) => .Some(s),
+                        .Err(e) => return .Err("${id} input schema: ${e}"),
+                    }
+                },
+                .None => .None,
+            }
+            let output_validator: Option<acidcat.jsonschema.Schema> = match json_get(cap, "output") {
+                .Some(out_schema) => match compile_schema(out_schema, defs) {
+                    .Ok(s) => .Some(s),
+                    .Err(e) => return .Err("${id} output schema: ${e}"),
+                },
+                .None => .None,
+            }
+            let failure_validators: Map<str, acidcat.jsonschema.Schema> = Map.new()
+            if json_get(cap, "failures") is .Some(fails_val) {
+                let fm = json_obj_to_map(fails_val)
+                for tag in sorted_map_keys<std.json.Value>(fm) {
+                    let .Some(fs_view) = fm.get_view(tag) else { continue }
+                    let fs = fs_view.to_owned()
+                    let wrapped = ensure_failure_tag_schema(fs, tag, defs)
+                    match compile_schema(wrapped, defs) {
+                        .Ok(s) => failure_validators.insert(tag.clone(), s),
+                        .Err(e) => return .Err("${id} failure ${tag} schema: ${e}"),
+                    }
+                }
+            }
+            let has_state_schema = cap.get_view("state") is .Some(_)
+            let finish_after = opts.finish_after_cancel.contains(id)
+            capability_order.push(id.clone())
+            capabilities.insert(id.clone(), CompiledCapability {
+                id: id.clone(),
+                audience,
+                access,
+                has_input,
+                input_props,
+                input_validator,
+                output_validator,
+                failure_validators,
+                has_state_schema,
+                finish_after_cancel: finish_after,
+                entry_json: cap,
+            })
+        }
+    }
+
+    let events: Map<str, CompiledEvent> = Map.new()
+    let event_order: Vec<str> = []
+    if json_get(catalog, "events") is .Some(evs_val) {
+        let em = json_obj_to_map(evs_val)
+        for id in sorted_map_keys<std.json.Value>(em) {
+            let .Some(ev_view) = em.get_view(id) else { continue }
+            let ev = ev_view.to_owned()
+            let audience = match json_get(ev, "audience") {
+                .Some(a) => match json_as_string_vec(a) {
+                    .Some(list) => list,
+                    .None => [],
+                },
+                .None => [],
+            }
+            let access = json_get(ev, "access")
+            let has_input = ev.get_view("input") is .Some(_)
+            let input_validator: Option<acidcat.jsonschema.Schema> = match json_get(ev, "input") {
+                .Some(in_schema) => match compile_schema(in_schema, defs) {
+                    .Ok(s) => .Some(s),
+                    .Err(e) => return .Err("${id} event input schema: ${e}"),
+                },
+                .None => .None,
+            }
+            let payload_validator: Option<acidcat.jsonschema.Schema> = match json_get(ev, "payload") {
+                .Some(p_schema) => match compile_schema(p_schema, defs) {
+                    .Ok(s) => .Some(s),
+                    .Err(e) => return .Err("${id} event payload schema: ${e}"),
+                },
+                .None => .None,
+            }
+            event_order.push(id.clone())
+            events.insert(id.clone(), CompiledEvent {
+                id: id.clone(),
+                audience,
+                access,
+                has_input,
+                input_validator,
+                payload_validator,
+            })
+        }
+    }
+
+    let target_catalogs: Map<str, std.json.Value> = Map.new()
+    if json_get(catalog, "targets") is .Some(t_val) {
+        for tname in json_obj_sorted_keys(t_val) {
+            target_catalogs.insert(tname.clone(), project_target_catalog(catalog, tname))
+        }
+    }
+
+    .Ok(App {
+        catalog: catalog.clone(),
+        canonical_text: canonical_text.clone(),
+        declared_scopes,
+        capabilities,
+        capability_order,
+        events,
+        event_order,
+        target_catalogs,
+    })
+}
+
+priv fn ensure_failure_tag_schema(
+    schema: std.json.Value,
+    tag: str,
+    defs: Map<str, std.json.Value>,
+) -> std.json.Value {
+    let resolved = resolve_schema(schema, defs)
+    let has_tag = match json_get(resolved, "properties") {
+        .Some(props) => props.get_view("_tag") is .Some(_),
+        .None => false,
+    }
+    if has_tag {
+        return schema.clone()
+    }
+    let m = json_obj_to_map(resolved)
+    let props_map = match m.get_view("properties") {
+        .Some(pv) => json_obj_to_map(pv.to_owned()),
+        .None => Map.new(),
+    }
+    props_map.insert("_tag", json_object([("const", json_str(tag))]))
+    m.insert("properties", json_map_to_obj(props_map))
+    let reqs = match m.get_view("required") {
+        .Some(rv) => match json_as_string_vec(rv.to_owned()) {
+            .Some(list) => list,
+            .None => [],
+        },
+        .None => [],
+    }
+    if !reqs.contains("_tag") {
+        reqs.push("_tag")
+    }
+    m.insert("required", json_strings(reqs))
+    json_map_to_obj(m)
+}
+
+pub fn App.catalog(a: App) -> std.json.Value {
+    a.catalog.clone()
+}
+
+pub fn App.render_catalog(a: App) -> str {
+    a.canonical_text.clone()
+}
+
+pub fn App.target_catalog(a: App, target: str) -> std.json.Value {
+    match a.target_catalogs.get_view(target) {
+        .Some(v) => v.to_owned(),
+        .None => project_target_catalog(a.catalog, target),
+    }
+}
+
+pub fn App.description(a: App) -> str {
+    json_get_str(a.catalog, "description") ?? ""
+}
+
+pub fn App.target_capability_ids(a: App, target: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in a.capability_order {
+        if a.capabilities.get_view(id) is .Some(c) {
+            if c.audience.contains(target) {
+                out.push(id.clone())
+            }
+        }
+    }
+    out
+}
+
+pub fn App.target_event_ids(a: App, target: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in a.event_order {
+        if a.events.get_view(id) is .Some(e) {
+            if e.audience.contains(target) {
+                out.push(id.clone())
+            }
+        }
+    }
+    out
+}
+
+pub struct SessionOptions {
+    pub backend_id: u64 = 0u64,
+    pub buffer_limit: u64 = DEFAULT_BUFFER_LIMIT,
+    pub attachment_owner: Option<str> = .None,
+    pub release_attachments_on_close: bool = true,
+}
+
+pub linear struct SubscriptionRunner {
+    pub id: str,
+    pub input: std.json.Value,
+    pub ctx: SubContext,
+    pub emitter: OccurrenceEmitter,
+    pub cancel: CallCancel,
+}
+
+pub fn SubscriptionRunner.release(move r: SubscriptionRunner) {
+    let SubscriptionRunner { id, input, ctx, emitter, cancel } = move r
+    let _ = id
+    let _ = input
+    let _ = ctx
+    emitter.release()
+    cancel.release()
+}
+
+pub linear struct OpenedSubscription {
+    pub occurrences: Occurrences,
+    pub runner: Option<SubscriptionRunner>,
+}
+
+pub fn OpenedSubscription.into_parts(move s: OpenedSubscription) -> (Occurrences, Option<SubscriptionRunner>) {
+    let OpenedSubscription { occurrences, runner } = move s
+    (occurrences, runner)
+}
+
+pub fn OpenedSubscription.release(move s: OpenedSubscription) {
+    let OpenedSubscription { occurrences, runner } = move s
+    occurrences.release()
+    match move runner {
+        .Some(r) => r.release(),
+        .None => {},
+    }
+}
+
+pub linear struct Session {
+    priv app: App,
+    priv target: str,
+    priv backend_id: u64,
+    priv closing: CancelToken,
+    priv scope_cache: ScopeCache,
+    priv capability_ids: Vec<str>,
+    priv event_ids: Vec<str>,
+    priv hidden_by_cap: Map<str, Vec<str>>,
+    priv buffer_limit: u64,
+    priv attachments: SessionAttachments,
+}
+
+pub fn Session.open(
+    app: App,
+    target: str,
+    opts: SessionOptions,
+) -> Session needs { std.sys.Random } {
+    let store = AttachmentStore.new_memory()
+    Session.open_with_store(app, target, move store, opts)
+}
+
+pub fn Session.open_with_store(
+    app: App,
+    target: str,
+    move store: AttachmentStore,
+    opts: SessionOptions,
+) -> Session needs { std.sys.Random } {
+    let cap_ids = app.target_capability_ids(target)
+    let ev_ids = app.target_event_ids(target)
+    let hidden_by_cap: Map<str, Vec<str>> = Map.new()
+    for id in cap_ids {
+        if app.capabilities.get_view(id) is .Some(c) {
+            hidden_by_cap.insert(id.clone(), hidden_input_fields(c.entry_json, target))
+        }
+    }
+    let owner = match opts.attachment_owner {
+        .Some(o) => if o.len() > 0u64 { o.clone() } else { "session:${new_uuid_v4()}" },
+        .None => "session:${new_uuid_v4()}",
+    }
+    let limit = if opts.buffer_limit == 0u64 { DEFAULT_BUFFER_LIMIT } else { opts.buffer_limit }
+    Session {
+        app: app.clone(),
+        target: target.clone(),
+        backend_id: opts.backend_id,
+        closing: CancelToken.new(),
+        scope_cache: ScopeCache.new(),
+        capability_ids: cap_ids,
+        event_ids: ev_ids,
+        hidden_by_cap,
+        buffer_limit: limit,
+        attachments: SessionAttachments.new(move store, owner, opts.release_attachments_on_close),
+    }
+}
+
+pub fn Session.share(s: Session) -> Session {
+    Session {
+        app: s.app.clone(),
+        target: s.target.clone(),
+        backend_id: s.backend_id,
+        closing: s.closing.share(),
+        scope_cache: s.scope_cache.share(),
+        capability_ids: s.capability_ids.clone(),
+        event_ids: s.event_ids.clone(),
+        hidden_by_cap: s.hidden_by_cap.clone(),
+        buffer_limit: s.buffer_limit,
+        attachments: s.attachments.share(),
+    }
+}
+
+pub fn Session.target(s: Session) -> str {
+    s.target.clone()
+}
+
+pub fn Session.app_description(s: Session) -> str {
+    s.app.description()
+}
+
+pub fn Session.full_catalog(s: Session) -> std.json.Value {
+    s.app.catalog()
+}
+
+pub fn Session.catalog(s: Session) -> std.json.Value {
+    s.app.target_catalog(s.target)
+}
+
+pub fn Session.capability_ids(s: Session) -> Vec<str> {
+    s.capability_ids.clone()
+}
+
+pub fn Session.event_ids(s: Session) -> Vec<str> {
+    s.event_ids.clone()
+}
+
+pub fn Session.is_closing(s: Session) -> bool {
+    s.closing.is_cancelled()
+}
+
+pub fn Session.closing_token(s: Session) -> CancelToken {
+    s.closing.share()
+}
+
+pub fn Session.close(s: Session) {
+    s.closing.cancel()
+    s.attachments.close_session()
+}
+
+pub fn Session.attachments(s: Session) -> SessionAttachments {
+    s.attachments.share()
+}
+
+pub fn Session.forwarded_attachment_store(s: Session, id: str) -> Option<AttachmentStore> needs { AppBackend } {
+    if !s.capability_ids.contains(id) {
+        return .None
+    }
+    if !AppBackend.is_forwarded(s.backend_id, id) {
+        return .None
+    }
+    AppBackend.forwarded_attachment_store(s.backend_id, id)
+}
+
+priv fn Session.check_cap_access(
+    s: Session,
+    access: Option<std.json.Value>,
+) -> Option<CallFailure> needs { AppBackend } {
+    check_backend_access(access, s.app.declared_scopes, s.scope_cache, s.backend_id)
+}
+
+priv fn check_backend_access(
+    access: Option<std.json.Value>,
+    declared_scopes: Option<Vec<str>>,
+    cache: ScopeCache,
+    backend_id: u64,
+) -> Option<CallFailure> needs { AppBackend } {
+    match access {
+        .None => match declared_scopes {
+            .None => .None,
+            .Some(_) => .Some(CallFailure.new(CallFailureKind.Forbidden, "Access denied.")),
+        },
+        .Some(rule) => check_backend_access_value(rule, declared_scopes, cache, backend_id, 0u64),
+    }
+}
+
+priv fn check_backend_access_value(
+    rule: std.json.Value,
+    declared_scopes: Option<Vec<str>>,
+    cache: ScopeCache,
+    backend_id: u64,
+    depth: u64,
+) -> Option<CallFailure> needs { AppBackend } {
+    if depth > 64u64 {
+        return .Some(CallFailure.new(CallFailureKind.Forbidden, "Access denied."))
+    }
+    match rule {
+        .Null => match declared_scopes {
+            .None => .None,
+            .Some(_) => .Some(CallFailure.new(CallFailureKind.Forbidden, "Access denied.")),
+        },
+        .Str { value } => {
+            if value == PUBLIC_ACCESS {
+                return .None
+            }
+            let allowed_name = match declared_scopes {
+                .Some(names) => names.contains(value),
+                .None => false,
+            }
+            if !allowed_name {
+                return .Some(CallFailure.new(CallFailureKind.Forbidden, "Access denied."))
+            }
+            if cache.get(value) is .Some(cached) {
+                return cached
+            }
+            let resolved = AppBackend.resolve_scope(backend_id, value)
+            cache.put(value, resolved)
+            resolved
+        },
+        .Object { .. } => {
+            let m = json_obj_to_map(rule)
+            if m.len() != 1u64 {
+                return .Some(CallFailure.new(CallFailureKind.Forbidden, "Access denied."))
+            }
+            if m.get_view("all") is .Some(arr) {
+                if arr is .List { items } {
+                    if items.len() > 0u64 {
+                        for i in 0..items.len() {
+                            let child = items.get(i).clone()
+                            if check_backend_access_value(child, declared_scopes, cache, backend_id, depth + 1u64) is .Some(f) {
+                                return .Some(f)
+                            }
+                        }
+                        return .None
+                    }
+                }
+            }
+            if m.get_view("any") is .Some(arr) {
+                if arr is .List { items } {
+                    if items.len() > 0u64 {
+                        let best: Option<CallFailure> = .None
+                        for i in 0..items.len() {
+                            let child = items.get(i).clone()
+                            match check_backend_access_value(child, declared_scopes, cache, backend_id, depth + 1u64) {
+                                .None => return .None,
+                                .Some(f) => {
+                                    let replace = match best {
+                                        .None => true,
+                                        .Some(_) => f.kind == CallFailureKind.Unauthenticated,
+                                    }
+                                    if replace {
+                                        best = .Some(f)
+                                    }
+                                },
+                            }
+                        }
+                        return best
+                    }
+                }
+            }
+            .Some(CallFailure.new(CallFailureKind.Forbidden, "Access denied."))
+        },
+        .Bool { .. } | .Number { .. } | .List { .. } => {
+            .Some(CallFailure.new(CallFailureKind.Forbidden, "Access denied."))
+        },
+    }
+}
+
+priv fn Session.authorize(
+    s: Session,
+    id: str,
+    access: Option<std.json.Value>,
+) -> Option<CallFailure> needs { AppBackend } {
+    if s.check_cap_access(access) is .Some(f) {
+        return .Some(f)
+    }
+    AppBackend.run_guards(s.backend_id, id)
+}
+
+pub fn Session.availability(s: Session, id: str) -> Option<Availability> needs { AppBackend } {
+    if !s.capability_ids.contains(id) {
+        return .None
+    }
+    let access: Option<std.json.Value> = match s.app.capabilities.get_view(id) {
+        .Some(c) => c.access.clone(),
+        .None => return .None,
+    }
+    if s.check_cap_access(access) is .Some(denied) {
+        return .Some(Availability.unavailable(denied.message))
+    }
+    match AppBackend.availability(s.backend_id, id) {
+        .Some(sub) => {
+            let snap = sub.peek()
+            sub.release()
+            .Some(snap)
+        },
+        .None => .Some(Availability.available()),
+    }
+}
+
+pub fn Session.watch_availability(s: Session) -> AvailabilityWatcher needs { AppBackend } {
+    let subs: Vec<AvailabilitySubscription> = Vec.new_linear<AvailabilitySubscription>()
+    for id in s.capability_ids {
+        let sub_opt = AppBackend.availability(s.backend_id, id)
+        match move sub_opt {
+            .Some(sub) => subs.push_linear(move sub),
+            .None => {},
+        }
+    }
+    AvailabilityWatcher.new(move subs, s.closing.share())
+}
+
+pub fn Session.state(s: Session, id: str) -> Option<StateSubscription> needs { AppBackend } {
+    if !s.capability_ids.contains(id) {
+        return .None
+    }
+    if AppBackend.is_forwarded(s.backend_id, id) {
+        return .None
+    }
+    let access: Option<std.json.Value> = match s.app.capabilities.get_view(id) {
+        .Some(c) => c.access.clone(),
+        .None => return .None,
+    }
+    if s.check_cap_access(access) is .Some(_) {
+        return .None
+    }
+    AppBackend.state(s.backend_id, id)
+}
+
+pub fn Session.capabilities(
+    s: Session,
+    cancel: CancelToken,
+) -> Result<Vec<CapabilityAvailability>, CallFailure> needs { AppBackend } {
+    if s.is_closing() || cancel.is_cancelled() {
+        return .Err(CallFailure.cancelled())
+    }
+    let any_forwarded = false
+    for id in s.capability_ids {
+        if AppBackend.is_forwarded(s.backend_id, id) {
+            any_forwarded = true
+        }
+    }
+    let forwarded_map: Map<str, Availability> = Map.new()
+    let forwarded_err: Option<CallFailure> = .None
+    if any_forwarded {
+        match AppBackend.forwarded_capabilities(s.backend_id, cancel) {
+            .Ok(items) => {
+                for item in items {
+                    forwarded_map.insert(item.id.clone(), item.availability.clone())
+                }
+            },
+            .Err(cf) => {
+                forwarded_err = .Some(cf)
+            },
+        }
+    }
+    let out: Vec<CapabilityAvailability> = Vec.with_capacity(s.capability_ids.len())
+    for id in s.capability_ids {
+        let access: Option<std.json.Value> = match s.app.capabilities.get_view(id) {
+            .Some(c) => c.access.clone(),
+            .None => .None,
+        }
+        if !AppBackend.is_forwarded(s.backend_id, id) || s.check_cap_access(access) is .Some(_) {
+            let avail = s.availability(id) ?? Availability.unavailable(MISSING_CAPABILITY_MESSAGE)
+            out.push(CapabilityAvailability { id: id.clone(), availability: avail })
+        } else {
+            match forwarded_err {
+                .Some(ref_err) => {
+                    out.push(CapabilityAvailability {
+                        id: id.clone(),
+                        availability: Availability.unavailable(ref_err.message),
+                    })
+                },
+                .None => {
+                    let avail = match forwarded_map.get_view(id) {
+                        .Some(a) => a.to_owned(),
+                        .None => Availability.unavailable(MISSING_CAPABILITY_MESSAGE),
+                    }
+                    out.push(CapabilityAvailability { id: id.clone(), availability: avail })
+                },
+            }
+        }
+    }
+    .Ok(out)
+}
+
+pub fn Session.invoke(
+    s: Session,
+    cancel: CancelToken,
+    id: str,
+    input: std.json.Value,
+) -> Outcome needs { AppBackend } {
+    if s.is_closing() || cancel.is_cancelled() {
+        return Outcome.call_failure(CallFailure.cancelled())
+    }
+    if !s.capability_ids.contains(id) {
+        return Outcome.call_failure(CallFailure.new(
+            CallFailureKind.UnknownCapability,
+            "There is no capability ${id}.",
+        ))
+    }
+    let .Some(cap_view) = s.app.capabilities.get_view(id) else {
+        return Outcome.call_failure(CallFailure.new(
+            CallFailureKind.UnknownCapability,
+            "There is no capability ${id}.",
+        ))
+    }
+    let cap = cap_view.to_owned()
+    if s.authorize(id, cap.access) is .Some(denied) {
+        return Outcome.call_failure(move denied)
+    }
+    let is_fwd = AppBackend.is_forwarded(s.backend_id, id)
+    if !is_fwd {
+        if s.availability(id) is .Some(avail) {
+            if !avail.available {
+                return Outcome.call_failure(CallFailure.new(CallFailureKind.Unavailable, avail.reason))
+            }
+        }
+    }
+    if cap.has_input {
+        let hidden = match s.hidden_by_cap.get_view(id) {
+            .Some(h) => h.to_owned(),
+            .None => [],
+        }
+        if has_hidden_input(input, hidden, cap.input_props) {
+            return Outcome.call_failure(CallFailure.new(
+                CallFailureKind.InvalidInput,
+                "Unexpected input property.",
+            ))
+        }
+        if cap.input_validator is .Some(schema) {
+            if validate_with_schema(schema, input) is .Some(issues) {
+                return Outcome.call_failure(CallFailure.new(CallFailureKind.InvalidInput, issues))
+            }
+        }
+    } else if !input.is_object() {
+        return Outcome.call_failure(CallFailure.new(
+            CallFailureKind.InvalidInput,
+            "input: Expected an object.",
+        ))
+    }
+
+    if is_fwd {
+        let fwd_input = if cap.has_input { input.clone() } else { json_object([]) }
+        let res = AppBackend.forwarded_invoke(s.backend_id, cancel, id, fwd_input)
+        if !cap.finish_after_cancel && (s.is_closing() || cancel.is_cancelled()) {
+            return Outcome.call_failure(CallFailure.cancelled())
+        }
+        return res
+    }
+
+    let call_cancel = CallCancel.new(cancel.share(), s.closing.share())
+    let call_att = s.attachments.share()
+    let raw_out = AppBackend.invoke(s.backend_id, s.target, id, input, call_att, call_cancel)
+    let was_cancelled = call_cancel.is_cancelled()
+    call_att.release()
+    call_cancel.release()
+    if !cap.finish_after_cancel && was_cancelled {
+        return Outcome.call_failure(CallFailure.cancelled())
+    }
+    match move raw_out {
+        .CallFailure { failure } => Outcome.call_failure(move failure),
+        .Defect { message } => {
+            AppBackend.on_defect(s.backend_id, id, message)
+            Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, CAPABILITY_FAILED_MESSAGE))
+        },
+        .Value { value, negative } => {
+            if cap.output_validator is .Some(out_schema) {
+                if validate_with_schema(out_schema, value) is .Some(issues) {
+                    AppBackend.on_defect(s.backend_id, id, "The output does not agree with its schema: ${issues}")
+                    return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, CAPABILITY_FAILED_MESSAGE))
+                }
+            }
+            Outcome.Value { value, negative }
+        },
+        .Failure { error } => {
+            let tag_opt = json_get_str(error, "_tag")
+            let .Some(tag) = tag_opt else {
+                AppBackend.on_defect(s.backend_id, id, "The failure has no _tag.")
+                return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, CAPABILITY_FAILED_MESSAGE))
+            }
+            let .Some(f_schema) = cap.failure_validators.get_view(tag) else {
+                AppBackend.on_defect(s.backend_id, id, "The failure ${tag} is not in failures.")
+                return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, CAPABILITY_FAILED_MESSAGE))
+            }
+            if validate_with_schema(f_schema.to_owned(), error) is .Some(issues) {
+                AppBackend.on_defect(s.backend_id, id, "The failure ${tag} does not agree with its schema: ${issues}")
+                return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, CAPABILITY_FAILED_MESSAGE))
+            }
+            Outcome.Failure { error }
+        },
+    }
+}
+
+pub fn Session.subscribe(
+    s: Session,
+    cancel: CancelToken,
+    id: str,
+    input: std.json.Value,
+    options: SubscribeOptions,
+) -> Result<OpenedSubscription, CallFailure> needs { AppBackend } {
+    if s.is_closing() || cancel.is_cancelled() {
+        return .Err(CallFailure.new(CallFailureKind.Cancelled, "The subscription was cancelled."))
+    }
+    if !s.event_ids.contains(id) {
+        return .Err(CallFailure.new(
+            CallFailureKind.UnknownCapability,
+            "There is no event ${id}.",
+        ))
+    }
+    let .Some(ev_view) = s.app.events.get_view(id) else {
+        return .Err(CallFailure.new(
+            CallFailureKind.UnknownCapability,
+            "There is no event ${id}.",
+        ))
+    }
+    let ev = ev_view.to_owned()
+    if s.authorize(id, ev.access) is .Some(denied) {
+        return .Err(denied)
+    }
+    let parsed_max_age: Option<u64> = match options.max_age_ms {
+        .Some(v) => {
+            if !is_valid_max_age_ms(v) {
+                return .Err(CallFailure.new(
+                    CallFailureKind.InvalidInput,
+                    "maxAgeMs must be a non-negative integer.",
+                ))
+            }
+            .Some(v.to_u64())
+        },
+        .None => .None,
+    }
+    if ev.has_input {
+        if ev.input_validator is .Some(schema) {
+            if validate_with_schema(schema, input) is .Some(issues) {
+                return .Err(CallFailure.new(CallFailureKind.InvalidInput, issues))
+            }
+        }
+    } else if !input.is_object() {
+        return .Err(CallFailure.new(
+            CallFailureKind.InvalidInput,
+            "input: Expected an object.",
+        ))
+    }
+
+    let sub_cancel = CancelToken.new()
+    let (occurrences, emitter) = Occurrences.new(s.buffer_limit, sub_cancel.share())
+    let combined_cancel = CallCancel.new(move sub_cancel, s.closing.share())
+    let ctx = SubContext {
+        target: s.target.clone(),
+        cursor: options.cursor.clone(),
+        max_age_ms: parsed_max_age,
+        payload_validator: ev.payload_validator.clone(),
+    }
+    let start_res = AppBackend.start_subscription(
+        s.backend_id,
+        ctx,
+        id,
+        input,
+        emitter,
+        combined_cancel,
+    )
+    match move start_res {
+        .Refused { failure } => {
+            occurrences.cancel()
+            occurrences.release()
+            emitter.release()
+            combined_cancel.release()
+            .Err(failure)
+        },
+        .Ready => {
+            emitter.release()
+            combined_cancel.release()
+            .Ok(OpenedSubscription { occurrences, runner: .None })
+        },
+        .NeedsRunner => {
+            let runner = SubscriptionRunner {
+                id: id.clone(),
+                input: input.clone(),
+                ctx,
+                emitter,
+                cancel: combined_cancel,
+            }
+            .Ok(OpenedSubscription { occurrences, runner: .Some(move runner) })
+        },
+    }
+}
+
+pub fn Session.run_subscription(
+    s: Session,
+    move runner: SubscriptionRunner,
+) needs { AppBackend } {
+    let SubscriptionRunner { id, input, ctx, emitter, cancel } = move runner
+    AppBackend.run_subscription(s.backend_id, ctx, id, input, emitter, cancel)
+    emitter.release()
+    cancel.release()
+}
+
+pub fn Session.release(move s: Session) {
+    let Session {
+        app,
+        target,
+        backend_id,
+        closing,
+        scope_cache,
+        capability_ids,
+        event_ids,
+        hidden_by_cap,
+        buffer_limit,
+        attachments,
+    } = move s
+    let _ = app
+    let _ = target
+    let _ = backend_id
+    let _ = capability_ids
+    let _ = event_ids
+    let _ = hidden_by_cap
+    let _ = buffer_limit
+    closing.release()
+    scope_cache.release()
+    attachments.release()
+}

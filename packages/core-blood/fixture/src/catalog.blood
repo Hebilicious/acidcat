@@ -1,0 +1,745 @@
+namespace acidcat.core.fixture
+
+priv fn j_str(s: str) -> std.json.Value {
+    acidcat.core.json_str(s)
+}
+
+priv fn j_bool(b: bool) -> std.json.Value {
+    acidcat.core.json_bool(b)
+}
+
+priv fn j_int(n: i64) -> std.json.Value {
+    acidcat.core.json_int(n)
+}
+
+priv fn j_obj(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    acidcat.core.json_object(fields.clone())
+}
+
+priv fn j_arr(items: Vec<std.json.Value>) -> std.json.Value {
+    acidcat.core.json_array(items.clone())
+}
+
+priv fn j_strs(items: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+    for item in items { out.push(j_str(item)) }
+    j_arr(out)
+}
+
+priv fn everywhere() -> Vec<str> {
+    ["app", "mcp", "cli", "api"]
+}
+
+priv fn cli_target_opt(settings: std.json.Value) -> acidcat.catalog.Target {
+    acidcat.catalog.Target {
+        surfaces: ["cli"],
+        options: .Some(j_obj([("cli", settings.clone())])),
+    }
+}
+
+priv fn mcp_target_opt(skill: str) -> acidcat.catalog.Target {
+    acidcat.catalog.Target {
+        surfaces: ["mcp"],
+        options: .Some(j_obj([("mcp", j_obj([("skills", j_strs([skill.clone()]))]))])),
+    }
+}
+
+priv fn refused_failure_schema() -> Map<str, std.json.Value> {
+    let m: Map<str, std.json.Value> = Map.new()
+    m.insert("Refused", j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["_tag", "reason"])),
+        ("properties", j_obj([
+            ("_tag", j_obj([("type", j_str("string")), ("const", j_str("Refused"))])),
+            ("reason", j_obj([("type", j_str("string"))])),
+        ])),
+    ]))
+    m
+}
+
+priv fn guard_input_schema() -> std.json.Value {
+    j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["kind"])),
+        ("properties", j_obj([
+            ("kind", j_obj([("type", j_str("string")), ("enum", j_strs(["unauthenticated", "forbidden", "rate-limited"]))])),
+            ("retryAfterSeconds", j_obj([("type", j_str("integer")), ("minimum", j_int(0i64))])),
+        ])),
+    ])
+}
+
+priv fn flags_schema() -> std.json.Value {
+    j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["mode"])),
+        ("properties", j_obj([
+            ("mode", j_obj([("type", j_str("string")), ("enum", j_strs(["fast", "slow"]))])),
+            ("count", j_obj([("type", j_str("integer")), ("description", j_str("Number of items.")), ("default", j_int(1048576i64))])),
+            ("ratio", j_obj([("type", j_str("number"))])),
+            ("label", j_obj([("type", j_str("string")), ("description", j_str("Display label."))])),
+            ("verbose", j_obj([("type", j_str("boolean")), ("default", j_bool(false))])),
+            ("extra", j_obj([("type", j_str("object"))])),
+            ("steps", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("integer"))])), ("description", j_str("Step numbers.")), ("default", j_arr([]))])),
+            ("tags", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("string"))]))])),
+        ])),
+    ])
+}
+
+priv fn flagsets_schema() -> std.json.Value {
+    j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["endpoint"])),
+        ("properties", j_obj([
+            ("label", j_obj([("type", j_str("string")), ("description", j_str("Display label."))])),
+            ("note", j_obj([("type", j_str("string")), ("contentMediaType", j_str("text/plain")), ("description", j_str("Plain-text note."))])),
+            ("endpoint", j_obj([
+                ("type", j_str("object")),
+                ("title", j_str("Endpoint")),
+                ("required", j_strs(["address"])),
+                ("properties", j_obj([
+                    ("address", j_obj([("type", j_str("string")), ("description", j_str("Target endpoint address."))])),
+                    ("mode", j_obj([("type", j_str("string")), ("enum", j_strs(["direct", "gate"])), ("description", j_str("Connection mode.")), ("default", j_str("direct"))])),
+                ])),
+            ])),
+            ("webhook", j_obj([
+                ("type", j_str("object")),
+                ("required", j_strs(["cert", "key"])),
+                ("properties", j_obj([
+                    ("cert", j_obj([("type", j_str("string")), ("contentMediaType", j_str("text/plain")), ("description", j_str("Client certificate path."))])),
+                    ("key", j_obj([("type", j_str("string")), ("description", j_str("Client key path."))])),
+                    ("minTtlMs", j_obj([("type", j_str("integer")), ("description", j_str("Minimum lease duration in milliseconds."))])),
+                    ("tags", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("string"))])), ("description", j_str("Webhook tags."))])),
+                ])),
+            ])),
+        ])),
+    ])
+}
+
+priv fn pages_input_schema() -> std.json.Value {
+    let op_schema = j_obj([("enum", j_strs(["=", "!="]))])
+    let filter_n = j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["field", "op", "values"])),
+        ("properties", j_obj([
+            ("field", j_obj([("const", j_str("n"))])),
+            ("op", op_schema.clone()),
+            ("values", j_obj([("type", j_str("array")), ("minItems", j_int(1i64)), ("items", j_obj([("type", j_str("integer")), ("minimum", j_int(1i64)), ("maximum", j_int(100i64))]))])),
+        ])),
+    ])
+    let filter_note = j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["field", "op", "values"])),
+        ("properties", j_obj([
+            ("field", j_obj([("const", j_str("note"))])),
+            ("op", op_schema.clone()),
+            ("values", j_obj([("type", j_str("array")), ("minItems", j_int(1i64)), ("items", j_obj([("type", j_strs(["string", "null"]))]))])),
+        ])),
+    ])
+    let filter_parity = j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["field", "op", "values"])),
+        ("properties", j_obj([
+            ("field", j_obj([("const", j_str("parity"))])),
+            ("op", op_schema.clone()),
+            ("values", j_obj([("type", j_str("array")), ("minItems", j_int(1i64)), ("items", j_obj([("type", j_str("string")), ("enum", j_strs(["even", "odd"]))]))])),
+        ])),
+    ])
+    let filter_tags = j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["field", "op", "values"])),
+        ("properties", j_obj([
+            ("field", j_obj([("const", j_str("tags"))])),
+            ("op", op_schema),
+            ("values", j_obj([("type", j_str("array")), ("minItems", j_int(1i64)), ("items", j_obj([("type", j_str("string")), ("enum", j_strs(["three", "five"]))]))])),
+        ])),
+    ])
+    j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["count"])),
+        ("properties", j_obj([
+            ("count", j_obj([("type", j_str("integer")), ("minimum", j_int(0i64)), ("maximum", j_int(100i64)), ("x-mcp-header", j_str("Count"))])),
+            ("cursor", j_obj([("type", j_str("string"))])),
+            ("limit", j_obj([("type", j_str("integer")), ("minimum", j_int(1i64)), ("maximum", j_int(10i64))])),
+            ("where", j_obj([
+                ("description", j_str("Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).")),
+                ("type", j_str("array")),
+                ("items", j_obj([("anyOf", j_arr([filter_n, filter_note, filter_parity, filter_tags]))])),
+            ])),
+        ])),
+    ])
+}
+
+priv fn pages_output_schema() -> std.json.Value {
+    j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["items", "nextCursor"])),
+        ("properties", j_obj([
+            ("items", j_obj([
+                ("type", j_str("array")),
+                ("maxItems", j_int(10i64)),
+                ("items", j_obj([
+                    ("type", j_str("object")),
+                    ("required", j_strs(["n", "note", "parity", "tags"])),
+                    ("properties", j_obj([
+                        ("n", j_obj([("type", j_str("integer")), ("minimum", j_int(1i64)), ("maximum", j_int(100i64))])),
+                        ("note", j_obj([("type", j_strs(["string", "null"]))])),
+                        ("parity", j_obj([("type", j_str("string")), ("enum", j_strs(["even", "odd"]))])),
+                        ("tags", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("string")), ("enum", j_strs(["three", "five"]))]))])),
+                    ])),
+                ])),
+            ])),
+            ("nextCursor", j_obj([("type", j_strs(["string", "null"]))])),
+        ])),
+    ])
+}
+
+priv fn cli_aliases_options() -> std.json.Value {
+    let aliases = j_obj([
+        ("--hello", j_obj([("capability", j_str("fixture.echo")), ("input", j_obj([("text", j_str("hello"))]))])),
+        ("broken-ticks", j_obj([("event", j_str("fixture.broken"))])),
+        ("check", j_obj([("capability", j_str("fixture.check")), ("arguments", j_strs(["path"]))])),
+        ("echoes", j_obj([("event", j_str("fixture.echoes"))])),
+        ("fixed-note", j_obj([("capability", j_str("fixture.note")), ("input", j_obj([("text", j_str("fixed"))]))])),
+        ("fixture", j_obj([("capability", j_str("fixture.flags")), ("input", j_obj([("mode", j_str("slow"))]))])),
+        ("flagsets", j_obj([("capability", j_str("fixture.flagsets"))])),
+        ("flagsets-fixed", j_obj([
+            ("capability", j_str("fixture.flagsets")),
+            ("input", j_obj([
+                ("endpoint", j_obj([("address", j_str("tcp://fixed"))])),
+                ("label", j_str("fixed")),
+                ("note", j_str("fixed")),
+            ])),
+        ])),
+        ("fmt", j_obj([("capability", j_str("fixture.repeat")), ("arguments", j_strs(["items"]))])),
+        ("format", j_obj([("capability", j_str("fixture.format")), ("arguments", j_strs(["text"]))])),
+        ("held-keys", j_obj([("capability", j_str("fixture.held"))])),
+        ("list", j_obj([("capability", j_str("fixture.pages"))])),
+        ("notes", j_obj([("capability", j_str("fixture.raw"))])),
+        ("notes add", j_obj([("capability", j_str("fixture.note"))])),
+        ("notes loud", j_obj([("capability", j_str("fixture.note")), ("input", j_obj([("loud", j_bool(true))]))])),
+        ("page", j_obj([("capability", j_str("fixture.document")), ("arguments", j_strs(["text"]))])),
+        ("pages", j_obj([("capability", j_str("fixture.pages"))])),
+        ("pick", j_obj([("capability", j_str("fixture.flags")), ("arguments", j_strs(["mode", "label"]))])),
+        ("quick", j_obj([("capability", j_str("fixture.flags")), ("input", j_obj([("mode", j_str("fast"))]))])),
+        ("raw", j_obj([("capability", j_str("fixture.raw"))])),
+        ("read", j_obj([("capability", j_str("fixture.read")), ("arguments", j_strs(["text"]))])),
+        ("release", j_obj([("capability", j_str("fixture.release"))])),
+        ("review", j_obj([("capability", j_str("fixture.flags")), ("input", j_obj([("mode", j_str("fast"))])), ("arguments", j_strs(["label"]))])),
+        ("review record", j_obj([("capability", j_str("fixture.echo")), ("arguments", j_strs(["text"]))])),
+        ("say", j_obj([("capability", j_str("fixture.echo"))])),
+        ("shout hello", j_obj([("capability", j_str("fixture.echo")), ("input", j_obj([("text", j_str("HELLO"))]))])),
+        ("steps", j_obj([("capability", j_str("fixture.flags")), ("input", j_obj([("mode", j_str("fast"))])), ("arguments", j_strs(["steps"]))])),
+        ("ticks", j_obj([("event", j_str("fixture.ticks")), ("input", j_obj([("count", j_int(2i64))]))])),
+        ("ticks-to", j_obj([("event", j_str("fixture.ticks")), ("arguments", j_strs(["count"]))])),
+    ])
+    j_obj([
+        ("aliases", aliases),
+        ("default", j_str("quick")),
+        ("flagCase", j_str("any")),
+        ("flagSets", j_obj([
+            ("fixture.flagsets", j_obj([
+                ("endpoint", j_obj([("primary", j_str("address"))])),
+                ("webhook", j_obj([])),
+            ])),
+        ])),
+        ("preferredViews", j_obj([
+            ("fixture.format", j_strs(["source", "quoted"])),
+        ])),
+    ])
+}
+
+pub fn build_fixture_app() -> Result<acidcat.core.App, str> {
+    let c = acidcat.catalog.Catalog.new(
+        .Some("AcidCat conformance fixture"),
+        .Some("One capability or event for each behavior that acid-cat conform tests."),
+    )
+    c.target("api", acidcat.catalog.Target { surfaces: ["http", "capnp"], options: .None })
+    c.target("app", acidcat.catalog.Target { surfaces: ["typescript", "webmcp"], options: .None })
+    c.target("cli", cli_target_opt(cli_aliases_options()))
+    c.target("cli-bare", cli_target_opt(j_obj([
+        ("aliases", j_obj([
+            ("raw", j_obj([("capability", j_str("fixture.raw"))])),
+            ("ticks", j_obj([("event", j_str("fixture.ticks"))])),
+        ])),
+        ("generic", j_bool(false)),
+    ])))
+    c.target("cli-hidden", cli_target_opt(j_obj([
+        ("aliases", j_obj([
+            ("ticks", j_obj([("event", j_str("fixture.ticks"))])),
+        ])),
+        ("generic", j_obj([
+            ("help", j_bool(false)),
+            ("watchEvent", j_bool(false)),
+        ])),
+    ])))
+    c.target("cli-renamed", cli_target_opt(j_obj([
+        ("generic", j_obj([
+            ("callCapability", j_str("call")),
+            ("listCatalog", j_str("ls")),
+            ("watchEvent", j_str("follow")),
+        ])),
+    ])))
+    c.target("mcp", mcp_target_opt("fixture-guide"))
+    c.target("mcp-other", mcp_target_opt("fixture-other"))
+
+    let _ = c.def_type("Note", j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["text"])),
+        ("properties", j_obj([
+            ("loud", j_obj([("type", j_str("boolean"))])),
+            ("text", j_obj([("type", j_str("string"))])),
+        ])),
+    ]))
+
+    let att_fail: Map<str, std.json.Value> = Map.new()
+    att_fail.insert("AttachmentUnavailable", j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["_tag"])),
+        ("properties", j_obj([("_tag", j_obj([("type", j_str("string")), ("const", j_str("AttachmentUnavailable"))]))])),
+    ]))
+    c.capability("fixture.attachment.inspect", acidcat.catalog.Capability {
+        description: "Read an attachment and return its metadata and SHA-256 digest.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["file"])),
+            ("properties", j_obj([
+                ("file", j_obj([("type", j_str("string")), ("minLength", j_int(1i64)), ("maxLength", j_int(128i64)), ("format", j_str("acidcat-attachment"))])),
+                ("keep", j_obj([("type", j_str("boolean"))])),
+            ])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["name", "mediaType", "size", "sha256"])),
+            ("properties", j_obj([
+                ("name", j_obj([("type", j_str("string"))])),
+                ("mediaType", j_obj([("type", j_str("string"))])),
+                ("size", j_obj([("type", j_str("integer")), ("minimum", j_int(0i64))])),
+                ("sha256", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+        failures: att_fail,
+        read_only: true,
+    })
+
+    c.capability("fixture.attachment.produce", acidcat.catalog.Capability {
+        description: "Store text as a retained attachment and return its handle.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["text"])),
+            ("properties", j_obj([
+                ("text", j_obj([("type", j_str("string"))])),
+                ("mediaType", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["file"])),
+            ("properties", j_obj([
+                ("file", j_obj([("type", j_str("string")), ("minLength", j_int(1i64)), ("maxLength", j_int(128i64)), ("format", j_str("acidcat-attachment"))])),
+            ])),
+        ])),
+    })
+
+    let check_views: Map<str, acidcat.catalog.OutputView> = Map.new()
+    check_views.insert("line", acidcat.catalog.OutputView { select: "/line", content_media_type: "application/json" })
+    let check_ipa: Map<str, Vec<str>> = Map.new()
+    check_ipa.insert("strict", ["cli"])
+    c.capability("fixture.check", acidcat.catalog.Capability {
+        description: "Check a file and report the line of the finding.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["path"])),
+            ("properties", j_obj([
+                ("path", j_obj([("type", j_str("string"))])),
+                ("strict", j_obj([("type", j_str("boolean"))])),
+            ])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["passed", "path", "line"])),
+            ("properties", j_obj([
+                ("passed", j_obj([("type", j_str("boolean"))])),
+                ("path", j_obj([("type", j_str("string"))])),
+                ("line", j_obj([("type", j_str("integer")), ("minimum", j_int(1i64))])),
+            ])),
+        ])),
+        views: .Some(check_views),
+        input_property_audience: check_ipa,
+    })
+
+    c.capability("fixture.crash", acidcat.catalog.Capability {
+        description: "Always fail with a defect.",
+        audience: everywhere(),
+    })
+
+    c.capability("fixture.document", acidcat.catalog.Capability {
+        description: "Return the input text as a plain-text document.",
+        audience: ["cli"],
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["text"])),
+            ("properties", j_obj([("text", j_obj([("type", j_str("string"))]))])),
+        ])),
+        output: .Some(j_obj([("type", j_str("string")), ("contentMediaType", j_str("text/plain"))])),
+        read_only: true,
+    })
+
+    c.capability("fixture.echo", acidcat.catalog.Capability {
+        description: "Return the input text.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["text"])),
+            ("properties", j_obj([("text", j_obj([("type", j_str("string"))]))])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["text"])),
+            ("properties", j_obj([("text", j_obj([("type", j_str("string"))]))])),
+        ])),
+        read_only: true,
+    })
+
+    c.capability("fixture.finish", acidcat.catalog.Capability {
+        description: "Hold until cancelled or fixture.release releases the key, then return the key cleanly.",
+        audience: ["api"],
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key"])),
+            ("properties", j_obj([("key", j_obj([("type", j_str("string"))]))])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key"])),
+            ("properties", j_obj([("key", j_obj([("type", j_str("string"))]))])),
+        ])),
+    })
+
+    c.capability("fixture.flags", acidcat.catalog.Capability {
+        description: "Return the input. The input has one property for each kind of command-line flag.",
+        audience: ["cli"],
+        input: .Some(flags_schema()),
+        output: .Some(flags_schema()),
+    })
+
+    c.capability("fixture.flagsets", acidcat.catalog.Capability {
+        description: "Return the input. The endpoint and webhook properties are command-line flag sets.",
+        audience: ["cli"],
+        input: .Some(flagsets_schema()),
+        output: .Some(flagsets_schema()),
+    })
+
+    let fmt_views: Map<str, acidcat.catalog.OutputView> = Map.new()
+    fmt_views.insert("first", acidcat.catalog.OutputView { select: "/changed/0", content_media_type: "text/plain" })
+    fmt_views.insert("paths", acidcat.catalog.OutputView { select: "/changed", content_media_type: "application/json" })
+    fmt_views.insert("quoted", acidcat.catalog.OutputView { select: "/text", content_media_type: "application/json" })
+    fmt_views.insert("source", acidcat.catalog.OutputView { select: "/text", content_media_type: "text/plain" })
+    c.capability("fixture.format", acidcat.catalog.Capability {
+        description: "Replace tabs with two spaces in source text.",
+        audience: ["cli", "mcp", "api"],
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["text"])),
+            ("properties", j_obj([
+                ("check", j_obj([("type", j_str("boolean"))])),
+                ("path", j_obj([("type", j_str("string"))])),
+                ("text", j_obj([("type", j_str("string")), ("contentMediaType", j_str("text/plain"))])),
+            ])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["changed"])),
+            ("properties", j_obj([
+                ("changed", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("string"))]))])),
+                ("text", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+        views: .Some(fmt_views),
+        failures: refused_failure_schema(),
+    })
+
+    c.capability("fixture.guard", acidcat.catalog.Capability {
+        description: "End with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+        audience: everywhere(),
+        input: .Some(guard_input_schema()),
+    })
+
+    c.capability("fixture.held", acidcat.catalog.Capability {
+        description: "Return the keys of the calls to fixture.hold that hold now.",
+        audience: everywhere(),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["keys"])),
+            ("properties", j_obj([("keys", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("string"))]))]))])),
+        ])),
+        read_only: true,
+    })
+
+    c.capability("fixture.hidden", acidcat.catalog.Capability {
+        description: "Only the app target can use this capability.",
+        audience: ["app"],
+    })
+
+    c.capability("fixture.hold", acidcat.catalog.Capability {
+        description: "Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key"])),
+            ("properties", j_obj([
+                ("key", j_obj([("type", j_str("string"))])),
+                ("marker", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key"])),
+            ("properties", j_obj([("key", j_obj([("type", j_str("string"))]))])),
+        ])),
+    })
+
+    let note_ipa: Map<str, Vec<str>> = Map.new()
+    note_ipa.insert("loud", ["cli"])
+    c.capability("fixture.note", acidcat.catalog.Capability {
+        description: "Return the input. The input schema is a $$ref with a description beside it.",
+        audience: ["cli", "mcp"],
+        input: .Some(j_obj([("$$ref", j_str("#/$$defs/Note")), ("description", j_str("The note."))])),
+        output: .Some(j_obj([("$$ref", j_str("#/$$defs/Note"))])),
+        input_property_audience: note_ipa,
+    })
+
+    c.capability("fixture.pages", acidcat.catalog.Capability {
+        description: "Return the page of the items n = 1 to count that match where, after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+        audience: ["mcp", "cli", "api"],
+        input: .Some(pages_input_schema()),
+        output: .Some(pages_output_schema()),
+        read_only: true,
+    })
+
+    c.capability("fixture.raw", acidcat.catalog.Capability {
+        description: "Return the input. The input schema has no top-level properties member.",
+        audience: ["cli", "cli-renamed", "cli-hidden", "cli-bare"],
+        input: .Some(j_obj([("type", j_str("object"))])),
+        output: .Some(j_obj([("type", j_str("object"))])),
+    })
+
+    let read_schema = j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["text"])),
+        ("properties", j_obj([
+            ("data", j_obj([("type", j_str("object"))])),
+            ("text", j_obj([("type", j_str("string")), ("contentMediaType", j_str("text/plain"))])),
+        ])),
+    ])
+    c.capability("fixture.read", acidcat.catalog.Capability {
+        description: "Return the input. The text is a plain-text document.",
+        audience: ["cli"],
+        input: .Some(read_schema.clone()),
+        output: .Some(read_schema),
+        read_only: true,
+    })
+
+    c.capability("fixture.refuse", acidcat.catalog.Capability {
+        description: "Always return the failure Refused.",
+        audience: everywhere(),
+        failures: refused_failure_schema(),
+    })
+
+    c.capability("fixture.release", acidcat.catalog.Capability {
+        description: "Release the calls to fixture.hold that hold the key.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key"])),
+            ("properties", j_obj([("key", j_obj([("type", j_str("string"))]))])),
+        ])),
+    })
+
+    let repeat_schema = j_obj([
+        ("type", j_str("object")),
+        ("required", j_strs(["items"])),
+        ("properties", j_obj([
+            ("items", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("string"))]))])),
+        ])),
+    ])
+    c.capability("fixture.repeat", acidcat.catalog.Capability {
+        description: "Return the input. The items property is a required repeated flag.",
+        audience: ["cli"],
+        input: .Some(repeat_schema.clone()),
+        output: .Some(repeat_schema),
+    })
+
+    c.capability("fixture.signal", acidcat.catalog.Capability {
+        description: "Give an occurrence of fixture.watch to each subscription that watches the key. Return the number of these subscriptions.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key", "value"])),
+            ("properties", j_obj([
+                ("key", j_obj([("type", j_str("string"))])),
+                ("value", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["delivered"])),
+            ("properties", j_obj([("delivered", j_obj([("type", j_str("integer"))]))])),
+        ])),
+        destructive: .Some(false),
+        idempotent: .Some(false),
+    })
+
+    c.capability("fixture.starts", acidcat.catalog.Capability {
+        description: "Return how many times fixture.echo and fixture.ticks have started.",
+        audience: everywhere(),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["echo", "ticks"])),
+            ("properties", j_obj([
+                ("echo", j_obj([("type", j_str("integer"))])),
+                ("ticks", j_obj([("type", j_str("integer"))])),
+            ])),
+        ])),
+        read_only: true,
+    })
+
+    c.capability("fixture.switch.set", acidcat.catalog.Capability {
+        description: "Turn the switch on or off. The switch controls the availability of fixture.toggle.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["on"])),
+            ("properties", j_obj([("on", j_obj([("type", j_str("boolean")), ("x-mcp-header", j_str("On"))]))])),
+        ])),
+        state: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["on"])),
+            ("properties", j_obj([("on", j_obj([("type", j_str("boolean"))]))])),
+        ])),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+    })
+
+    c.capability("fixture.toggle", acidcat.catalog.Capability {
+        description: "Available only while the switch is on.",
+        audience: everywhere(),
+        input: .Some(j_obj([("type", j_str("object")), ("properties", j_obj([]))])),
+    })
+
+    c.capability("fixture.watching", acidcat.catalog.Capability {
+        description: "Return the keys of the subscriptions to fixture.watch that are active now.",
+        audience: everywhere(),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["keys"])),
+            ("properties", j_obj([("keys", j_obj([("type", j_str("array")), ("items", j_obj([("type", j_str("string"))]))]))])),
+        ])),
+        read_only: true,
+    })
+
+    c.event("fixture.broken", acidcat.catalog.Event {
+        description: "Give the occurrence n = 1, then fail with a defect.",
+        audience: everywhere(),
+        payload: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["n"])),
+            ("properties", j_obj([("n", j_obj([("type", j_str("integer"))]))])),
+        ])),
+    })
+
+    c.event("fixture.echoes", acidcat.catalog.Event {
+        description: "Give one occurrence whose data is the input, then end.",
+        audience: ["cli"],
+        input: .Some(j_obj([("type", j_str("object"))])),
+        payload: .Some(j_obj([("type", j_str("object"))])),
+    })
+
+    c.event("fixture.guarded", acidcat.catalog.Event {
+        description: "Refuse to start with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+        audience: everywhere(),
+        input: .Some(guard_input_schema()),
+    })
+
+    c.event("fixture.secret", acidcat.catalog.Event {
+        description: "Only the app target can follow this event. It never gives an occurrence.",
+        audience: ["app"],
+    })
+
+    c.event("fixture.ticks", acidcat.catalog.Event {
+        description: "Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
+        audience: ["app", "mcp", "cli", "api", "cli-renamed", "cli-hidden", "cli-bare"],
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["count"])),
+            ("properties", j_obj([
+                ("count", j_obj([("type", j_str("integer")), ("minimum", j_int(0i64)), ("maximum", j_int(100i64))])),
+                ("gap", j_obj([("type", j_str("integer")), ("minimum", j_int(1i64)), ("maximum", j_int(100i64))])),
+                ("key", j_obj([("type", j_str("string")), ("x-mcp-header", j_str("Key"))])),
+            ])),
+        ])),
+        payload: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["n"])),
+            ("properties", j_obj([("n", j_obj([("type", j_str("integer"))]))])),
+        ])),
+    })
+
+    c.event("fixture.watch", acidcat.catalog.Event {
+        description: "Give an occurrence each time that fixture.signal gets the key. Never end. With a marker, write a file at that path when the subscription starts, and delete the file when it ends.",
+        audience: everywhere(),
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key"])),
+            ("properties", j_obj([
+                ("key", j_obj([("type", j_str("string"))])),
+                ("marker", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+        payload: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["key", "value"])),
+            ("properties", j_obj([
+                ("key", j_obj([("type", j_str("string"))])),
+                ("value", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+    })
+
+    acidcat.core.App.from_catalog(
+        c,
+        acidcat.core.AppBuildOptions {
+            finish_after_cancel: ["fixture.finish"],
+        },
+    )
+}
+
+pub fn build_finishing_app() -> Result<acidcat.core.App, str> {
+    let c = acidcat.catalog.Catalog.new(.None, .None)
+    c.target("cli", acidcat.catalog.Target { surfaces: ["cli"], options: .None })
+    c.capability("fixture.serve", acidcat.catalog.Capability {
+        description: "Write a file at the marker path, and serve until the call is cancelled. Then write a file at the marker path with .closed after it, and return closed. With stuck, never end.",
+        audience: ["cli"],
+        input: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["marker"])),
+            ("properties", j_obj([
+                ("marker", j_obj([("type", j_str("string"))])),
+                ("stuck", j_obj([("type", j_str("boolean"))])),
+            ])),
+        ])),
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["closed"])),
+            ("properties", j_obj([("closed", j_obj([("type", j_str("boolean"))]))])),
+        ])),
+    })
+    acidcat.core.App.from_catalog(
+        c,
+        acidcat.core.AppBuildOptions {
+            finish_after_cancel: ["fixture.serve"],
+        },
+    )
+}

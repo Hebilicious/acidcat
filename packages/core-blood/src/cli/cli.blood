@@ -1,0 +1,2774 @@
+namespace acidcat.core
+
+pub shareable service CliIo {
+    fn stdout_line(text: str)
+    fn stderr_line(text: str)
+    fn write_stdout(text: str)
+    fn read_stdin() -> Result<Vec<u8>, str>
+}
+
+pub layer SystemCliIo: CliIo needs { std.sys.Stdio } {
+    fn stdout_line(text: str) {
+        let line = "${text}\n"
+        let bytes = std.bytes.of_str(line)
+        let _ = try {
+            let _ = std.sys.Stdio.write_out_or_broken_pipe(bytes.view_of())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+    }
+
+    fn stderr_line(text: str) {
+        let line = "${text}\n"
+        let bytes = std.bytes.of_str(line)
+        let _ = try {
+            std.sys.Stdio.write_err_bytes_no_sigpipe(bytes.view_of())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+    }
+
+    fn write_stdout(text: str) {
+        if text.len() == 0u64 { return }
+        let bytes = std.bytes.of_str(text)
+        let _ = try {
+            let _ = std.sys.Stdio.write_out_or_broken_pipe(bytes.view_of())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+    }
+
+    fn read_stdin() -> Result<Vec<u8>, str> {
+        let buf = std.bytes.Bytes.new()
+        loop {
+            let n_res: Result<u64, str> = try {
+                .Ok(std.sys.Stdio.read_in(mut buf)?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            match n_res {
+                .Ok(n) => if n == 0u64 { break },
+                .Err(msg) => return .Err(msg),
+            }
+        }
+        .Ok(std.bytes.Bytes.into_vec(move buf))
+    }
+}
+
+pub struct CliOptions {
+    pub name: str,
+    pub version: str,
+    pub target: str = "cli",
+    pub description: str = "",
+    pub output: Option<CliOutput> = .None,
+    pub auto_form: Option<OutputForm> = .None,
+    pub color: Option<bool> = .None,
+    pub pretty: Option<bool> = .None,
+    pub interrupt_grace_ms: u64 = INTERRUPT_GRACE_MS,
+    pub backend_id: u64 = 0u64,
+}
+
+pub struct CliRunResult {
+    pub exit_code: i32,
+    pub startup_error: Option<str>,
+}
+
+priv linear struct SigRunItem {
+    watcher: std.sys.SignalWatcher,
+    cancel: CancelToken,
+    done: CancelToken,
+}
+
+pub fn run_cli_process(
+    app: App,
+    options: CliOptions,
+    args: Vec<str>,
+) -> i32 needs { AppBackend, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    provide { DefaultCliFormatter } {
+        run_cli_process_formatted(app, options, args)
+    }
+}
+
+pub fn run_cli_process_formatted(
+    app: App,
+    options: CliOptions,
+    args: Vec<str>,
+) -> i32 needs { AppBackend, CliFormatter, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    let is_tty = std.sys.Stdio.is_tty(1i32)
+    let env_map: Map<str, str> = Map.new()
+    for pair in std.sys.Env.vars() {
+        env_map.insert(pair.0.clone(), pair.1.clone())
+    }
+    let resolved_opts = CliOptions {
+        name: options.name.clone(),
+        version: options.version.clone(),
+        target: options.target.clone(),
+        description: options.description.clone(),
+        output: options.output.clone(),
+        auto_form: match options.auto_form {
+            .Some(f) => .Some(f),
+            .None => .Some(output_form_from_env(is_tty, env_map)),
+        },
+        color: match options.color {
+            .Some(c) => .Some(c),
+            .None => .Some(output_color_from_env(is_tty, env_map)),
+        },
+        pretty: match options.pretty {
+            .Some(p) => .Some(p),
+            .None => .Some(is_tty),
+        },
+        interrupt_grace_ms: if options.interrupt_grace_ms == 0u64 { INTERRUPT_GRACE_MS } else { options.interrupt_grace_ms },
+        backend_id: options.backend_id,
+    }
+
+    let cancel = CancelToken.new()
+    let done = CancelToken.new()
+    let grace = resolved_opts.interrupt_grace_ms
+
+    let watcher_opt: Option<std.sys.SignalWatcher> = try {
+        .Some(std.sys.Signals.open([std.sys.Signal.Int])?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+
+    let exit_code: i32 = match move watcher_opt {
+        .Some(watcher) => {
+            let sig_ch: std.sync.Channel<SigRunItem> = std.sync.Channel.new(1u64)
+            match sig_ch.try_send(SigRunItem { watcher: move watcher, cancel: cancel.share(), done: done.share() }) {
+                .Ok(_) => {},
+                .Err(.Full { item }) | .Err(.Closed { item }) => {
+                    let SigRunItem { watcher: w, cancel: c_e, done: d_e } = move item
+                    c_e.release()
+                    d_e.release()
+                    let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+                },
+            }
+            let (code, w_back) = scope {
+                let sig_task = fork {
+                    let w_opt: Option<std.sys.SignalWatcher> = match sig_ch.try_recv() {
+                        .Ok(item) => {
+                            let SigRunItem { watcher: w, cancel: c_for_sig, done: d_for_sig } = move item
+                            let w_out = monitor_sigint(move w, c_for_sig, d_for_sig, grace)
+                            c_for_sig.release()
+                            d_for_sig.release()
+                            .Some(w_out)
+                        },
+                        .Err(_) => .None,
+                    }
+                    w_opt
+                }
+                let run_res = provide { SystemCliIo } {
+                    run_cli_formatted(app, resolved_opts, args, cancel)
+                }
+                done.cancel()
+                let returned_watcher = std.tasks.Task.join_ok<Option<std.sys.SignalWatcher>>(move sig_task)
+                let final_code = match run_res.startup_error {
+                    .Some(problem) => {
+                        provide { SystemCliIo } { CliIo.stderr_line(problem) }
+                        EXIT_INTERNAL
+                    },
+                    .None => run_res.exit_code,
+                }
+                (final_code, returned_watcher)
+            }
+            std.sync.Channel.close_drain<SigRunItem>(move sig_ch) { move item =>
+                let SigRunItem { watcher: w, cancel: c_u, done: d_u } = move item
+                c_u.release()
+                d_u.release()
+                let _ = try {
+                    std.sys.Signals.close(move w)?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+            }
+            if move w_back is .Some(w) {
+                let _ = try {
+                    std.sys.Signals.close(move w)?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+            }
+            code
+        },
+        .None => {
+            let run_res = provide { SystemCliIo } {
+                run_cli_formatted(app, resolved_opts, args, cancel)
+            }
+            match run_res.startup_error {
+                .Some(problem) => {
+                    provide { SystemCliIo } { CliIo.stderr_line(problem) }
+                    EXIT_INTERNAL
+                },
+                .None => run_res.exit_code,
+            }
+        },
+    }
+
+    done.cancel()
+    cancel.release()
+    done.release()
+    exit_code
+}
+
+pub struct SplitFlag {
+    pub name: str,
+    pub inline_val: str,
+    pub has_inline: bool,
+    pub ok: bool,
+}
+
+pub fn split_flag(arg: str) -> SplitFlag {
+    if !arg.starts_with("--") {
+        return SplitFlag { name: "", inline_val: "", has_inline: false, ok: false }
+    }
+    let body = arg[2..arg.len()].clone()
+    let eq_pos: Option<u64> = try { .Some(body.find("=")?) } catch { std.NotFound { .. } => .None }
+    match eq_pos {
+        .Some(pos) => SplitFlag {
+            name: body[0..pos].clone(),
+            inline_val: body[(pos + 1u64)..body.len()].clone(),
+            has_inline: true,
+            ok: true,
+        },
+        .None => SplitFlag {
+            name: body,
+            inline_val: "",
+            has_inline: false,
+            ok: true,
+        },
+    }
+}
+
+pub fn string_enum_of(schema: std.json.Value) -> Option<Vec<str>> {
+    let .Some(raw) = json_get(schema, "enum") else { return .None }
+    let .Some(list) = json_as_string_vec(raw) else { return .None }
+    if list.len() == 0u64 { return .None }
+    .Some(list)
+}
+
+pub fn repeated_items_of(property: std.json.Value, defs: Map<str, std.json.Value>) -> Option<std.json.Value> {
+    if !(json_get_str(property, "type") is .Some("array")) {
+        return .None
+    }
+    let .Some(raw_items) = json_get(property, "items") else { return .None }
+    if !raw_items.is_object() { return .None }
+    let items = resolve_schema(raw_items, defs)
+    let is_enum = string_enum_of(items) is .Some(_)
+    let kind = json_get_str(items, "type") ?? ""
+    if is_enum || kind == "integer" || kind == "number" || kind == "string" {
+        return .Some(items)
+    }
+    .None
+}
+
+priv fn flag_value_placeholder(property: std.json.Value) -> str {
+    if string_enum_of(property) is .Some(vals) {
+        return std.text.join(vals, "|")
+    }
+    if is_attachment_schema(property) {
+        return "file"
+    }
+    let kind = json_get_str(property, "type") ?? ""
+    if kind == "integer" || kind == "number" || kind == "string" {
+        return kind
+    }
+    "json"
+}
+
+priv fn slice_starts_with(s: Vec<str>, prefix: Vec<str>) -> bool {
+    if prefix.len() > s.len() { return false }
+    for i in 0..prefix.len() {
+        if s.get_view(i) is .Some(sv) {
+            if prefix.get_view(i) is .Some(pv) {
+                if sv != pv { return false }
+            }
+        }
+    }
+    true
+}
+
+priv struct CommandEntry {
+    id: str,
+    path: Vec<str>,
+}
+
+priv struct Printer {
+    preferences: std.json.Value,
+    choice: ViewChoice,
+    form: OutputForm,
+    catalog: std.json.Value,
+    ui: CliUi,
+    pretty: bool,
+    formats: CliFormats,
+}
+
+priv fn Printer.json(p: Printer, v: std.json.Value) -> str {
+    if p.pretty {
+        json_encode_pretty(v)
+    } else {
+        json_encode_compact(v)
+    }
+}
+
+priv fn Printer.output_kind(p: Printer, id: str) -> OutputKind {
+    let types = defs_map(p.catalog)
+    let caps = json_get(p.catalog, "capabilities") ?? json_object([])
+    let cap_entry = json_get(caps, id) ?? json_object([])
+    let out_schema = json_get(cap_entry, "output")
+    output_kind_of(out_schema, types)
+}
+
+priv fn Printer.call_failure(p: Printer, cf: CallFailure) -> i32 needs { CliIo } {
+    match p.form {
+        .Human => {
+            let err_word = p.ui.error("error")
+            let k = cf.kind.as_str()
+            CliIo.stderr_line("${err_word} (${k}): ${cf.message}")
+        },
+        .Json => {
+            CliIo.stderr_line(json_encode_compact(cf.to_json()))
+        },
+    }
+    cf.kind.cli_exit_code()
+}
+
+priv fn Printer.outcome(p: Printer, id: str, outcome: Outcome) -> i32 needs { CliIo, CliFormatter } {
+    let caps = json_get(p.catalog, "capabilities") ?? json_object([])
+    let entry = json_get(caps, id) ?? json_object([])
+    if json_get(entry, "views") is .Some(views) {
+        if views.is_object() {
+            let order: Vec<str> = match json_get(p.preferences, id) {
+                .Some(ov) => json_as_string_vec(ov) ?? [],
+                .None => [],
+            }
+            let projecting = p.choice.name is .Some(_) || (!p.choice.json && order.len() > 0u64)
+            match outcome {
+                .Failure { error } => if projecting {
+                    CliIo.stderr_line(p.json(error))
+                    return EXIT_FAILURE
+                },
+                .Value { value, negative } => if p.choice.json || projecting {
+                    let value_code = verdict_cli_exit_code(negative)
+                    match project_view(p.choice, views, order, value) {
+                        .Err(cf) => return p.call_failure(cf),
+                        .Ok(proj) => {
+                            if proj.media_type == "application/json" {
+                                CliIo.stdout_line(p.json(proj.value))
+                            } else if proj.value is .Str { value: text } {
+                                CliIo.write_stdout(text)
+                            } else {
+                                return p.call_failure(CallFailure.new(
+                                    CallFailureKind.Internal,
+                                    "The selected view is not text.",
+                                ))
+                            }
+                            return value_code
+                        },
+                    }
+                },
+                .CallFailure { .. } => {},
+            }
+        }
+    }
+    let w = written_of(outcome, p.output_kind(id))
+    match outcome {
+        .Value { value, negative } => {
+            let value_code = verdict_cli_exit_code(negative)
+            if w == Written.Nothing {
+                return value_code
+            }
+            if w == Written.Document {
+                if value is .Str { value: text } {
+                    CliIo.write_stdout(text)
+                    return value_code
+                }
+            }
+            match p.form {
+                .Human => {
+                    if !(value is .Null) {
+                        let text = p.formats.render(FormattedKind.Value, id, value, p.ui)
+                        if text.len() > 0u64 {
+                            CliIo.stdout_line(text)
+                        }
+                    }
+                },
+                .Json => CliIo.stdout_line(p.json(value)),
+            }
+            value_code
+        },
+        .Failure { error } => {
+            match p.form {
+                .Human => {
+                    let text = p.formats.render(FormattedKind.Failure, id, error, p.ui)
+                    if text.len() > 0u64 {
+                        CliIo.stdout_line(text)
+                    }
+                },
+                .Json => CliIo.stdout_line(p.json(error)),
+            }
+            EXIT_FAILURE
+        },
+        .CallFailure { failure } => p.call_failure(failure),
+    }
+}
+
+priv fn Printer.occurrence(p: Printer, occ: Occurrence) needs { CliIo, CliFormatter } {
+    match p.form {
+        .Human => {
+            if occ.truncated {
+                CliIo.stdout_line("(some occurrences were lost)")
+            }
+            let text = p.formats.render(FormattedKind.Payload, occ.name, occ.data, p.ui)
+            if text.len() > 0u64 {
+                CliIo.stdout_line(text)
+            }
+        },
+        .Json => {
+            CliIo.stdout_line(json_encode_compact(occ.to_json()))
+        },
+    }
+}
+
+pub fn run_cli(
+    app: App,
+    options: CliOptions,
+    args: Vec<str>,
+    cancel: CancelToken,
+) -> CliRunResult needs { AppBackend, CliIo, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    provide { DefaultCliFormatter } {
+        run_cli_formatted(app, options, args, cancel)
+    }
+}
+
+pub fn run_cli_formatted(
+    app: App,
+    options: CliOptions,
+    args: Vec<str>,
+    cancel: CancelToken,
+) -> CliRunResult needs { AppBackend, CliIo, CliFormatter, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let target = if options.target.len() == 0u64 { "cli" } else { options.target }
+    let full_catalog = app.catalog()
+    let catalog = app.target_catalog(target)
+    let session = Session.open(app, target, SessionOptions { backend_id: options.backend_id })
+    let res = run_cli_with_session(session, full_catalog, catalog, options, args, cancel)
+    session.close()
+    session.release()
+    res
+}
+
+priv fn run_cli_with_session(
+    session: Session,
+    full_catalog: std.json.Value,
+    catalog: std.json.Value,
+    options: CliOptions,
+    args: Vec<str>,
+    cancel: CancelToken,
+) -> CliRunResult needs { AppBackend, CliIo, CliFormatter, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let target = session.target()
+    let capabilities = json_get(catalog, "capabilities") ?? json_object([])
+    let capability_ids = session.capability_ids()
+    let event_ids = session.event_ids()
+    let types = defs_map(catalog)
+
+    let commands: Vec<CommandEntry> = Vec.with_capacity(capability_ids.len())
+    let paths: Vec<Vec<str>> = Vec.with_capacity(capability_ids.len())
+    for id in capability_ids {
+        let p = id.split(".")
+        commands.push(CommandEntry { id: id.clone(), path: p.clone() })
+        paths.push(move p)
+    }
+
+    for cmd in commands {
+        for other in commands {
+            if other.path.len() > cmd.path.len() && slice_starts_with(other.path, cmd.path) {
+                let err = fill_template(CLI_MSG_SHARED_PREFIX, [
+                    ("command", std.text.join(cmd.path, " ")),
+                    ("longer", std.text.join(other.path, " ")),
+                ])
+                return CliRunResult { exit_code: 0i32, startup_error: .Some(err) }
+            }
+        }
+    }
+
+    let flag_errors = check_cli_flags(full_catalog, target)
+    if flag_errors.len() > 0u64 {
+        return CliRunResult { exit_code: 0i32, startup_error: .Some(std.text.join(flag_errors, "\n")) }
+    }
+    let fc = flag_case_of(catalog, target)
+
+    let alias_res = check_aliases(catalog, target)
+    if alias_res.errors.len() > 0u64 {
+        return CliRunResult { exit_code: 0i32, startup_error: .Some(std.text.join(alias_res.errors, "\n")) }
+    }
+
+    let formats = match options.output {
+        .Some(out_cfg) => match out_cfg.formats {
+            .Some(f) => f.clone(),
+            .None => CliFormats.new(),
+        },
+        .None => CliFormats.new(),
+    }
+    let failure_tags: Vec<str> = []
+    for id in capability_ids {
+        if json_get(capabilities, id) is .Some(entry) {
+            if json_get(entry, "failures") is .Some(fails_obj) {
+                for tag in json_obj_sorted_keys(fails_obj) {
+                    if !failure_tags.contains(tag) {
+                        failure_tags.push(tag.clone())
+                    }
+                }
+            }
+        }
+    }
+    let format_errors = formats.problems(target, capability_ids, event_ids, failure_tags)
+    if format_errors.len() > 0u64 {
+        return CliRunResult { exit_code: 0i32, startup_error: .Some(std.text.join(format_errors, "\n")) }
+    }
+
+    if options.output is .Some(out_cfg) {
+        let out_errors = out_cfg.problems(taken_flags(catalog, target, alias_res.aliases, fc))
+        if out_errors.len() > 0u64 {
+            return CliRunResult { exit_code: 0i32, startup_error: .Some(std.text.join(out_errors, "\n")) }
+        }
+    }
+
+    let form = OutputForm.Json
+    let rest_args: Vec<str> = program_arguments(args)
+    let explicit_json = false
+    if options.output is .Some(out_cfg) {
+        let auto_form = options.auto_form ?? OutputForm.Json
+        let decided = out_cfg.decide_with(args, auto_form) { prefix =>
+            command_value_flags(prefix, catalog, target, commands, paths, alias_res, types, fc)
+        }
+        if decided.error is .Some(msg) {
+            CliIo.stderr_line(msg)
+            return CliRunResult { exit_code: decided.exit_code, startup_error: .None }
+        }
+        form = decided.form
+        rest_args = decided.rest
+        explicit_json = decided.explicit_json
+    }
+
+    let cli_opts = target_cli_options(catalog, target)
+    let p = Printer {
+        preferences: json_get(cli_opts, "preferredViews") ?? json_object([]),
+        choice: ViewChoice { name: .None, json: explicit_json },
+        form,
+        catalog: catalog.clone(),
+        ui: CliUi.new(options.color ?? false),
+        pretty: options.pretty ?? false,
+        formats,
+    }
+
+    match run_cli_dispatch(session, catalog, target, options, alias_res, commands, paths, capability_ids, event_ids, types, fc, rest_args, mut p, cancel) {
+        .Ok(code) => CliRunResult { exit_code: code, startup_error: .None },
+        .Err(u_err) => {
+            CliIo.stderr_line(u_err.message)
+            CliRunResult { exit_code: u_err.code, startup_error: .None }
+        },
+    }
+}
+
+priv fn command_value_flags(
+    prefix: Vec<str>,
+    catalog: std.json.Value,
+    target: str,
+    commands: Vec<CommandEntry>,
+    paths: Vec<Vec<str>>,
+    alias_res: AliasesResult,
+    types: Map<str, std.json.Value>,
+    fc: FlagCase,
+) -> Vec<str> {
+    if prefix.len() == 0u64 { return [] }
+    let first = match prefix.get_view(0u64) {
+        .Some(v) => v.to_owned(),
+        .None => return [],
+    }
+    if is_generic_cmd(first, alias_res.generic.call) || is_generic_cmd(first, alias_res.generic.list) {
+        return []
+    }
+    let capabilities = json_get(catalog, "capabilities") ?? json_object([])
+    let events = json_get(catalog, "events") ?? json_object([])
+    if is_generic_cmd(first, alias_res.generic.watch) {
+        if prefix.len() < 2u64 { return [] }
+        let ev_id = match prefix.get_view(1u64) {
+            .Some(v) => v.to_owned(),
+            .None => return [],
+        }
+        let ev = json_get(events, ev_id) ?? json_object([])
+        let sc = schema_of_entry(ev, types)
+        return value_flags_of(AliasKind.Event, sc, CliFlagConfig { flag_case: fc, flag_sets: Map.new() })
+    }
+    let best_idx: Option<u64> = .None
+    for i in 0..commands.len() {
+        if commands.get_view(i) is .Some(cmd) {
+            if cmd.path.len() <= prefix.len() && slice_starts_with(prefix, cmd.path.clone()) {
+                let replace = match best_idx {
+                    .None => true,
+                    .Some(bi) => match commands.get_view(bi) {
+                        .Some(prev) => cmd.path.len() > prev.path.len(),
+                        .None => true,
+                    },
+                }
+                if replace { best_idx = .Some(i) }
+            }
+        }
+    }
+    if best_idx is .Some(bi) {
+        if commands.get_view(bi) is .Some(cmd) {
+            let entry = json_get(capabilities, cmd.id) ?? json_object([])
+            let has_views = entry.get_view("views") is .Some(_)
+            let cfg = CliFlagConfig { flag_case: fc, flag_sets: flag_sets_of(catalog, target, cmd.id) }
+            return without_view_flags(value_flags_of(AliasKind.Capability, schema_of_entry(entry, types), cfg), has_views)
+        }
+    }
+    let matched_res = alias_of_args(prefix, alias_res.aliases, paths)
+    let matched_alias = matched_res.matched
+    if matched_alias is .None {
+        if alias_res.default_alias is .Some(def_a) {
+            if first.starts_with("--") && !cli_program_flags().contains(first) {
+                let is_flag_alias = for a in alias_res.aliases {
+                    if a.name == first { break true }
+                } else {
+                    false
+                }
+                if !is_flag_alias {
+                    matched_alias = .Some(def_a.clone())
+                }
+            }
+        }
+    }
+    if matched_alias is .Some(a) {
+        let has_views = if a.kind == AliasKind.Capability {
+            let entry = json_get(capabilities, a.id) ?? json_object([])
+            entry.get_view("views") is .Some(_)
+        } else {
+            false
+        }
+        let cfg = CliFlagConfig { flag_case: fc, flag_sets: alias_flag_sets(catalog, target, a) }
+        return without_view_flags(value_flags_of(a.kind, alias_input_schema(catalog, a), cfg), has_views)
+    }
+    []
+}
+
+priv fn without_view_flags(flags: Vec<str>, has_views: bool) -> Vec<str> {
+    if !has_views { return flags.clone() }
+    let out: Vec<str> = []
+    for f in flags {
+        if f != "--json" && f != "--view" {
+            out.push(f.clone())
+        }
+    }
+    out
+}
+
+priv fn is_generic_cmd(first: str, name: str) -> bool {
+    name.len() > 0u64 && first == name
+}
+
+priv fn schema_of_entry(entry: std.json.Value, types: Map<str, std.json.Value>) -> Option<std.json.Value> {
+    let .Some(raw_in) = json_get(entry, "input") else { return .None }
+    if !raw_in.is_object() { return .None }
+    .Some(cli_input_schema(raw_in, types))
+}
+
+priv fn run_cli_dispatch(
+    session: Session,
+    catalog: std.json.Value,
+    target: str,
+    options: CliOptions,
+    alias_res: AliasesResult,
+    commands: Vec<CommandEntry>,
+    paths: Vec<Vec<str>>,
+    capability_ids: Vec<str>,
+    event_ids: Vec<str>,
+    types: Map<str, std.json.Value>,
+    fc: FlagCase,
+    rest_args: Vec<str>,
+    mut p: Printer,
+    cancel: CancelToken,
+) -> Result<i32, UsageError> needs { AppBackend, CliIo, CliFormatter, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let capabilities = json_get(catalog, "capabilities") ?? json_object([])
+    let events = json_get(catalog, "events") ?? json_object([])
+    let effective_args = args_with_default_alias(rest_args, alias_res.default_alias, alias_res.aliases)
+
+    let first_is_help = if effective_args.len() == 0u64 {
+        true
+    } else {
+        match effective_args.get_view(0u64) {
+            .Some("--help") | .Some("-h") => true,
+            .Some(_) | .None => false,
+        }
+    }
+    if first_is_help {
+        let desc = if options.description.len() > 0u64 {
+            options.description.clone()
+        } else {
+            let ad = session.app_description()
+            if ad.len() > 0u64 { ad } else { options.name.clone() }
+        }
+        let lines: Vec<str> = [
+            desc,
+            "",
+            "Usage: ${options.name} <command> [flags]",
+            "",
+            "Commands:",
+        ]
+        for cmd in commands {
+            let joined = std.text.join(cmd.path, " ")
+            lines.push("  ${joined}")
+        }
+        let gen_lines = alias_res.generic.help_lines(event_ids.len() > 0u64)
+        if gen_lines.len() > 0u64 {
+            lines.push("")
+            lines.push("Generic commands:")
+            for gl in gen_lines { lines.push(gl.clone()) }
+        }
+        if alias_res.aliases.len() > 0u64 {
+            lines.push("")
+            lines.push("Aliases:")
+            let prefix = "${options.name} "
+            for a in alias_res.aliases {
+                let syn = alias_synopsis(options.name, a, alias_input_schema(catalog, a), CliFlagConfig { flag_case: fc, flag_sets: alias_flag_sets(catalog, target, a) })
+                let trimmed = if syn.starts_with(prefix) { syn[prefix.len()..syn.len()].clone() } else { syn }
+                lines.push("  ${trimmed}")
+            }
+        }
+        if options.output is .Some(out_cfg) {
+            let out_lines = out_cfg.help_lines()
+            if out_lines.len() > 0u64 {
+                lines.push("")
+                lines.push("Output:")
+                for ol in out_lines { lines.push("  ${ol}") }
+            }
+        }
+        CliIo.stdout_line(std.text.join(lines, "\n"))
+        return .Ok(EXIT_VALUE)
+    }
+
+    let first = match effective_args.get_view(0u64) {
+        .Some(v) => v.to_owned(),
+        .None => return .Ok(EXIT_VALUE),
+    }
+    if first == "--version" || first == "-v" {
+        CliIo.stdout_line(options.version)
+        return .Ok(EXIT_VALUE)
+    }
+
+    if is_generic_cmd(first, alias_res.generic.list) {
+        let avail_list = match session.capabilities(cancel) {
+            .Ok(list) => list,
+            .Err(cf) => return .Ok(p.call_failure(cf)),
+        }
+        if cancel.is_cancelled() {
+            return .Ok(p.call_failure(CallFailure.cancelled()))
+        }
+        let entries: Vec<std.json.Value> = Vec.with_capacity(capability_ids.len() + event_ids.len())
+        let cap_rows: Vec<(str, str)> = []
+        let ev_rows: Vec<(str, str)> = []
+        for id in capability_ids {
+            let avail = availability_of_list(avail_list, id)
+            let entry = json_get(capabilities, id) ?? json_object([])
+            let desc = json_get_str(entry, "description") ?? ""
+            let desc_row = if !avail.available { "${desc} (unavailable: ${avail.reason})" } else { desc.clone() }
+            cap_rows.push((id.replace(".", " "), desc_row))
+            let usage = capability_usage(
+                options.name,
+                id,
+                schema_of_entry(entry, types),
+                CliFlagConfig { flag_case: fc, flag_sets: flag_sets_of(catalog, target, id) },
+                alias_res.invocation(AliasKind.Capability, id),
+            )
+            let item: Vec<(str, std.json.Value)> = [
+                ("kind", json_str("capability")),
+                ("id", json_str(id)),
+                ("description", json_get(entry, "description") ?? json_str("")),
+                ("available", json_bool(avail.available)),
+                ("usage", json_str(usage)),
+            ]
+            if !avail.available {
+                item.push(("reason", json_str(avail.reason)))
+            }
+            let okind = p.output_kind(id)
+            if okind.kind == OutputKindTag.Document {
+                item.push(("mediaType", json_str(okind.media_type)))
+            }
+            if json_get(entry, "views") is .Some(views) {
+                item.push(("views", views))
+            }
+            if json_get(p.preferences, id) is .Some(order) {
+                item.push(("preferredViews", order))
+            }
+            let usages = alias_usages_for(options.name, catalog, target, alias_res.aliases, AliasKind.Capability, id, fc)
+            if usages.len() > 0u64 {
+                item.push(("aliases", json_strings(usages)))
+            }
+            entries.push(json_object(move item))
+        }
+        for id in event_ids {
+            let ev = json_get(events, id) ?? json_object([])
+            let desc = json_get_str(ev, "description") ?? ""
+            ev_rows.push((alias_res.invocation(AliasKind.Event, id), desc))
+            let usages = alias_usages_for(options.name, catalog, target, alias_res.aliases, AliasKind.Event, id, fc)
+            let usage = if alias_res.generic.watch.len() > 0u64 {
+                event_usage(options.name, alias_res.generic.watch, id, schema_of_entry(ev, types), fc)
+            } else if usages.len() > 0u64 {
+                match usages.get_view(0u64) {
+                    .Some(u) => u.to_owned(),
+                    .None => id.clone(),
+                }
+            } else {
+                id.clone()
+            }
+            let item: Vec<(str, std.json.Value)> = [
+                ("kind", json_str("event")),
+                ("id", json_str(id)),
+                ("description", json_get(ev, "description") ?? json_str("")),
+                ("usage", json_str(usage)),
+            ]
+            if usages.len() > 0u64 {
+                item.push(("aliases", json_strings(usages)))
+            }
+            entries.push(json_object(move item))
+        }
+        match p.form {
+            .Human => CliIo.stdout_line(human_list(cap_rows, ev_rows)),
+            .Json => CliIo.stdout_line(p.json(json_array(move entries))),
+        }
+        return .Ok(EXIT_VALUE)
+    }
+
+    if is_generic_cmd(first, alias_res.generic.call) {
+        if effective_args.len() < 2u64 {
+            return .Err(UsageError.new("Give the id of a capability.", EXIT_INVALID_INPUT))
+        }
+        let id = match effective_args.get_view(1u64) {
+            .Some(v) => v.to_owned(),
+            .None => return .Err(UsageError.new("Give the id of a capability.", EXIT_INVALID_INPUT)),
+        }
+        if !capability_ids.contains(id) {
+            return .Ok(p.call_failure(CallFailure.new(
+                CallFailureKind.UnknownCapability,
+                "There is no capability ${id}.",
+            )))
+        }
+        let entry = json_get(capabilities, id) ?? json_object([])
+        let tail = slice_vec_str(effective_args, 2u64)
+        let view_res = match parse_view_args(entry, tail, [], p.choice) {
+            .Ok(r) => r,
+            .Err(cf) => return .Ok(p.call_failure(cf)),
+        }
+        p.choice = view_res.choice
+        if p.choice.json { p.form = OutputForm.Json }
+        let given_arg: Option<str> = if view_res.rest.len() > 0u64 {
+            match view_res.rest.get_view(0u64) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+        } else {
+            .None
+        }
+        let text = match read_json_text(given_arg) {
+            .Ok(t) => t,
+            .Err(e) => return .Err(e),
+        }
+        let input = match json_parse(text) {
+            .Some(v) => v,
+            .None => {
+                let cf = if cancel.is_cancelled() {
+                    CallFailure.cancelled()
+                } else {
+                    invalid_json_failure(session, cancel, id)
+                }
+                return .Ok(p.call_failure(cf))
+            },
+        }
+        let outcome = invoke_pages(session, cancel, catalog, id, input)
+        return .Ok(p.outcome(id, outcome))
+    }
+
+    if is_generic_cmd(first, alias_res.generic.watch) {
+        let tail = slice_vec_str(effective_args, 1u64)
+        return run_watch(session, p, catalog, types, options.name, first, tail, fc, cancel)
+    }
+
+    let alias_match_res = alias_of_args(effective_args, alias_res.aliases, paths)
+    if alias_match_res.unknown_cmd.len() > 0u64 {
+        let joined = std.text.join(alias_match_res.unknown_cmd, " ")
+        return .Err(UsageError.new("There is no command ${joined}.", EXIT_UNKNOWN_CAPABILITY))
+    }
+    if alias_match_res.matched is .Some(a) {
+        let rest = slice_vec_str(effective_args, alias_match_res.words)
+        if a.kind == AliasKind.Capability && !is_help_args(rest) {
+            let entry = json_get(capabilities, a.id) ?? json_object([])
+            let has_views = entry.get_view("views") is .Some(_)
+            let a_cfg = CliFlagConfig { flag_case: fc, flag_sets: alias_flag_sets(catalog, target, a) }
+            let vf = without_view_flags(value_flags_of(AliasKind.Capability, alias_input_schema(catalog, a), a_cfg), has_views)
+            let view_res = match parse_view_args(entry, rest, vf, p.choice) {
+                .Ok(r) => r,
+                .Err(cf) => return .Ok(p.call_failure(cf)),
+            }
+            p.choice = view_res.choice
+            if p.choice.json { p.form = OutputForm.Json }
+            rest = view_res.rest
+        }
+        return run_alias(session, p, catalog, target, a, options.name, rest, fc, cancel)
+    }
+
+    let matched_idx: Option<u64> = .None
+    for i in 0..commands.len() {
+        if commands.get_view(i) is .Some(cmd) {
+            if cmd.path.len() <= effective_args.len() && slice_starts_with(effective_args, cmd.path.clone()) {
+                let replace = match matched_idx {
+                    .None => true,
+                    .Some(mi) => match commands.get_view(mi) {
+                        .Some(prev) => cmd.path.len() > prev.path.len(),
+                        .None => true,
+                    },
+                }
+                if replace { matched_idx = .Some(i) }
+            }
+        }
+    }
+    let .Some(mi) = matched_idx else {
+        let len = effective_args.len()
+        while len >= 1u64 {
+            let prefix = slice_vec_str_end(effective_args, 0u64, len)
+            let rest = slice_vec_str(effective_args, len)
+            let list_text = command_list(prefix, commands, options.name, catalog, target, alias_res, types, fc)
+            if list_text.len() > 0u64 {
+                if is_help_args(rest) {
+                    CliIo.stdout_line(list_text)
+                    return .Ok(EXIT_VALUE)
+                }
+                return .Err(UsageError.new(list_text, EXIT_UNKNOWN_CAPABILITY))
+            }
+            len = len - 1u64
+        }
+        let words: Vec<str> = []
+        for a in effective_args {
+            if !a.starts_with("-") {
+                words.push(a.clone())
+            }
+        }
+        let joined = std.text.join(words, " ")
+        return .Err(UsageError.new("There is no command ${joined}.", EXIT_UNKNOWN_CAPABILITY))
+    }
+
+    let .Some(matched_view) = commands.get_view(mi) else {
+        return .Err(UsageError.new("There is no command.", EXIT_UNKNOWN_CAPABILITY))
+    }
+    let matched = matched_view.to_owned()
+    let entry = json_get(capabilities, matched.id) ?? json_object([])
+    let cap_schema = schema_of_entry(entry, types)
+    let schema = cap_schema ?? json_object([("type", json_str("object"))])
+    let cap_flags = CliFlagConfig { flag_case: fc, flag_sets: flag_sets_of(catalog, target, matched.id) }
+    let flags = slice_vec_str(effective_args, matched.path.len())
+    if is_help_args(flags) {
+        let syn = capability_synopsis(options.name, matched.id, cap_schema, cap_flags, alias_res.invocation(AliasKind.Capability, matched.id))
+        let desc = json_get_str(entry, "description") ?? ""
+        CliIo.stdout_line(help_text(syn, desc, cap_schema, false, [], cap_flags))
+        return .Ok(EXIT_VALUE)
+    }
+    let has_views = entry.get_view("views") is .Some(_)
+    let vf = without_view_flags(value_flags_of(AliasKind.Capability, .Some(schema.clone()), cap_flags), has_views)
+    let view_res = match parse_view_args(entry, flags, vf, p.choice) {
+        .Ok(r) => r,
+        .Err(cf) => return .Ok(p.call_failure(cf)),
+    }
+    p.choice = view_res.choice
+    if p.choice.json { p.form = OutputForm.Json }
+    let norm_flags = match normalize_flag_args(view_res.rest, .Some(schema.clone()), false, cap_flags) {
+        .Ok(nf) => nf,
+        .Err(e) => return .Err(e),
+    }
+    let input_obj = match parse_flags_with_session(norm_flags, schema, cap_flags, session, matched.id) {
+        .Ok(obj) => obj,
+        .Err(e) => return .Err(e),
+    }
+    let outcome = invoke_pages(session, cancel, catalog, matched.id, input_obj)
+    .Ok(p.outcome(matched.id, outcome))
+}
+
+priv fn slice_vec_str(items: Vec<str>, start: u64) -> Vec<str> {
+    if start >= items.len() { return [] }
+    let out: Vec<str> = Vec.with_capacity(items.len() - start)
+    for i in start..items.len() {
+        if items.get_view(i) is .Some(v) {
+            out.push(v.to_owned())
+        }
+    }
+    out
+}
+
+priv fn slice_vec_str_end(items: Vec<str>, start: u64, end: u64) -> Vec<str> {
+    let clamped_end = std.num.min<u64>(end, items.len())
+    if start >= clamped_end { return [] }
+    let out: Vec<str> = Vec.with_capacity(clamped_end - start)
+    for i in start..clamped_end {
+        if items.get_view(i) is .Some(v) {
+            out.push(v.to_owned())
+        }
+    }
+    out
+}
+
+priv fn invoke_pages(
+    session: Session,
+    cancel: CancelToken,
+    catalog: std.json.Value,
+    id: str,
+    input: std.json.Value,
+) -> Outcome needs { AppBackend } {
+    let types = defs_map(catalog)
+    let caps = json_get(catalog, "capabilities") ?? json_object([])
+    let entry = json_get(caps, id) ?? json_object([])
+    let in_schema = json_get(entry, "input")
+    let out_schema = json_get(entry, "output")
+    let .Some(pg) = pages_of(in_schema, out_schema, types) else {
+        return session.invoke(cancel, id, input)
+    }
+    let request = first_page(pg, input)
+    let gathered: Vec<std.json.Value> = []
+    let negative = false
+    loop {
+        let out = session.invoke(cancel, id, request)
+        match out {
+            .Value { value, negative: neg } => {
+                if neg { negative = true }
+                let step = after_page(pg, input, gathered, value)
+                if step.done {
+                    return Outcome.Value { value: step.last, negative }
+                }
+                request = step.next_input
+                gathered = step.gathered
+            },
+            .Failure { .. } | .CallFailure { .. } => return out,
+        }
+    }
+}
+
+priv fn read_standard_input_text() -> Result<str, UsageError> needs { CliIo } {
+    let data = match CliIo.read_stdin() {
+        .Ok(b) => b,
+        .Err(_) => return .Err(UsageError.new(CLI_MSG_STANDARD_INPUT_NOT_TEXT, EXIT_INVALID_INPUT)),
+    }
+    try {
+        .Ok(std.text.from_utf8(data)?)
+    } catch {
+        std.Malformed { .. } => .Err(UsageError.new(CLI_MSG_STANDARD_INPUT_NOT_TEXT, EXIT_INVALID_INPUT)),
+    }
+}
+
+priv fn read_json_text(given: Option<str>) -> Result<str, UsageError> needs { CliIo } {
+    match given {
+        .None => .Ok("{}"),
+        .Some(s) => if s == FROM_STANDARD_INPUT {
+            read_standard_input_text()
+        } else {
+            .Ok(s.clone())
+        },
+    }
+}
+
+priv fn availability_of_list(served: Vec<CapabilityAvailability>, id: str) -> Availability {
+    for item in served {
+        if item.id == id {
+            return item.availability.clone()
+        }
+    }
+    Availability.unavailable(MISSING_CAPABILITY_MESSAGE)
+}
+
+priv fn invalid_json_failure(session: Session, cancel: CancelToken, id: str) -> CallFailure needs { AppBackend } {
+    match session.capabilities(cancel) {
+        .Err(cf) => cf,
+        .Ok(served) => {
+            let avail = availability_of_list(served, id)
+            if !avail.available {
+                CallFailure.new(CallFailureKind.Unavailable, avail.reason)
+            } else {
+                CallFailure.new(CallFailureKind.InvalidInput, "The input is not JSON.")
+            }
+        },
+    }
+}
+
+priv fn run_alias(
+    session: Session,
+    p: Printer,
+    catalog: std.json.Value,
+    target: str,
+    alias: AliasEntry,
+    program: str,
+    args: Vec<str>,
+    fc: FlagCase,
+    cancel: CancelToken,
+) -> Result<i32, UsageError> needs { AppBackend, CliIo, CliFormatter, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let entries = json_get(catalog, alias.kind.catalog_member()) ?? json_object([])
+    let entry = json_get(entries, alias.id) ?? json_object([])
+    let schema_opt = alias_input_schema(catalog, alias)
+    let cfg = CliFlagConfig { flag_case: fc, flag_sets: alias_flag_sets(catalog, target, alias) }
+    if is_help_args(args) {
+        let syn = alias_synopsis(program, alias, schema_opt, cfg)
+        let desc = json_get_str(entry, "description") ?? ""
+        CliIo.stdout_line(help_text(syn, desc, schema_opt, alias.kind == AliasKind.Event, alias.arguments, cfg))
+        return .Ok(EXIT_VALUE)
+    }
+    let schema = schema_opt ?? no_flags_schema()
+    let is_event = alias.kind == AliasKind.Event
+    let spelling_args = match normalize_flag_args(args, .Some(schema.clone()), is_event, cfg) {
+        .Ok(a) => a,
+        .Err(e) => return .Err(e),
+    }
+    let norm_args = match flags_and_values(alias.kind, alias.arguments, schema, cfg, spelling_args) {
+        .Ok(a) => a,
+        .Err(e) => return .Err(e),
+    }
+    let res = if is_event {
+        match parse_resume_flags(norm_args) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    } else {
+        ResumeParsed { flags: norm_args, cursor: .None, max_age_ms: .None }
+    }
+
+    let input: std.json.Value = if schema.get_view("properties") is .Some(_) {
+        let cap_id = if is_event { "" } else { alias.id.clone() }
+        let parsed = match parse_flags_with_session(res.flags, schema, cfg, session, cap_id) {
+            .Ok(obj) => obj,
+            .Err(e) => return .Err(e),
+        }
+        match alias.fixed_input {
+            .Some(fixed) => json_obj_merge(fixed, parsed),
+            .None => parsed,
+        }
+    } else {
+        if res.flags.len() > 1u64 {
+            let extra = match res.flags.get_view(1u64) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+            return .Err(UsageError.new("Unexpected argument ${extra}.", EXIT_INVALID_INPUT))
+        }
+        let first_arg: Option<str> = if res.flags.len() == 1u64 {
+            match res.flags.get_view(0u64) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+        } else {
+            .None
+        }
+        let text = match read_json_text(first_arg) {
+            .Ok(t) => t,
+            .Err(e) => return .Err(e),
+        }
+        match json_parse(text) {
+            .Some(v) => v,
+            .None => {
+                let cf = if is_event {
+                    CallFailure.new(CallFailureKind.InvalidInput, "The input is not JSON.")
+                } else if cancel.is_cancelled() {
+                    CallFailure.cancelled()
+                } else {
+                    invalid_json_failure(session, cancel, alias.id)
+                }
+                return .Ok(p.call_failure(cf))
+            },
+        }
+    }
+
+    if alias.kind == AliasKind.Capability {
+        let outcome = invoke_pages(session, cancel, catalog, alias.id, input)
+        return .Ok(p.outcome(alias.id, outcome))
+    }
+    .Ok(follow_event(session, p, alias.id, input, res.cursor, res.max_age_ms, cancel))
+}
+
+priv fn run_watch(
+    session: Session,
+    p: Printer,
+    catalog: std.json.Value,
+    types: Map<str, std.json.Value>,
+    program: str,
+    watch: str,
+    args: Vec<str>,
+    fc: FlagCase,
+    cancel: CancelToken,
+) -> Result<i32, UsageError> needs { AppBackend, CliIo, CliFormatter, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    if args.len() == 0u64 {
+        return .Err(UsageError.new("Give the id of an event.", EXIT_INVALID_INPUT))
+    }
+    let id = match args.get_view(0u64) {
+        .Some(v) => v.to_owned(),
+        .None => return .Err(UsageError.new("Give the id of an event.", EXIT_INVALID_INPUT)),
+    }
+    let rest = slice_vec_str(args, 1u64)
+    let events = json_get(catalog, "events") ?? json_object([])
+    let .Some(ev) = json_get(events, id) else {
+        return .Ok(follow_event(session, p, id, json_object([]), .None, .None, cancel))
+    }
+    let usage_schema = schema_of_entry(ev, types)
+    let schema = usage_schema ?? cli_input_schema(json_object([("type", json_str("object"))]), types)
+    let cfg = CliFlagConfig { flag_case: fc, flag_sets: Map.new() }
+    if is_help_args(rest) {
+        let syn = event_synopsis(program, watch, id, usage_schema, fc)
+        let desc = json_get_str(ev, "description") ?? ""
+        CliIo.stdout_line(help_text(syn, desc, usage_schema, true, [], cfg))
+        return .Ok(EXIT_VALUE)
+    }
+    let spelling_args = match normalize_flag_args(rest, .Some(schema.clone()), true, cfg) {
+        .Ok(a) => a,
+        .Err(e) => return .Err(e),
+    }
+    let norm = match flags_and_values(AliasKind.Event, [], schema, cfg, spelling_args) {
+        .Ok(a) => a,
+        .Err(e) => return .Err(e),
+    }
+    let res = match parse_resume_flags(norm) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let input: std.json.Value = if schema.get_view("properties") is .Some(_) {
+        match parse_flags_with_session(res.flags, schema, cfg, session, "") {
+            .Ok(obj) => obj,
+            .Err(e) => return .Err(e),
+        }
+    } else {
+        if res.flags.len() > 1u64 {
+            let extra = match res.flags.get_view(1u64) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+            return .Err(UsageError.new("Unexpected argument ${extra}.", EXIT_INVALID_INPUT))
+        }
+        let first_arg: Option<str> = if res.flags.len() == 1u64 {
+            match res.flags.get_view(0u64) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+        } else {
+            .None
+        }
+        let text = match read_json_text(first_arg) {
+            .Ok(t) => t,
+            .Err(e) => return .Err(e),
+        }
+        match json_parse(text) {
+            .Some(v) => v,
+            .None => {
+                return .Ok(p.call_failure(CallFailure.new(CallFailureKind.InvalidInput, "The input is not JSON.")))
+            },
+        }
+    }
+    .Ok(follow_event(session, p, id, input, res.cursor, res.max_age_ms, cancel))
+}
+
+priv linear struct SubRunItem {
+    session: Session,
+    runner: SubscriptionRunner,
+}
+
+priv fn follow_event(
+    session: Session,
+    p: Printer,
+    id: str,
+    input: std.json.Value,
+    cursor: Option<str>,
+    max_age_ms: Option<f64>,
+    cancel: CancelToken,
+) -> i32 needs { AppBackend, CliIo, CliFormatter, std.tasks.Tasks } {
+    let sub_res = session.subscribe(cancel, id, input, SubscribeOptions { cursor: cursor.clone(), max_age_ms })
+    let opened = match move sub_res {
+        .Ok(s) => s,
+        .Err(cf) => {
+            if cancel.is_cancelled() {
+                return EXIT_CANCELLED
+            }
+            return p.call_failure(cf)
+        },
+    }
+    let OpenedSubscription { occurrences, runner } = move opened
+    let exit_code: i32 = match move runner {
+        .Some(r) => {
+            let run_ch: std.sync.Channel<SubRunItem> = std.sync.Channel.new(1u64)
+            match run_ch.try_send(SubRunItem { session: session.share(), runner: move r }) {
+                .Ok(_) => {},
+                .Err(.Full { item }) | .Err(.Closed { item }) => {
+                    let SubRunItem { session: s_e, runner: r_e } = move item
+                    r_e.release()
+                    s_e.release()
+                },
+            }
+            let code = scope {
+                let prod_task = fork {
+                    if run_ch.try_recv() is .Ok(item) {
+                        let SubRunItem { session: sess_for_run, runner: runner_in } = move item
+                        sess_for_run.run_subscription(move runner_in)
+                        sess_for_run.release()
+                    }
+                }
+                let c = drain_occurrences_cli(occurrences, p, cancel)
+                occurrences.cancel()
+                std.tasks.Task.join_ok<()>(move prod_task)
+                c
+            }
+            std.sync.Channel.close_drain<SubRunItem>(move run_ch) { move unused =>
+                let SubRunItem { session: s_u, runner: r_u } = move unused
+                r_u.release()
+                s_u.release()
+            }
+            code
+        },
+        .None => {
+            let code = drain_occurrences_cli(occurrences, p, cancel)
+            occurrences.cancel()
+            code
+        },
+    }
+    occurrences.release()
+    exit_code
+}
+
+priv fn drain_occurrences_cli(occurrences: Occurrences, p: Printer, cancel: CancelToken) -> i32 needs { CliIo, CliFormatter } {
+    loop {
+        match occurrences.next(cancel) {
+            .Value { occurrence } => p.occurrence(occurrence),
+            .Error { failure } => {
+                let _ = p.call_failure(failure)
+                return EXIT_INTERNAL
+            },
+            .Done => {
+                if cancel.is_cancelled() {
+                    return EXIT_CANCELLED
+                }
+                return EXIT_VALUE
+            },
+        }
+    }
+}
+
+priv struct ResumeParsed {
+    flags: Vec<str>,
+    cursor: Option<str>,
+    max_age_ms: Option<f64>,
+}
+
+priv fn parse_resume_flags(args: Vec<str>) -> Result<ResumeParsed, UsageError> {
+    let flags: Vec<str> = []
+    let cursor: Option<str> = .None
+    let max_age_ms: Option<f64> = .None
+    let words = resume_flag_words()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let arg = match args.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => break,
+        }
+        let sp = split_flag(arg)
+        if !sp.ok || !words.contains(sp.name) {
+            flags.push(arg)
+            i = i + 1u64
+            continue
+        }
+        let text = if sp.has_inline {
+            sp.inline_val
+        } else if i + 1u64 < args.len() {
+            i = i + 1u64
+            match args.get_view(i) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+        } else {
+            return .Err(UsageError.new("The flag --${sp.name} needs a value.", EXIT_INVALID_INPUT))
+        }
+        if sp.name == "cursor" {
+            cursor = .Some(text)
+        } else {
+            let all_digits = text.len() > 0u64
+            for j in 0..text.len() {
+                let b = text.byte(j)
+                if b < 48u8 || b > 57u8 { all_digits = false; break }
+            }
+            let parsed_u64: Option<u64> = if all_digits {
+                try { .Some(std.num.parse_u64(text)?) } catch {
+                    std.Malformed { .. } | std.Overflow { .. } => .None,
+                }
+            } else {
+                .None
+            }
+            let .Some(val) = parsed_u64 else {
+                return .Err(UsageError.new("The flag --max-age-ms must be a whole number of milliseconds.", EXIT_INVALID_INPUT))
+            }
+            if val > 9007199254740991u64 {
+                return .Err(UsageError.new("The flag --max-age-ms must be a whole number of milliseconds.", EXIT_INVALID_INPUT))
+            }
+            max_age_ms = .Some(val.to_f64())
+        }
+        i = i + 1u64
+    }
+    .Ok(ResumeParsed { flags, cursor, max_age_ms })
+}
+
+priv fn taken_flags(catalog: std.json.Value, target: str, aliases: Vec<AliasEntry>, fc: FlagCase) -> Vec<FlagOwner> {
+    let taken: Vec<FlagOwner> = []
+    for rf in cli_reserved_flags() {
+        add_taken_flag(mut taken, rf.0, rf.1)
+    }
+    for a in aliases {
+        if a.name.starts_with("--") {
+            add_taken_flag(mut taken, a.name, "the flag alias ${a.name}")
+        }
+    }
+    let types = defs_map(catalog)
+    let caps = json_get(catalog, "capabilities") ?? json_object([])
+    for id in json_obj_sorted_keys(caps) {
+        let entry = json_get(caps, id) ?? json_object([])
+        if json_get(entry, "input") is .Some(raw_in) {
+            if raw_in.is_object() {
+                let schema = cli_input_schema(raw_in, types)
+                let cfg = CliFlagConfig { flag_case: fc, flag_sets: flag_sets_of(catalog, target, id) }
+                for flag in input_flag_names(schema, cfg) {
+                    add_taken_flag(mut taken, "--${flag}", "a flag of the capability ${id}")
+                }
+            }
+        }
+    }
+    let evs = json_get(catalog, "events") ?? json_object([])
+    for id in json_obj_sorted_keys(evs) {
+        let entry = json_get(evs, id) ?? json_object([])
+        if json_get(entry, "input") is .Some(raw_in) {
+            if raw_in.is_object() {
+                let schema = cli_input_schema(raw_in, types)
+                let cfg = CliFlagConfig { flag_case: fc, flag_sets: Map.new() }
+                for flag in input_flag_names(schema, cfg) {
+                    add_taken_flag(mut taken, "--${flag}", "a flag of the event ${id}")
+                }
+            }
+        }
+    }
+    taken
+}
+
+priv fn add_taken_flag(mut taken: Vec<FlagOwner>, name: str, desc: str) {
+    for existing in taken {
+        if existing.name == name { return }
+    }
+    taken.push(FlagOwner { name: name.clone(), description: desc.clone() })
+}
+
+priv struct SpellingInfo {
+    canonical: str,
+    takes_value: bool,
+    repeated: bool,
+}
+
+priv fn normalize_flag_args(
+    args: Vec<str>,
+    schema_opt: Option<std.json.Value>,
+    is_event: bool,
+    cfg: CliFlagConfig,
+) -> Result<Vec<str>, UsageError> {
+    if cfg.flag_case != FlagCase.Any {
+        return .Ok(args.clone())
+    }
+    let .Some(schema) = schema_opt else { return .Ok(args.clone()) }
+    let .Some(props) = json_get(schema, "properties") else { return .Ok(args.clone()) }
+    if !props.is_object() { return .Ok(args.clone()) }
+    let defs = defs_map(schema)
+    let resolved_sets = resolve_cli_flag_sets(schema, cfg)
+    let fs_props = flag_set_prop_set(resolved_sets)
+    let has_filter_fields = !fs_props.contains(WHERE_FLAG) && (input_filter_fields(schema) is .Some(_))
+
+    let by_spelling: Map<str, SpellingInfo> = Map.new()
+    let value_flags: Set<str> = Set.new()
+    if is_event {
+        for rf in cli_resume_flags() {
+            let _ = value_flags.insert(rf.clone())
+        }
+    }
+    for prop in json_obj_sorted_keys(props) {
+        if fs_props.contains(prop) { continue }
+        let declared = json_get(props, prop) ?? json_object([])
+        let resolved = resolve_schema(declared, defs)
+        let takes_value = !(json_get_str(resolved, "type") is .Some("boolean"))
+        let is_rep_items = repeated_items_of(resolved, defs) is .Some(_)
+        let repeated = is_rep_items || (prop == WHERE_FLAG && has_filter_fields)
+        let canonical = cli_flag_name(prop, cfg.flag_case)
+        for sp in cli_flag_spellings(prop, cfg.flag_case) {
+            by_spelling.insert(sp.clone(), SpellingInfo { canonical: canonical.clone(), takes_value, repeated })
+            if takes_value {
+                let _ = value_flags.insert("--${sp}")
+            }
+        }
+    }
+    for fs in resolved_sets {
+        for child in fs.children {
+            let takes_value = !(json_get_str(child.resolved, "type") is .Some("boolean"))
+            let repeated = repeated_items_of(child.resolved, defs) is .Some(_)
+            for sp in cli_flag_spellings(child.flag_name, cfg.flag_case) {
+                by_spelling.insert(sp.clone(), SpellingInfo { canonical: child.flag_name.clone(), takes_value, repeated })
+                if takes_value {
+                    let _ = value_flags.insert("--${sp}")
+                }
+            }
+        }
+    }
+
+    let seen: Map<str, str> = Map.new()
+    let out: Vec<str> = Vec.with_capacity(args.len())
+    let consume_next = false
+    for arg in args {
+        if consume_next {
+            out.push(arg.clone())
+            consume_next = false
+            continue
+        }
+        if arg == "--" || !arg.starts_with("--") {
+            out.push(arg.clone())
+            continue
+        }
+        let sp = split_flag(arg)
+        let .Some(info_view) = by_spelling.get_view(sp.name) else {
+            out.push(arg.clone())
+            if !sp.has_inline && value_flags.contains(arg) {
+                consume_next = true
+            }
+            continue
+        }
+        let info = info_view.to_owned()
+        if !info.repeated {
+            let conflict_first: Option<str> = match seen.get_view(info.canonical) {
+                .Some(first_used) => if first_used != sp.name { .Some(first_used.to_owned()) } else { .None },
+                .None => .None,
+            }
+            if conflict_first is .Some(first_str) {
+                return .Err(UsageError.new(
+                    fill_template(CLI_MSG_DUPLICATE_FLAG_SPELLING, [
+                        ("flag", info.canonical.clone()),
+                        ("first", first_str),
+                        ("second", sp.name),
+                    ]),
+                    EXIT_INVALID_INPUT,
+                ))
+            }
+            seen.insert(info.canonical.clone(), sp.name.clone())
+        }
+        if sp.has_inline {
+            out.push("--${info.canonical}=${sp.inline_val}")
+        } else {
+            out.push("--${info.canonical}")
+            if info.takes_value {
+                consume_next = true
+            }
+        }
+    }
+    .Ok(out)
+}
+
+priv struct CliFlagEntry {
+    token: str,
+    required: bool,
+    description: str,
+    default_value: Option<std.json.Value>,
+}
+
+priv fn cli_flag_description(declared: std.json.Value, resolved: std.json.Value) -> str {
+    let d1 = json_get_str(declared, "description") ?? ""
+    if d1.len() > 0u64 { return d1 }
+    json_get_str(resolved, "description") ?? ""
+}
+
+priv fn build_cli_flag_entry(
+    name: str,
+    flag_name: str,
+    declared: std.json.Value,
+    defs: Map<str, std.json.Value>,
+    is_req: bool,
+    allow_filter: bool,
+) -> CliFlagEntry {
+    let prop = resolve_schema(declared, defs)
+    let is_filter = allow_filter && name == WHERE_FLAG && (filter_fields_of(declared, defs) is .Some(_))
+    let flag = if is_filter {
+        "--${flag_name} <filter>..."
+    } else if repeated_items_of(prop, defs) is .Some(items) {
+        let ph = if is_cli_attachment_schema(items, defs) { "file" } else { flag_value_placeholder(items) }
+        "--${flag_name} <${ph}>..."
+    } else if json_get_str(prop, "type") is .Some("boolean") {
+        "--${flag_name}"
+    } else if standard_input_of(declared, defs) == StandardInputKind.Document {
+        "--${flag_name} <document>"
+    } else if is_cli_attachment_schema(declared, defs) {
+        "--${flag_name} <file>"
+    } else {
+        let ph = flag_value_placeholder(prop)
+        "--${flag_name} <${ph}>"
+    }
+    let token = if is_req { flag } else { "[${flag}]" }
+    let def_val: Option<std.json.Value> = match json_get(declared, "default") {
+        .Some(v) => .Some(v),
+        .None => json_get(prop, "default"),
+    }
+    CliFlagEntry {
+        token,
+        required: is_req,
+        description: cli_flag_description(declared, prop),
+        default_value: def_val,
+    }
+}
+
+priv struct SortableFlagEntry {
+    flag_name: str,
+    sort_key: str,
+    entry: CliFlagEntry,
+}
+
+priv fn cli_flag_entries(input_opt: Option<std.json.Value>, is_event: bool, cfg: CliFlagConfig) -> Vec<CliFlagEntry> {
+    let sortable: Vec<SortableFlagEntry> = []
+    if input_opt is .Some(input) {
+        if json_get(input, "properties") is .Some(props) {
+            if props.is_object() {
+                let defs = defs_map(input)
+                let required = required_set_of(input)
+                let resolved_sets = resolve_cli_flag_sets(input, cfg)
+                let fs_props = flag_set_prop_set(resolved_sets)
+                for prop in json_obj_sorted_keys(props) {
+                    if fs_props.contains(prop) { continue }
+                    let flag_name = cli_flag_name(prop, cfg.flag_case)
+                    let declared = json_get(props, prop) ?? json_object([])
+                    sortable.push(SortableFlagEntry {
+                        flag_name: flag_name.clone(),
+                        sort_key: prop.clone(),
+                        entry: build_cli_flag_entry(prop, flag_name, declared, defs, required.contains(prop), true),
+                    })
+                }
+                for fs in resolved_sets {
+                    for child in fs.children {
+                        sortable.push(SortableFlagEntry {
+                            flag_name: child.flag_name.clone(),
+                            sort_key: "${fs.property}.${child.property}",
+                            entry: build_cli_flag_entry(child.property, child.flag_name, child.declared, defs, fs.required && child.required, false),
+                        })
+                    }
+                }
+            }
+        }
+    }
+    sortable.sort_by { a, b =>
+        compare_flag_order(
+            FlagOrderKey { required: a.entry.required, flag_name: a.flag_name.clone(), sort_key: a.sort_key.clone() },
+            FlagOrderKey { required: b.entry.required, flag_name: b.flag_name.clone(), sort_key: b.sort_key.clone() },
+        )
+    }
+    let entries: Vec<CliFlagEntry> = Vec.with_capacity(sortable.len() + 2u64)
+    for item in sortable {
+        entries.push(item.entry.clone())
+    }
+    if is_event {
+        for item in cli_resume_flag_descriptions() {
+            let vtype = if item.0 == "max-age-ms" { "integer" } else { "string" }
+            entries.push(CliFlagEntry {
+                token: "[--${item.0} <${vtype}>]",
+                required: false,
+                description: item.1.clone(),
+                default_value: .None,
+            })
+        }
+    }
+    entries
+}
+
+priv fn cli_flags_tokens(input: std.json.Value, cfg: CliFlagConfig) -> Vec<str> {
+    let entries = cli_flag_entries(.Some(input.clone()), false, cfg)
+    let out: Vec<str> = Vec.with_capacity(entries.len())
+    for e in entries { out.push(e.token.clone()) }
+    out
+}
+
+priv fn is_help_args(args: Vec<str>) -> bool {
+    for a in args {
+        if a == "--help" || a == "-h" { return true }
+    }
+    false
+}
+
+priv fn canonical_default(v: std.json.Value) -> str {
+    try { acidcat.catalog.canonical_json(v)? } catch {
+        acidcat.catalog.CatalogError { .. } => v.encode(),
+    }
+}
+
+priv fn format_help_section(header: str, entries: Vec<CliFlagEntry>) -> str {
+    let lines: Vec<str> = [header.clone()]
+    for e in entries {
+        lines.push("  ${e.token}")
+        let has_desc = e.description.len() > 0u64
+        match e.default_value {
+            .Some(dv) => {
+                let cd = canonical_default(dv)
+                if has_desc {
+                    lines.push("      ${e.description} (default: ${cd})")
+                } else {
+                    lines.push("      Default: ${cd}")
+                }
+            },
+            .None => if has_desc {
+                lines.push("      ${e.description}")
+            },
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn help_text(
+    synopsis: str,
+    desc: str,
+    input_opt: Option<std.json.Value>,
+    is_event: bool,
+    positional: Vec<str>,
+    cfg: CliFlagConfig,
+) -> str {
+    let flag_schema: Option<std.json.Value> = match input_opt {
+        .Some(inp) => if inp.get_view("properties") is .Some(_) {
+            .Some(without_properties(inp, positional))
+        } else {
+            .None
+        },
+        .None => .None,
+    }
+    let arg_entries = positional_entries(input_opt, positional, cfg.flag_case)
+    let resolved_sets: Vec<ResolvedCliFlagSet> = match flag_schema {
+        .Some(fs) => resolve_cli_flag_sets(fs, cfg),
+        .None => [],
+    }
+    let fs_props: Vec<str> = Vec.with_capacity(resolved_sets.len())
+    for fs in resolved_sets { fs_props.push(fs.property.clone()) }
+    let top_only_schema: Option<std.json.Value> = match flag_schema {
+        .Some(fs) => .Some(without_properties(fs, fs_props)),
+        .None => .None,
+    }
+    let entries = cli_flag_entries(top_only_schema, is_event, cfg.without_flag_sets())
+    let sections: Vec<str> = ["Usage: ${synopsis}", desc.clone()]
+    if arg_entries.len() > 0u64 {
+        sections.push(format_help_section("Arguments:", arg_entries))
+    }
+    if entries.len() > 0u64 {
+        sections.push(format_help_section("Flags:", entries))
+    }
+    let defs: Map<str, std.json.Value> = match flag_schema {
+        .Some(fs) => defs_map(fs),
+        .None => Map.new(),
+    }
+    for fs in resolved_sets {
+        let req_flags: Vec<str> = []
+        let child_entries: Vec<CliFlagEntry> = Vec.with_capacity(fs.children.len())
+        for child in fs.children {
+            if child.required {
+                req_flags.push("--${child.flag_name}")
+            }
+            child_entries.push(build_cli_flag_entry(child.property, child.flag_name, child.declared, defs, fs.required && child.required, false))
+        }
+        let heading = if !fs.required && req_flags.len() > 0u64 {
+            let joined = std.text.join(req_flags, ", ")
+            "${fs.label} (requires ${joined} when set):"
+        } else {
+            "${fs.label}:"
+        }
+        sections.push(format_help_section(heading, child_entries))
+    }
+    if top_only_schema is .Some(ts) {
+        if filter_list(ts) is .Some(fl) {
+            sections.push(fl)
+        }
+    }
+    std.text.join(sections, "\n\n")
+}
+
+priv fn capability_synopsis(
+    program: str,
+    id: str,
+    input_opt: Option<std.json.Value>,
+    cfg: CliFlagConfig,
+    json_command: str,
+) -> str {
+    if input_opt is .Some(inp) {
+        if inp.get_view("properties") is .None {
+            return "${program} ${json_command} '<json>'"
+        }
+    }
+    let words: Vec<str> = [program.clone()]
+    for seg in id.split(".") { words.push(seg.clone()) }
+    let has_optional = false
+    for e in cli_flag_entries(input_opt, false, cfg) {
+        if e.required {
+            words.push(e.token.clone())
+        } else {
+            has_optional = true
+        }
+    }
+    if has_optional { words.push("[flags]") }
+    std.text.join(words, " ")
+}
+
+priv fn event_synopsis(
+    program: str,
+    watch: str,
+    id: str,
+    input_opt: Option<std.json.Value>,
+    fc: FlagCase,
+) -> str {
+    let resume = "[--cursor <string>] [--max-age-ms <integer>]"
+    if input_opt is .Some(inp) {
+        if inp.get_view("properties") is .None {
+            return "${program} ${watch} ${id} '<json>' ${resume}"
+        }
+    }
+    let words: Vec<str> = [program.clone(), watch.clone(), id.clone()]
+    for e in cli_flag_entries(input_opt, true, CliFlagConfig { flag_case: fc, flag_sets: Map.new() }) {
+        if e.required {
+            words.push(e.token.clone())
+        }
+    }
+    words.push("[flags]")
+    std.text.join(words, " ")
+}
+
+priv fn command_list(
+    prefix: Vec<str>,
+    commands: Vec<CommandEntry>,
+    program: str,
+    catalog: std.json.Value,
+    target: str,
+    alias_res: AliasesResult,
+    types: Map<str, std.json.Value>,
+    fc: FlagCase,
+) -> str {
+    if prefix.len() == 0u64 { return "" }
+    let caps = json_get(catalog, "capabilities") ?? json_object([])
+    let lines: Vec<str> = []
+    for cmd in commands {
+        if cmd.path.len() > prefix.len() && slice_starts_with(cmd.path, prefix) {
+            let entry = json_get(caps, cmd.id) ?? json_object([])
+            let u = capability_usage(
+                program,
+                cmd.id,
+                schema_of_entry(entry, types),
+                CliFlagConfig { flag_case: fc, flag_sets: flag_sets_of(catalog, target, cmd.id) },
+                alias_res.invocation(AliasKind.Capability, cmd.id),
+            )
+            lines.push("  ${u}")
+        }
+    }
+    if lines.len() == 0u64 { return "" }
+    let out: Vec<str> = ["Commands:"]
+    for l in lines { out.push(l.clone()) }
+    std.text.join(out, "\n")
+}
+
+priv fn capability_usage(
+    program: str,
+    id: str,
+    input_opt: Option<std.json.Value>,
+    cfg: CliFlagConfig,
+    json_command: str,
+) -> str {
+    if input_opt is .Some(inp) {
+        if inp.get_view("properties") is .None {
+            return "${program} ${json_command} '<json>'"
+        }
+    }
+    let words: Vec<str> = [program.clone()]
+    for seg in id.split(".") { words.push(seg.clone()) }
+    if input_opt is .Some(inp) {
+        for tok in cli_flags_tokens(inp, cfg) { words.push(tok.clone()) }
+    }
+    std.text.join(words, " ")
+}
+
+priv fn event_usage(
+    program: str,
+    watch: str,
+    id: str,
+    input_opt: Option<std.json.Value>,
+    fc: FlagCase,
+) -> str {
+    let resume = "[--cursor <string>] [--max-age-ms <integer>]"
+    if input_opt is .Some(inp) {
+        if inp.get_view("properties") is .None {
+            return "${program} ${watch} ${id} '<json>' ${resume}"
+        }
+    }
+    let words: Vec<str> = [program.clone(), watch.clone(), id.clone()]
+    if input_opt is .Some(inp) {
+        for tok in cli_flags_tokens(inp, CliFlagConfig { flag_case: fc, flag_sets: Map.new() }) {
+            words.push(tok.clone())
+        }
+    }
+    words.push(resume)
+    std.text.join(words, " ")
+}
+
+pub fn alias_input_schema(catalog: std.json.Value, alias: AliasEntry) -> Option<std.json.Value> {
+    let entries = json_get(catalog, alias.kind.catalog_member()) ?? json_object([])
+    let .Some(entry) = json_get(entries, alias.id) else { return .None }
+    let .Some(raw_in) = json_get(entry, "input") else { return .None }
+    if !raw_in.is_object() { return .None }
+    let schema = cli_input_schema(raw_in, defs_map(catalog))
+    match alias.fixed_input {
+        .Some(fixed) => .Some(without_properties(schema, json_obj_sorted_keys(fixed))),
+        .None => .Some(schema),
+    }
+}
+
+pub fn alias_flag_names(catalog: std.json.Value, target: str, alias: AliasEntry, fc: FlagCase) -> Vec<str> {
+    let out: Vec<str> = []
+    if alias_input_schema(catalog, alias) is .Some(inp) {
+        let cfg = CliFlagConfig { flag_case: fc, flag_sets: alias_flag_sets(catalog, target, alias) }
+        for f in input_flag_names(inp, cfg) { out.push(f.clone()) }
+    }
+    if alias.kind == AliasKind.Event {
+        for w in resume_flag_words() { out.push(w.clone()) }
+    }
+    out
+}
+
+priv fn args_with_default_alias(
+    args: Vec<str>,
+    default_alias: Option<AliasEntry>,
+    aliases: Vec<AliasEntry>,
+) -> Vec<str> {
+    let .Some(def_a) = default_alias else { return args.clone() }
+    if args.len() == 0u64 {
+        return def_a.name.split(" ")
+    }
+    let head = match args.get_view(0u64) {
+        .Some(v) => v.to_owned(),
+        .None => "",
+    }
+    let flag_of_program = cli_program_flags().contains(head)
+    if !flag_of_program {
+        for a in aliases {
+            if a.name == head { flag_of_program = true; break }
+        }
+    }
+    if head.starts_with("--") && !flag_of_program {
+        let out = def_a.name.split(" ")
+        for a in args { out.push(a.clone()) }
+        return out
+    }
+    args.clone()
+}
+
+priv struct AliasMatchResult {
+    matched: Option<AliasEntry>,
+    words: u64,
+    unknown_cmd: Vec<str>,
+}
+
+priv fn alias_of_args(args: Vec<str>, aliases: Vec<AliasEntry>, paths: Vec<Vec<str>>) -> AliasMatchResult {
+    let none_res = AliasMatchResult { matched: .None, words: 0u64, unknown_cmd: [] }
+    for p in paths {
+        if p.len() <= args.len() && slice_starts_with(args, p) {
+            return none_res
+        }
+    }
+    if args.len() == 0u64 { return none_res }
+    let first = match args.get_view(0u64) {
+        .Some(v) => v.to_owned(),
+        .None => return none_res,
+    }
+    let two_words: Option<AliasEntry> = .None
+    if args.len() >= 2u64 {
+        let second = match args.get_view(1u64) {
+            .Some(v) => v.to_owned(),
+            .None => "",
+        }
+        let name = "${first} ${second}"
+        for a in aliases {
+            if a.name == name {
+                two_words = .Some(a.clone())
+                break
+            }
+        }
+    }
+    let matched: Option<AliasEntry> = match two_words {
+        .Some(tw) => .Some(tw.clone()),
+        .None => {
+            let found: Option<AliasEntry> = .None
+            for a in aliases {
+                if a.name == first {
+                    found = .Some(a.clone())
+                    break
+                }
+            }
+            found
+        },
+    }
+    let .Some(m) = matched else { return none_res }
+    let words = m.name.split(" ")
+    let under: Vec<Vec<str>> = []
+    for p in paths {
+        if p.len() > words.len() && slice_starts_with(p, words) {
+            under.push(p.clone())
+        }
+    }
+    let has_next = args.len() > words.len()
+    let next = if has_next {
+        match args.get_view(words.len()) {
+            .Some(v) => v.to_owned(),
+            .None => "",
+        }
+    } else {
+        ""
+    }
+    for p in under {
+        if has_next {
+            if p.get_view(words.len()) is .Some(seg) {
+                if seg == next {
+                    return none_res
+                }
+            }
+        }
+    }
+    let is_prefix = under.len() > 0u64
+    let is_group = false
+    if two_words is .None && m.arguments.len() == 0u64 {
+        let gp = "${first} "
+        for other in aliases {
+            if other.name.starts_with(gp) {
+                is_group = true
+                break
+            }
+        }
+    }
+    if has_next && (is_prefix || is_group) && is_word(next) {
+        let unk = words.clone()
+        unk.push(next)
+        return AliasMatchResult { matched: .None, words: 0u64, unknown_cmd: unk }
+    }
+    AliasMatchResult { matched: .Some(m), words: words.len(), unknown_cmd: [] }
+}
+
+priv fn no_flags_schema() -> std.json.Value {
+    json_object([
+        ("type", json_str("object")),
+        ("properties", json_object([])),
+    ])
+}
+
+priv fn alias_usage(program: str, alias: AliasEntry, input_opt: Option<std.json.Value>, cfg: CliFlagConfig) -> str {
+    let words: Vec<str> = [program.clone(), alias.name.clone()]
+    if input_opt is .Some(inp) {
+        if inp.get_view("properties") is .None {
+            words.push("'<json>'")
+        } else {
+            for pu in positional_usage(inp, alias.arguments, cfg.flag_case) { words.push(pu.clone()) }
+            for fl in cli_flags_tokens(without_properties(inp, alias.arguments), cfg) { words.push(fl.clone()) }
+        }
+    }
+    if alias.kind == AliasKind.Event {
+        words.push("[--cursor <string>] [--max-age-ms <integer>]")
+    }
+    std.text.join(words, " ")
+}
+
+priv fn alias_usages_for(
+    program: str,
+    catalog: std.json.Value,
+    target: str,
+    aliases: Vec<AliasEntry>,
+    kind: AliasKind,
+    id: str,
+    fc: FlagCase,
+) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in aliases {
+        if a.kind == kind && a.id == id {
+            let cfg = CliFlagConfig { flag_case: fc, flag_sets: alias_flag_sets(catalog, target, a) }
+            out.push(alias_usage(program, a, alias_input_schema(catalog, a), cfg))
+        }
+    }
+    out
+}
+
+priv fn alias_synopsis(program: str, alias: AliasEntry, input_opt: Option<std.json.Value>, cfg: CliFlagConfig) -> str {
+    let words: Vec<str> = [program.clone(), alias.name.clone()]
+    if input_opt is .Some(inp) {
+        if inp.get_view("properties") is .None {
+            words.push("'<json>'")
+            if alias.kind == AliasKind.Event {
+                words.push("[--cursor <string>] [--max-age-ms <integer>]")
+            }
+            return std.text.join(words, " ")
+        }
+        for pu in positional_usage(inp, alias.arguments, cfg.flag_case) { words.push(pu.clone()) }
+    }
+    let flag_schema: Option<std.json.Value> = match input_opt {
+        .Some(inp) => .Some(without_properties(inp, alias.arguments)),
+        .None => .None,
+    }
+    let has_optional = false
+    for e in cli_flag_entries(flag_schema, alias.kind == AliasKind.Event, cfg) {
+        if e.required {
+            words.push(e.token.clone())
+        } else {
+            has_optional = true
+        }
+    }
+    if has_optional { words.push("[flags]") }
+    std.text.join(words, " ")
+}
+
+priv fn positional_entries(
+    input_opt: Option<std.json.Value>,
+    names: Vec<str>,
+    fc: FlagCase,
+) -> Vec<CliFlagEntry> {
+    if names.len() == 0u64 { return [] }
+    let .Some(input) = input_opt else { return [] }
+    if input.get_view("properties") is .None { return [] }
+    let props = json_get(input, "properties") ?? json_object([])
+    let defs = defs_map(input)
+    let reqs = required_set_of(input)
+    let entries: Vec<CliFlagEntry> = Vec.with_capacity(names.len())
+    for name in names {
+        let declared = json_get(props, name) ?? json_object([])
+        let prop = resolve_schema(declared, defs)
+        let rep_opt = repeated_items_of(prop, defs)
+        let is_repeated = rep_opt is .Some(_)
+        let target_schema = rep_opt ?? prop
+        let label = match string_enum_of(target_schema) {
+            .Some(vals) => std.text.join(vals, "|"),
+            .None => cli_flag_name(name, fc),
+        }
+        let part = if is_repeated { "<${label}>..." } else { "<${label}>" }
+        let is_req = reqs.contains(name)
+        let token = if is_req { part } else { "[${part}]" }
+        let def_val: Option<std.json.Value> = match json_get(declared, "default") {
+            .Some(v) => .Some(v),
+            .None => json_get(prop, "default"),
+        }
+        entries.push(CliFlagEntry {
+            token,
+            required: is_req,
+            description: cli_flag_description(declared, prop),
+            default_value: def_val,
+        })
+    }
+    entries
+}
+
+priv fn positional_usage(input: std.json.Value, names: Vec<str>, fc: FlagCase) -> Vec<str> {
+    let entries = positional_entries(.Some(input.clone()), names, fc)
+    let out: Vec<str> = Vec.with_capacity(entries.len())
+    for e in entries { out.push(e.token.clone()) }
+    out
+}
+
+priv fn positions_of(arguments: Vec<str>, input: std.json.Value, fc: FlagCase) -> Vec<Position> {
+    let props = json_get(input, "properties") ?? json_object([])
+    let defs = defs_map(input)
+    let out: Vec<Position> = Vec.with_capacity(arguments.len())
+    for name in arguments {
+        let declared = json_get(props, name) ?? json_object([])
+        let prop = resolve_schema(declared, defs)
+        let is_rep = repeated_items_of(prop, defs) is .Some(_)
+        out.push(Position { name: cli_flag_name(name, fc), repeated: is_rep })
+    }
+    out
+}
+
+priv fn value_flags_of(kind: AliasKind, input_opt: Option<std.json.Value>, cfg: CliFlagConfig) -> Vec<str> {
+    let out: Vec<str> = []
+    if input_opt is .Some(input) {
+        let props = json_get(input, "properties") ?? json_object([])
+        let defs = defs_map(input)
+        let resolved_sets = resolve_cli_flag_sets(input, cfg)
+        let fs_props = flag_set_prop_set(resolved_sets)
+        for name in json_obj_sorted_keys(props) {
+            if fs_props.contains(name) { continue }
+            let declared = json_get(props, name) ?? json_object([])
+            if !(json_get_str(resolve_schema(declared, defs), "type") is .Some("boolean")) {
+                for sp in cli_flag_spellings(name, cfg.flag_case) {
+                    out.push("--${sp}")
+                }
+            }
+        }
+        for fs in resolved_sets {
+            for child in fs.children {
+                if !(json_get_str(child.resolved, "type") is .Some("boolean")) {
+                    for sp in cli_flag_spellings(child.flag_name, cfg.flag_case) {
+                        out.push("--${sp}")
+                    }
+                }
+            }
+        }
+    }
+    if kind == AliasKind.Event {
+        for rf in cli_resume_flags() { out.push(rf.clone()) }
+    }
+    out
+}
+
+priv fn flags_and_values(
+    kind: AliasKind,
+    arguments: Vec<str>,
+    schema: std.json.Value,
+    cfg: CliFlagConfig,
+    args: Vec<str>,
+) -> Result<Vec<str>, UsageError> {
+    let reads_flags = match kind {
+        .Event => schema.get_view("properties") is .Some(_),
+        .Capability => arguments.len() > 0u64,
+    }
+    if !reads_flags {
+        return .Ok(args.clone())
+    }
+    let res = read_arguments(args, positions_of(arguments, schema, cfg.flag_case), value_flags_of(kind, .Some(schema.clone()), cfg))
+    if res.missing_value is .Some(missing) {
+        return .Err(UsageError.new("The flag ${missing} needs a value.", EXIT_INVALID_INPUT))
+    }
+    .Ok(res.args)
+}
+
+priv fn basename_of(path: str) -> str {
+    let last_sep: Option<u64> = .None
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47u8 || b == 92u8 {
+            last_sep = .Some(i)
+        }
+    }
+    match last_sep {
+        .Some(pos) => path[(pos + 1u64)..path.len()].clone(),
+        .None => path.clone(),
+    }
+}
+
+priv fn upload_cli_attachment(
+    session: Session,
+    capability_id: str,
+    spec: str,
+) -> Result<str, UsageError> needs { AppBackend, CliIo, std.sys.Fs, std.sys.Random } {
+    let name = ""
+    let media_type = ATTACHMENT_DEFAULT_MEDIA_TYPE
+    let data: Vec<u8> = []
+    if spec == FROM_STANDARD_INPUT {
+        let raw = match CliIo.read_stdin() {
+            .Ok(b) => b,
+            .Err(msg) => return .Err(UsageError.new("Failed to read standard input: ${msg}", EXIT_INVALID_INPUT)),
+        }
+        name = "stdin"
+        media_type = ATTACHMENT_DEFAULT_MEDIA_TYPE
+        data = raw
+    } else {
+        let st_res: Result<std.sys.Stat, str> = try {
+            .Ok(std.sys.Fs.stat(spec)?)
+        } catch {
+            err => .Err(std.text.show(err)),
+        }
+        let st = match st_res {
+            .Ok(s) => s,
+            .Err(_) => return .Err(UsageError.new("Attachment file not found: ${spec}.", EXIT_INVALID_INPUT)),
+        }
+        if st.kind != std.sys.FileKind.File {
+            return .Err(UsageError.new("Attachment path is not a file: ${spec}.", EXIT_INVALID_INPUT))
+        }
+        let read_res: Result<Vec<u8>, str> = try {
+            .Ok(std.sys.Fs.read(spec)?)
+        } catch {
+            err => .Err(std.text.show(err)),
+        }
+        let raw = match read_res {
+            .Ok(b) => b,
+            .Err(_) => return .Err(UsageError.new("Attachment file cannot be opened: ${spec}.", EXIT_INVALID_INPUT)),
+        }
+        name = sanitize_attachment_name(basename_of(spec))
+        media_type = media_type_for_extension(name)
+        data = raw
+    }
+
+    let put_input = AttachmentPutInput {
+        name,
+        media_type,
+        data,
+    }
+    let fwd_opt: Option<AttachmentStore> = if capability_id.len() > 0u64 {
+        session.forwarded_attachment_store(capability_id)
+    } else {
+        .None
+    }
+    match move fwd_opt {
+        .Some(fwd_store) => {
+            let att = session.attachments()
+            let owner = att.owner()
+            att.release()
+            let meta_res = fwd_store.put(StorePutOptions { owner, retained: false }, put_input)
+            fwd_store.release()
+            match meta_res {
+                .Ok(meta) => .Ok(meta.handle),
+                .Err(e) => .Err(UsageError.new(e.message, EXIT_INVALID_INPUT)),
+            }
+        },
+        .None => {
+            let att = session.attachments()
+            let meta_res = att.put(put_input)
+            att.release()
+            match meta_res {
+                .Ok(meta) => .Ok(meta.handle),
+                .Err(e) => .Err(UsageError.new(e.message, EXIT_INVALID_INPUT)),
+            }
+        },
+    }
+}
+
+priv struct FlagTarget {
+    flag_set: str,
+    name: str,
+    declared: std.json.Value,
+    resolved: std.json.Value,
+}
+
+priv struct StdinProp {
+    flag_set: str,
+    name: str,
+    flag_name: str,
+    prop: std.json.Value,
+}
+
+priv struct PendingAttachment {
+    name: str,
+    repeated: bool,
+    spec: str,
+    specs: Vec<str>,
+}
+
+priv struct RepeatedGroup {
+    flag_set: str,
+    name: str,
+    flag_name: str,
+    items: std.json.Value,
+    values: Vec<str>,
+}
+
+priv struct ParsedFlagsCore {
+    input_map: Map<str, std.json.Value>,
+    pending_atts: Vec<PendingAttachment>,
+}
+
+pub fn parse_flags_pure(
+    args: Vec<str>,
+    schema: std.json.Value,
+    cfg: CliFlagConfig,
+) -> Result<std.json.Value, UsageError> needs { CliIo } {
+    match parse_flags_core(args, schema, cfg, false) {
+        .Ok(parsed) => .Ok(json_map_to_obj(parsed.input_map)),
+        .Err(e) => .Err(e),
+    }
+}
+
+priv fn parse_flags_with_session(
+    args: Vec<str>,
+    schema: std.json.Value,
+    cfg: CliFlagConfig,
+    session: Session,
+    capability_id: str,
+) -> Result<std.json.Value, UsageError> needs { AppBackend, CliIo, std.sys.Fs, std.sys.Random } {
+    let parsed = match parse_flags_core(args, schema, cfg, true) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let input_map = parsed.input_map
+    if parsed.pending_atts.len() > 0u64 {
+        for pa in parsed.pending_atts {
+            if !pa.repeated {
+                let handle = match upload_cli_attachment(session, capability_id, pa.spec) {
+                    .Ok(h) => h,
+                    .Err(e) => return .Err(e),
+                }
+                input_map.insert(pa.name.clone(), json_str(handle))
+            } else {
+                let handles: Vec<std.json.Value> = Vec.with_capacity(pa.specs.len())
+                for sp_item in pa.specs {
+                    let handle = match upload_cli_attachment(session, capability_id, sp_item) {
+                        .Ok(h) => h,
+                        .Err(e) => return .Err(e),
+                    }
+                    handles.push(json_str(handle))
+                }
+                input_map.insert(pa.name.clone(), json_array(move handles))
+            }
+        }
+    }
+    .Ok(json_map_to_obj(input_map))
+}
+
+priv fn parse_flags_core(
+    args: Vec<str>,
+    schema: std.json.Value,
+    cfg: CliFlagConfig,
+    allow_attachments: bool,
+) -> Result<ParsedFlagsCore, UsageError> needs { CliIo } {
+    let props = json_get(schema, "properties") ?? json_object([])
+    let defs = defs_map(schema)
+    let resolved_sets = resolve_cli_flag_sets(schema, cfg)
+    let fs_props = flag_set_prop_set(resolved_sets)
+
+    let target_by_flag: Map<str, FlagTarget> = Map.new()
+    for prop in json_obj_sorted_keys(props) {
+        if fs_props.contains(prop) { continue }
+        let declared = json_get(props, prop) ?? json_object([])
+        target_by_flag.insert(cli_flag_name(prop, cfg.flag_case), FlagTarget {
+            flag_set: "",
+            name: prop.clone(),
+            declared: declared.clone(),
+            resolved: resolve_schema(declared, defs),
+        })
+    }
+    for fs in resolved_sets {
+        for child in fs.children {
+            target_by_flag.insert(child.flag_name.clone(), FlagTarget {
+                flag_set: fs.property.clone(),
+                name: child.property.clone(),
+                declared: child.declared.clone(),
+                resolved: child.resolved.clone(),
+            })
+        }
+    }
+
+    let input_map: Map<str, std.json.Value> = Map.new()
+    let fs_values: Map<str, Map<str, std.json.Value>> = Map.new()
+    let fs_provided: Map<str, Set<str>> = Map.new()
+    let from_stdin: Option<StdinProp> = .None
+    let stdin_att_used = false
+    let pending_atts: Vec<PendingAttachment> = []
+    let repeated: Vec<RepeatedGroup> = []
+    let filter_fields_opt: Option<Vec<FilterField>> = if fs_props.contains(WHERE_FLAG) { .None } else { input_filter_fields(schema) }
+    let has_filter_fields = filter_fields_opt is .Some(_)
+    let filter_texts: Vec<str> = []
+
+    let i: u64 = 0u64
+    while i < args.len() {
+        let arg = match args.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => break,
+        }
+        let sp = split_flag(arg)
+        if !sp.ok {
+            return .Err(UsageError.new("Unexpected argument ${arg}.", EXIT_INVALID_INPUT))
+        }
+        let .Some(target_view) = target_by_flag.get_view(sp.name) else {
+            return .Err(UsageError.new("Unknown flag --${sp.name}.", EXIT_INVALID_INPUT))
+        }
+        let tgt = target_view.to_owned()
+        if tgt.flag_set.len() > 0u64 {
+            let pset: Set<str> = match fs_provided.get_view(tgt.flag_set) {
+                .Some(s) => s.to_owned(),
+                .None => Set.new(),
+            }
+            let _ = pset.insert(tgt.name.clone())
+            fs_provided.insert(tgt.flag_set.clone(), pset)
+        }
+        if json_get_str(tgt.resolved, "type") is .Some("boolean") {
+            let val = if sp.has_inline { sp.inline_val == "true" } else { true }
+            set_flag_value(tgt.flag_set, tgt.name, json_bool(val), mut input_map, mut fs_values)
+            i = i + 1u64
+            continue
+        }
+        let text = if sp.has_inline {
+            sp.inline_val
+        } else if i + 1u64 < args.len() {
+            i = i + 1u64
+            match args.get_view(i) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+        } else {
+            return .Err(UsageError.new("The flag --${sp.name} needs a value.", EXIT_INVALID_INPUT))
+        }
+
+        if tgt.flag_set.len() == 0u64 && tgt.name == WHERE_FLAG && has_filter_fields {
+            filter_texts.push(text)
+            i = i + 1u64
+            continue
+        }
+        if allow_attachments && tgt.flag_set.len() == 0u64 && is_cli_attachment_schema(tgt.declared, defs) {
+            if text == FROM_STANDARD_INPUT {
+                if from_stdin is .Some(_) || stdin_att_used {
+                    return .Err(UsageError.new(CLI_MSG_TWO_STANDARD_INPUTS, EXIT_INVALID_INPUT))
+                }
+                stdin_att_used = true
+            }
+            let updated = for j in 0..pending_atts.len() {
+                if pending_atts[j].name == tgt.name && !pending_atts[j].repeated {
+                    pending_atts[j].spec = text.clone()
+                    break true
+                }
+            } else {
+                false
+            }
+            if !updated {
+                pending_atts.push(PendingAttachment {
+                    name: tgt.name.clone(),
+                    repeated: false,
+                    spec: text,
+                    specs: [],
+                })
+            }
+            let _ = input_map.remove(tgt.name)
+            i = i + 1u64
+            continue
+        }
+        if text == FROM_STANDARD_INPUT && standard_input_of(tgt.declared, defs) != StandardInputKind.None {
+            if from_stdin is .Some(_) || stdin_att_used {
+                return .Err(UsageError.new(CLI_MSG_TWO_STANDARD_INPUTS, EXIT_INVALID_INPUT))
+            }
+            from_stdin = .Some(StdinProp {
+                flag_set: tgt.flag_set.clone(),
+                name: tgt.name.clone(),
+                flag_name: sp.name.clone(),
+                prop: tgt.resolved.clone(),
+            })
+            remove_flag_value(tgt.flag_set, tgt.name, mut input_map, mut fs_values)
+            i = i + 1u64
+            continue
+        }
+        match repeated_items_of(tgt.resolved, defs) {
+            .None => {
+                let val = match value_of_flag(sp.name, text, tgt.resolved) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                set_flag_value(tgt.flag_set, tgt.name, move val, mut input_map, mut fs_values)
+            },
+            .Some(items) => {
+                if allow_attachments && tgt.flag_set.len() == 0u64 && is_cli_attachment_schema(items, defs) {
+                    if text == FROM_STANDARD_INPUT {
+                        if from_stdin is .Some(_) || stdin_att_used {
+                            return .Err(UsageError.new(CLI_MSG_TWO_STANDARD_INPUTS, EXIT_INVALID_INPUT))
+                        }
+                        stdin_att_used = true
+                    }
+                    let found = for j in 0..pending_atts.len() {
+                        if pending_atts[j].name == tgt.name && pending_atts[j].repeated {
+                            pending_atts[j].specs.push(text.clone())
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if !found {
+                        pending_atts.push(PendingAttachment {
+                            name: tgt.name.clone(),
+                            repeated: true,
+                            spec: "",
+                            specs: [text],
+                        })
+                    }
+                } else {
+                    let found = for j in 0..repeated.len() {
+                        if repeated[j].flag_set == tgt.flag_set && repeated[j].name == tgt.name {
+                            repeated[j].values.push(text.clone())
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if !found {
+                        repeated.push(RepeatedGroup {
+                            flag_set: tgt.flag_set.clone(),
+                            name: tgt.name.clone(),
+                            flag_name: sp.name.clone(),
+                            items,
+                            values: [text],
+                        })
+                    }
+                }
+            },
+        }
+        i = i + 1u64
+    }
+
+    for group in repeated {
+        let val_opt: Option<std.json.Value> = .None
+        if group.values.len() == 1u64 {
+            if group.values.get_view(0u64) is .Some(first) {
+                if json_parse(first.to_owned()) is .Some(parsed) {
+                    if parsed is .List { .. } {
+                        val_opt = .Some(parsed)
+                    }
+                }
+            }
+        }
+        let final_val = match val_opt {
+            .Some(v) => v,
+            .None => {
+                let arr: Vec<std.json.Value> = Vec.with_capacity(group.values.len())
+                for raw in group.values {
+                    let v = match value_of_flag(group.flag_name, raw, group.items) {
+                        .Ok(x) => x,
+                        .Err(e) => return .Err(e),
+                    }
+                    arr.push(move v)
+                }
+                json_array(move arr)
+            },
+        }
+        set_flag_value(group.flag_set, group.name, move final_val, mut input_map, mut fs_values)
+    }
+
+    if filter_fields_opt is .Some(ffields) {
+        if filter_texts.len() > 0u64 {
+            let parsed_filters = match parse_filters(ffields, filter_texts) {
+                .Ok(f) => f,
+                .Err(e) => return .Err(e),
+            }
+            input_map.insert(WHERE_FLAG.clone(), json_array(move parsed_filters))
+        }
+    }
+
+    if from_stdin is .Some(sp_ref) {
+        if has_flag_value(sp_ref.flag_set, sp_ref.name, input_map, fs_values) {
+            from_stdin = .None
+        }
+    }
+
+    if json_get(schema, "required") is .Some(req_val) {
+        if json_as_string_vec(req_val) is .Some(reqs) {
+            for name in reqs {
+                if fs_props.contains(name) { continue }
+                let present = input_map.contains(name)
+                let is_stdin = match from_stdin {
+                    .Some(sp_ref) => sp_ref.flag_set.len() == 0u64 && sp_ref.name == name,
+                    .None => false,
+                }
+                let has_att = for pa in pending_atts {
+                    if pa.name == name { break true }
+                } else {
+                    false
+                }
+                if !present && !is_stdin && !has_att {
+                    let fn_str = cli_flag_name(name, cfg.flag_case)
+                    return .Err(UsageError.new("The flag --${fn_str} is required.", EXIT_INVALID_INPUT))
+                }
+            }
+        }
+    }
+
+    if check_flag_sets(resolved_sets, fs_provided) is .Some(fs_err) {
+        return .Err(UsageError.new(fs_err, EXIT_INVALID_INPUT))
+    }
+
+    if from_stdin is .Some(sp_ref) {
+        let text = match read_standard_input_text() {
+            .Ok(t) => t,
+            .Err(e) => return .Err(e),
+        }
+        let val = match value_of_flag(sp_ref.flag_name, text, sp_ref.prop) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        set_flag_value(sp_ref.flag_set, sp_ref.name, move val, mut input_map, mut fs_values)
+    }
+
+    let reconstructed = reconstruct_flag_sets(resolved_sets, fs_values)
+    for prop in sorted_map_keys<std.json.Value>(reconstructed) {
+        if reconstructed.get_view(prop) is .Some(v) {
+            input_map.insert(prop.clone(), v.to_owned())
+        }
+    }
+    .Ok(ParsedFlagsCore { input_map, pending_atts })
+}
+
+priv fn set_flag_value(
+    flag_set: str,
+    name: str,
+    move val: std.json.Value,
+    mut input_map: Map<str, std.json.Value>,
+    mut fs_values: Map<str, Map<str, std.json.Value>>,
+) {
+    if flag_set.len() == 0u64 {
+        input_map.insert(name.clone(), move val)
+    } else {
+        let sub: Map<str, std.json.Value> = match fs_values.get_view(flag_set) {
+            .Some(m) => m.to_owned(),
+            .None => Map.new(),
+        }
+        sub.insert(name.clone(), move val)
+        fs_values.insert(flag_set.clone(), sub)
+    }
+}
+
+priv fn remove_flag_value(
+    flag_set: str,
+    name: str,
+    mut input_map: Map<str, std.json.Value>,
+    mut fs_values: Map<str, Map<str, std.json.Value>>,
+) {
+    if flag_set.len() == 0u64 {
+        let _ = input_map.remove(name)
+    } else if fs_values.get_view(flag_set) is .Some(m) {
+        let sub = m.to_owned()
+        let _ = sub.remove(name)
+        fs_values.insert(flag_set.clone(), sub)
+    }
+}
+
+priv fn has_flag_value(
+    flag_set: str,
+    name: str,
+    input_map: Map<str, std.json.Value>,
+    fs_values: Map<str, Map<str, std.json.Value>>,
+) -> bool {
+    if flag_set.len() == 0u64 {
+        input_map.contains(name)
+    } else {
+        match fs_values.get_view(flag_set) {
+            .Some(m) => m.contains(name),
+            .None => false,
+        }
+    }
+}
+
+priv fn value_of_flag(name: str, text: str, property: std.json.Value) -> Result<std.json.Value, UsageError> {
+    if string_enum_of(property) is .Some(vals) {
+        if !vals.contains(text) {
+            let joined = std.text.join(vals, ", ")
+            return .Err(UsageError.new("The flag --${name} must be one of: ${joined}.", EXIT_INVALID_INPUT))
+        }
+        return .Ok(json_str(text))
+    }
+    let kind = json_get_str(property, "type") ?? ""
+    if kind == "integer" || kind == "number" {
+        let parsed = parse_js_number(text)
+        let ok = match parsed {
+            .Some(v) => if kind == "integer" {
+                json_as_i64(v) is .Some(_)
+            } else {
+                true
+            },
+            .None => false,
+        }
+        if !ok {
+            let word = if kind == "integer" { "an integer" } else { "a number" }
+            return .Err(UsageError.new("The flag --${name} must be ${word}.", EXIT_INVALID_INPUT))
+        }
+        return match parsed {
+            .Some(v) => .Ok(v),
+            .None => .Err(UsageError.new("The flag --${name} must be a number.", EXIT_INVALID_INPUT)),
+        }
+    }
+    if kind == "string" {
+        return .Ok(json_str(text))
+    }
+    match json_parse(text) {
+        .Some(v) => .Ok(v),
+        .None => .Err(UsageError.new("The flag --${name} must be JSON.", EXIT_INVALID_INPUT)),
+    }
+}

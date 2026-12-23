@@ -1,0 +1,358 @@
+namespace acidcat.core
+
+pub fn json_null() -> std.json.Value {
+    std.json.Value.Null
+}
+
+pub fn json_bool(value: bool) -> std.json.Value {
+    std.json.Value.Bool { value }
+}
+
+pub fn json_int(n: i64) -> std.json.Value {
+    std.json.Value.from_i64(n)
+}
+
+pub fn json_uint(n: u64) -> std.json.Value {
+    std.json.Value.from_u64(n)
+}
+
+pub fn json_float(n: f64) -> std.json.Value {
+    std.json.Value.from_f64(n)
+}
+
+pub fn json_str(value: str) -> std.json.Value {
+    std.json.Value.Str { value: value.clone() }
+}
+
+pub fn json_array(move items: Vec<std.json.Value>) -> std.json.Value {
+    std.json.Value.List { items: items.items }
+}
+
+pub fn json_strings(items: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+    for item in items {
+        out.push(json_str(item))
+    }
+    std.json.Value.List { items: out.items }
+}
+
+pub fn json_object(move entries: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys: Vec<str> = Vec.with_capacity(entries.len())
+    let values: Vec<std.json.Value> = Vec.with_capacity(entries.len())
+    for entry in move entries {
+        keys.push(move entry.0)
+        values.push(move entry.1)
+    }
+    std.json.Value.Object { keys: keys.items, values: values.items }
+}
+
+pub fn json_parse(text: str) -> Option<std.json.Value> {
+    try {
+        .Some(std.json.decode<std.json.Value>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+pub fn json_encode_compact(value: std.json.Value) -> str {
+    value.encode()
+}
+
+pub fn json_encode_pretty(value: std.json.Value) -> str {
+    let raw = value.encode()
+    try {
+        std.json.format_pretty(raw)?
+    } catch {
+        std.json.Bad { .. } => raw,
+    }
+}
+
+pub fn json_equal(a: std.json.Value, b: std.json.Value) -> bool {
+    acidcat.jsonschema.json_equal(a, b)
+}
+
+pub fn json_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v.get_view(key) {
+        .Some(found) => .Some(found.to_owned()),
+        .None => .None,
+    }
+}
+
+pub fn json_get_str(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) {
+        .Some(found) => match found.as_str_view() {
+            .Some(s) => .Some(s.to_owned()),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn json_get_bool(v: std.json.Value, key: str) -> Option<bool> {
+    match v.get_view(key) {
+        .Some(found) => match found {
+            .Bool { value } => .Some(value),
+            .Null | .Number { .. } | .Str { .. } | .List { .. } | .Object { .. } => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn json_get_i64(v: std.json.Value, key: str) -> Option<i64> {
+    match v.get_view(key) {
+        .Some(found) => json_as_i64(found.to_owned()),
+        .None => .None,
+    }
+}
+
+pub fn json_as_i64(v: std.json.Value) -> Option<i64> {
+    match v {
+        .Number { value } => {
+            let direct: Option<i64> = try { .Some(std.num.parse_i64(value.text)?) } catch {
+                std.Malformed { .. } | std.Overflow { .. } => .None,
+            }
+            if direct is .Some(n) {
+                return .Some(n)
+            }
+            let f_opt: Option<f64> = try { .Some(std.num.parse_f64(value.text)?) } catch {
+                std.Malformed { .. } => .None,
+            }
+            let .Some(f) = f_opt else { return .None }
+            if !std.f64.is_finite(f) { return .None }
+            if f.trunc() != f { return .None }
+            if f.abs() >= 9007199254740992.0 { return .None }
+            .Some(f.to_i64())
+        },
+        .Null | .Bool { .. } | .Str { .. } | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+pub fn json_as_u64(v: std.json.Value) -> Option<u64> {
+    let .Some(n) = json_as_i64(v) else { return .None }
+    if n < 0i64 { return .None }
+    .Some(n.to_u64())
+}
+
+pub fn json_as_f64(v: std.json.Value) -> Option<f64> {
+    match v {
+        .Number { value } => {
+            let f_opt: Option<f64> = try { .Some(std.num.parse_f64(value.text)?) } catch {
+                std.Malformed { .. } => .None,
+            }
+            match f_opt {
+                .Some(f) => if std.f64.is_finite(f) { .Some(f) } else { .None },
+                .None => .None,
+            }
+        },
+        .Null | .Bool { .. } | .Str { .. } | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+pub fn json_as_string_vec(v: std.json.Value) -> Option<Vec<str>> {
+    match v {
+        .List { items } => {
+            let out: Vec<str> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } {
+                    out.push(value.clone())
+                } else {
+                    return .None
+                }
+            }
+            .Some(out)
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => .None,
+    }
+}
+
+pub fn json_obj_to_map(v: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    if v is .Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            out.insert(keys.get(i).clone(), values.get(i).clone())
+        }
+    }
+    out
+}
+
+pub fn json_map_to_obj(m: Map<str, std.json.Value>) -> std.json.Value {
+    let keys: Vec<str> = sorted_map_keys<std.json.Value>(m)
+    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
+    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
+    for k in keys {
+        if m.get_view(k) is .Some(val) {
+            out_keys.push(k.clone())
+            out_values.push(val.to_owned())
+        }
+    }
+    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
+}
+
+pub fn json_obj_sorted_keys(v: std.json.Value) -> Vec<str> {
+    let m = json_obj_to_map(v)
+    sorted_map_keys<std.json.Value>(m)
+}
+
+pub fn sorted_map_keys<V>(m: Map<str, V>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(m.len())
+    for k in m.keys_view() {
+        out.push(k.clone())
+    }
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+pub fn sorted_strings(items: Vec<str>) -> Vec<str> {
+    let out = items.clone()
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+pub fn json_obj_set(obj: std.json.Value, key: str, move val: std.json.Value) -> std.json.Value {
+    let m = json_obj_to_map(obj)
+    m.insert(key.clone(), move val)
+    json_map_to_obj(m)
+}
+
+pub fn json_obj_remove(obj: std.json.Value, key: str) -> std.json.Value {
+    let m = json_obj_to_map(obj)
+    let _ = m.remove(key)
+    json_map_to_obj(m)
+}
+
+pub fn json_obj_merge(base: std.json.Value, overlay: std.json.Value) -> std.json.Value {
+    let m = json_obj_to_map(base)
+    let over = json_obj_to_map(overlay)
+    for k in over.keys_view() {
+        if over.get_view(k) is .Some(v) {
+            m.insert(k.clone(), v.to_owned())
+        }
+    }
+    json_map_to_obj(m)
+}
+
+pub fn fill_template(tmpl: str, parts: Vec<(str, str)>) -> str {
+    let out = tmpl.clone()
+    for pair in parts {
+        let placeholder = "{${pair.0}}"
+        out = out.replace(placeholder, pair.1)
+    }
+    out
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            bytes.push_byte(b + 32u8)
+        } else {
+            bytes.push_byte(b)
+        }
+    }
+    try { bytes.to_str()? } catch {
+        std.Malformed { .. } => s.clone(),
+    }
+}
+
+pub fn ascii_eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let ab = a.byte(i)
+        let bb = b.byte(i)
+        let al = if ab >= 65u8 && ab <= 90u8 { ab + 32u8 } else { ab }
+        let bl = if bb >= 65u8 && bb <= 90u8 { bb + 32u8 } else { bb }
+        if al != bl { return false }
+    }
+    true
+}
+
+pub fn hex_encode(data: [u8]) -> str {
+    let hex_chars: [u8; 16] = [
+        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8,
+        56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8,
+    ]
+    let out = ""
+    for i in 0..data.len {
+        let b = data[i]
+        let hi = hex_chars[(b >> 4u8).to_u64()]
+        let lo = hex_chars[(b & 0x0fu8).to_u64()]
+        let pair: [u8; 2] = [hi, lo]
+        let chunk = try { std.text.from_utf8_slice(pair)? } catch {
+            std.Malformed { .. } => "00",
+        }
+        out.push(chunk)
+    }
+    out
+}
+
+pub fn new_uuid_v4() -> str needs { std.sys.Random } {
+    let raw: Vec<u8> = try { std.sys.Random.bytes(16u64)? } catch {
+        std.os.Errno { .. } => {
+            let fallback: Vec<u8> = Vec.with_capacity(16u64)
+            let uid = std.sync.next_unique_id()
+            for i in 0..16u64 {
+                fallback.push(((uid >> ((i % 8u64) * 8u64)) & 0xffu64).to_u8())
+            }
+            fallback
+        },
+    }
+    let bytes: Vec<u8> = Vec.with_capacity(16u64)
+    for i in 0..16u64 {
+        let b: u8 = if i < raw.len() { raw[i] } else { 0u8 }
+        if i == 6u64 {
+            bytes.push((b & 0x0fu8) | 0x40u8)
+        } else if i == 8u64 {
+            bytes.push((b & 0x3fu8) | 0x80u8)
+        } else {
+            bytes.push(b)
+        }
+    }
+    let h = hex_encode(bytes.view_of())
+    let p1 = h[0..8]
+    let p2 = h[8..12]
+    let p3 = h[12..16]
+    let p4 = h[16..20]
+    let p5 = h[20..32]
+    "${p1}-${p2}-${p3}-${p4}-${p5}"
+}
+
+pub fn now_rfc3339() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+pub fn parse_js_number(text: str) -> Option<std.json.Value> {
+    let trimmed = text.trim()
+    if trimmed.len() == 0u64 || trimmed.contains("_") {
+        return .None
+    }
+    let f_opt: Option<f64> = try { .Some(std.num.parse_f64(trimmed)?) } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(f) = f_opt else { return .None }
+    if !std.f64.is_finite(f) { return .None }
+    if f.trunc() == f && f.abs() < 9007199254740992.0 {
+        return .Some(json_int(f.to_i64()))
+    }
+    .Some(json_float(f))
+}
+
+pub fn is_valid_max_age_ms(value: f64) -> bool {
+    std.f64.is_finite(value)
+        && value >= 0.0
+        && value.trunc() == value
+        && value <= 9007199254740991.0
+}
+
+pub fn u64_to_str(n: u64) -> str {
+    let out = ""
+    std.text.push_u64(mut out, n)
+    out
+}
+
+pub fn i64_to_str(n: i64) -> str {
+    let out = ""
+    std.text.push_i64(mut out, n)
+    out
+}

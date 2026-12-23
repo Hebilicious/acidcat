@@ -115,7 +115,7 @@ jobs:
         with:
           tools: "blood"
           cache-key: blood
-      - run: moon run catalog-blood:test
+      - run: moon run catalog-blood:test core-blood:test
 
   model:
     name: Formal models

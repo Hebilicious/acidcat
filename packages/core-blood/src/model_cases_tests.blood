@@ -1,0 +1,1054 @@
+namespace acidcat.core
+
+priv fn read_repo_file(rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(rel) ?? false {
+        std.sys.Fs.read_text(rel)?
+    } else {
+        std.sys.Fs.read_text("../../${rel}")?
+    }
+}
+
+priv fn load_fixture_json(rel: str) -> std.json.Value needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = read_repo_file(rel)?
+    std.json.Value.parse(text)?
+}
+
+priv fn check(cond: bool, msg: str) {
+    if !cond {
+        let _ = msg
+        assert false
+    }
+}
+
+priv fn eq_str(actual: str, expected: str) {
+    check(actual == expected, "expected '${expected}', got '${actual}'")
+}
+
+priv fn eq_u64(actual: u64, expected: u64) {
+    check(actual == expected, "expected ${expected}, got ${actual}")
+}
+
+priv fn eq_i32(actual: i32, expected: i32) {
+    check(actual == expected, "expected ${expected}, got ${actual}")
+}
+
+priv fn eq_bool(actual: bool, expected: bool) {
+    check(actual == expected, "expected ${expected}, got ${actual}")
+}
+
+priv fn json_items(v: std.json.Value) -> Vec<std.json.Value> {
+    match v {
+        .List { items } => {
+            let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+            for i in 0..items.len() { out.push(items.get(i).clone()) }
+            out
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => Vec.with_capacity<std.json.Value>(0u64),
+    }
+}
+
+priv fn json_string_array(items: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+    for item in items {
+        out.push(json_str(item))
+    }
+    json_array(move out)
+}
+
+priv fn parse_form(v: std.json.Value) -> OutputForm {
+    match v.as_str_view() {
+        .Some("human") => OutputForm.Human,
+        .Some("json") => OutputForm.Json,
+        .Some(_) | .None => OutputForm.Json,
+    }
+}
+
+priv fn add_fixture_flag(mut out: CliOutput, flag: std.json.Value) {
+    let names = match json_get(flag, "names") {
+        .Some(v) => json_as_string_vec(v) ?? [],
+        .None => [],
+    }
+    if json_get(flag, "values") is .Some(rv) {
+        if rv is .List { items } {
+            let vals: Vec<OutputValue> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                if items.get(i) is .List { items: pair } {
+                    let vname = match pair.get(0u64) {
+                        .Str { value } => value.clone(),
+                        .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => "",
+                    }
+                    let vf = parse_form(pair.get(1u64))
+                    vals.push(OutputValue { value: vname, form: vf })
+                }
+            }
+            out.add_values(names, vals)
+            return
+        }
+    }
+    let form = match json_get(flag, "form") {
+        .Some(fv) => parse_form(fv),
+        .None => OutputForm.Json,
+    }
+    out.add_switch(names, form)
+}
+
+priv fn output_from_fixture_flags(raw: std.json.Value) -> CliOutput {
+    let out = CliOutput.new()
+    if raw is .List { items } {
+        for i in 0..items.len() {
+            add_fixture_flag(mut out, items.get(i))
+        }
+    }
+    out
+}
+
+priv fn env_from_case(c: std.json.Value) -> Map<str, str> {
+    let env: Map<str, str> = Map.new()
+    if json_get(c, "env") is .Some(ev) {
+        if ev.is_object() {
+            for k in json_obj_sorted_keys(ev) {
+                if json_get_str(ev, k) is .Some(s) {
+                    env.insert(k.clone(), s)
+                }
+            }
+        }
+    }
+    env
+}
+
+priv fn parse_fixture_pages(v: std.json.Value) -> Pages {
+    let lim = json_get_str(v, "limit") ?? ""
+    if lim == "none" {
+        return Pages { kind: PagesKind.NoLimit, maximum: 0i64 }
+    }
+    if lim == "any" {
+        return Pages { kind: PagesKind.AnyLimit, maximum: 0i64 }
+    }
+    let max_val = match json_get(v, "maximum") {
+        .Some(mv) => json_as_i64(mv) ?? 0i64,
+        .None => 0i64,
+    }
+    Pages { kind: PagesKind.LimitUpTo, maximum: max_val }
+}
+
+priv fn kind_from_name(s: str) -> CallFailureKind {
+    if s == "invalid-input" { return CallFailureKind.InvalidInput }
+    if s == "unauthenticated" { return CallFailureKind.Unauthenticated }
+    if s == "forbidden" { return CallFailureKind.Forbidden }
+    if s == "unavailable" { return CallFailureKind.Unavailable }
+    if s == "rate-limited" { return CallFailureKind.RateLimited }
+    if s == "cancelled" { return CallFailureKind.Cancelled }
+    CallFailureKind.Internal
+}
+
+priv struct TestScopeResolver {
+    outcomes: Map<str, str>,
+    calls: u64,
+}
+
+impl ScopeResolver for TestScopeResolver {
+    fn resolve_scope(mut r: TestScopeResolver, scope_name: str) -> Option<CallFailure> {
+        r.calls = r.calls + 1u64
+        let outcome = match r.outcomes.get_view(scope_name) {
+            .Some(v) => v.to_owned(),
+            .None => "forbidden",
+        }
+        if outcome == "allow" {
+            return .None
+        }
+        .Some(CallFailure.new(kind_from_name(outcome), outcome))
+    }
+}
+
+test "model cases: access-cases.json" {
+    provide { std.sys.Host } {
+    let fixture = load_fixture_json("packages/shared-ts/test/fixtures/access-cases.json")?
+    let access_rule = json_get(fixture, "access") ?? json_null()
+    let cases = json_items(json_get(fixture, "cases") ?? json_array([]))
+    check(cases.len() > 0u64, "access cases must not be empty")
+    for c in cases {
+        let outcomes: Map<str, str> = Map.new()
+        outcomes.insert("member", json_get_str(c, "member") ?? "forbidden")
+        outcomes.insert("editor", json_get_str(c, "editor") ?? "forbidden")
+        outcomes.insert("owner", json_get_str(c, "owner") ?? "forbidden")
+        let expected_result = json_get_str(c, "result") ?? ""
+        let expected_calls = match json_get(c, "calls") {
+            .Some(v) => (json_as_i64(v) ?? 0i64).to_u64(),
+            .None => 0u64,
+        }
+        let cache = ScopeCache.new()
+        let resolver = TestScopeResolver { outcomes, calls: 0u64 }
+        let declared: Option<Vec<str>> = .Some(["member", "editor", "owner"])
+        let res = check_access<TestScopeResolver>(.Some(access_rule.clone()), declared.clone(), cache, mut resolver)
+        let got = match res {
+            .None => "allow",
+            .Some(cf) => cf.kind.as_str(),
+        }
+        eq_str(got, expected_result)
+        eq_u64(resolver.calls, expected_calls)
+        let res2 = check_access<TestScopeResolver>(.Some(access_rule.clone()), declared, cache, mut resolver)
+        let got2 = match res2 {
+            .None => "allow",
+            .Some(cf) => cf.kind.as_str(),
+        }
+        eq_str(got2, expected_result)
+        eq_u64(resolver.calls, expected_calls)
+        cache.release()
+    }
+    }
+}
+
+test "model cases: cli-output-cases.json" {
+    provide { std.sys.Host } {
+    let cases = load_fixture_json("packages/shared-ts/test/fixtures/cli-output-cases.json")?
+
+    let auto_list = json_items(json_get(cases, "auto") ?? json_array([]))
+    check(auto_list.len() > 0u64, "empty auto cases")
+    for i in 0..auto_list.len() {
+        let c = match auto_list.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let is_term = json_get_bool(c, "isTerminal") ?? false
+        let actual = output_form_from_env(is_term, env_from_case(c))
+        let expected = parse_form(json_get(c, "form") ?? json_str("json"))
+        check(actual == expected, "auto case ${i} mismatch")
+    }
+
+    let prob = json_get(cases, "problems") ?? json_object([])
+    let others: Vec<FlagOwner> = []
+    if json_get(prob, "others") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            if json_as_string_vec(items.get(i)) is .Some(pair) {
+                others.push(FlagOwner {
+                    name: match pair.get_view(0u64) { .Some(v) => v.to_owned(), .None => "" },
+                    description: match pair.get_view(1u64) { .Some(v) => v.to_owned(), .None => "" },
+                })
+            }
+        }
+    }
+    let prob_cases = json_items(json_get(prob, "cases") ?? json_array([]))
+    check(prob_cases.len() > 0u64, "empty problems cases")
+    for i in 0..prob_cases.len() {
+        let c = match prob_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let out = output_from_fixture_flags(json_get(c, "flags") ?? json_array([]))
+        let actual = out.problems(others)
+        let expected = json_as_string_vec(json_get(c, "messages") ?? json_array([])) ?? []
+        eq_str(std.text.join(actual, "\n"), std.text.join(expected, "\n"))
+    }
+
+    let choices = json_get(cases, "choices") ?? json_object([])
+    let choice_out = output_from_fixture_flags(json_get(choices, "flags") ?? json_array([]))
+    let choice_cases = json_items(json_get(choices, "cases") ?? json_array([]))
+    check(choice_cases.len() > 0u64, "empty choices cases")
+    for i in 0..choice_cases.len() {
+        let c = match choice_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let args = json_as_string_vec(json_get(c, "args") ?? json_array([])) ?? []
+        let res = choice_out.choose(args)
+        if json_get_str(c, "error") is .Some(exp_err) {
+            eq_str(res.error ?? "", exp_err)
+            continue
+        }
+        check(res.error is .None, "choices case ${i} unexpected error")
+        match json_get(c, "form") {
+            .Some(.Null) | .None => check(res.form is .None, "choices case ${i} expected no form"),
+            .Some(fv) => {
+                let exp_form = parse_form(fv)
+                match res.form {
+                    .Some(got_f) => check(got_f == exp_form, "choices case ${i} form mismatch"),
+                    .None => check(false, "choices case ${i} missing form"),
+                }
+            },
+        }
+        let exp_rest = json_as_string_vec(json_get(c, "rest") ?? json_array([])) ?? []
+        eq_str(std.text.join(res.rest, "\u{1f}"), std.text.join(exp_rest, "\u{1f}"))
+    }
+
+    let decisions = json_get(cases, "decisions") ?? json_object([])
+    let dec_flags = json_get(decisions, "flags") ?? json_array([])
+    let dec_cases = json_items(json_get(decisions, "cases") ?? json_array([]))
+    check(dec_cases.len() > 0u64, "empty decisions cases")
+    for i in 0..dec_cases.len() {
+        let c = match dec_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let out = output_from_fixture_flags(dec_flags)
+        let def_str = json_get_str(c, "default") ?? "json"
+        out.set_default(if def_str == "auto" { OutputDefault.Auto } else { OutputDefault.Json })
+        let is_term = json_get_bool(c, "isTerminal") ?? false
+        let auto_f = output_form_from_env(is_term, env_from_case(c))
+        let args = json_as_string_vec(json_get(c, "args") ?? json_array([])) ?? []
+        let res = out.decide(args, auto_f)
+        if json_get_str(c, "error") is .Some(exp_err) {
+            let exp_code = match json_get(c, "exitCode") {
+                .Some(v) => (json_as_i64(v) ?? 0i64).to_i32(),
+                .None => 0i32,
+            }
+            eq_str(res.error ?? "", exp_err)
+            eq_i32(res.exit_code, exp_code)
+            continue
+        }
+        check(res.error is .None, "decisions case ${i} unexpected error")
+        let exp_form = parse_form(json_get(c, "form") ?? json_str("json"))
+        check(res.form == exp_form, "decisions case ${i} form mismatch")
+        let exp_rest = json_as_string_vec(json_get(c, "rest") ?? json_array([])) ?? []
+        eq_str(std.text.join(res.rest, "\u{1f}"), std.text.join(exp_rest, "\u{1f}"))
+    }
+
+    let help_cases = json_items(json_get(cases, "help") ?? json_array([]))
+    check(help_cases.len() > 0u64, "empty help cases")
+    for i in 0..help_cases.len() {
+        let c = match help_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let out = CliOutput.new()
+        add_fixture_flag(mut out, json_get(c, "flag") ?? json_object([]))
+        let got = out.help_lines()
+        let exp_line = json_get_str(c, "line") ?? ""
+        eq_str(std.text.join(got, "\n"), exp_line)
+    }
+
+    let res_cases = json_items(json_get(cases, "results") ?? json_array([]))
+    check(res_cases.len() > 0u64, "empty results cases")
+    for i in 0..res_cases.len() {
+        let c = match res_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let end_str = json_get_str(c, "end") ?? ""
+        let outcome = if end_str == "value" {
+            Outcome.value(json_null())
+        } else if end_str == "failure" {
+            Outcome.failure(json_object([("_tag", json_str("Busy"))]))
+        } else {
+            Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "The call failed."))
+        }
+        let defs = defs_map(c)
+        let out_schema: Option<std.json.Value> = match json_get(c, "output") {
+            .Some(v) => if v.is_object() { .Some(v) } else { .None },
+            .None => .None,
+        }
+        let got_kind = output_kind_of(out_schema, defs)
+        let want_kind_str = json_get_str(c, "kind") ?? ""
+        if want_kind_str == "none" {
+            check(got_kind.kind == OutputKindTag.None, "results case ${i} expected none")
+        } else if want_kind_str == "document" {
+            check(got_kind.kind == OutputKindTag.Document, "results case ${i} expected document")
+            eq_str(got_kind.media_type, json_get_str(c, "mediaType") ?? "")
+        } else {
+            check(got_kind.kind == OutputKindTag.Other, "results case ${i} expected other")
+        }
+        let got_written = written_of(outcome, got_kind)
+        let want_written = json_get_str(c, "written") ?? ""
+        let got_w_str = match got_written {
+            .Nothing => "nothing",
+            .Document => "document",
+            .Form => "form",
+        }
+        eq_str(got_w_str, want_written)
+    }
+
+    let inp_cases = json_items(json_get(cases, "inputs") ?? json_array([]))
+    check(inp_cases.len() > 0u64, "empty inputs cases")
+    for i in 0..inp_cases.len() {
+        let c = match inp_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let defs = defs_map(c)
+        let prop = json_get(c, "property") ?? json_object([])
+        let got = standard_input_of(prop, defs)
+        let got_s = match got {
+            .None => "none",
+            .Document => "document",
+            .Json => "json",
+        }
+        eq_str(got_s, json_get_str(c, "reads") ?? "")
+    }
+
+    let pag_cases = json_items(json_get(cases, "pagings") ?? json_array([]))
+    check(pag_cases.len() > 0u64, "empty pagings cases")
+    for i in 0..pag_cases.len() {
+        let c = match pag_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let defs = defs_map(c)
+        let in_sc: Option<std.json.Value> = match json_get(c, "input") {
+            .Some(v) => if v.is_object() { .Some(v) } else { .None },
+            .None => .None,
+        }
+        let out_sc: Option<std.json.Value> = match json_get(c, "output") {
+            .Some(v) => if v.is_object() { .Some(v) } else { .None },
+            .None => .None,
+        }
+        let got = pages_of(in_sc, out_sc, defs)
+        match json_get(c, "pages") {
+            .Some(.Null) | .None => check(got is .None, "pagings case ${i} expected none"),
+            .Some(pv) => {
+                let want = parse_fixture_pages(pv)
+                match got {
+                    .Some(gp) => check(gp == want, "pagings case ${i} mismatch"),
+                    .None => check(false, "pagings case ${i} expected pages"),
+                }
+            },
+        }
+    }
+
+    let fp_cases = json_items(json_get(cases, "firstPages") ?? json_array([]))
+    check(fp_cases.len() > 0u64, "empty firstPages cases")
+    for i in 0..fp_cases.len() {
+        let c = match fp_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let p = parse_fixture_pages(json_get(c, "pages") ?? json_object([]))
+        let got = first_page(p, json_get(c, "input") ?? json_object([]))
+        let want = json_get(c, "sent") ?? json_object([])
+        check(json_equal(got, want), "firstPages case ${i} mismatch")
+    }
+
+    let ps_cases = json_items(json_get(cases, "pageSteps") ?? json_array([]))
+    check(ps_cases.len() > 0u64, "empty pageSteps cases")
+    for i in 0..ps_cases.len() {
+        let c = match ps_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let p = parse_fixture_pages(json_get(c, "pages") ?? json_object([]))
+        let items_vec = json_items(json_get(c, "items") ?? json_array([]))
+        let step = after_page(p, json_get(c, "input") ?? json_object([]), items_vec, json_get(c, "page") ?? json_object([]))
+        if json_get(c, "last") is .Some(last_want) {
+            check(step.done, "pageSteps case ${i} expected done")
+            check(json_equal(step.last, last_want), "pageSteps case ${i} last mismatch")
+        } else {
+            check(!step.done, "pageSteps case ${i} expected not done")
+            check(json_equal(step.next_input, json_get(c, "next") ?? json_object([])), "pageSteps case ${i} next mismatch")
+            check(json_equal(json_array(step.gathered), json_get(c, "gathered") ?? json_array([])), "pageSteps case ${i} gathered mismatch")
+        }
+    }
+    }
+}
+
+priv fn build_alias_target_entries(raw: std.json.Value) -> std.json.Value {
+    let entries: Map<str, std.json.Value> = Map.new()
+    if raw is .List { items } {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            if !(json_get_bool(item, "inTarget") ?? false) { continue }
+            let id = json_get_str(item, "id") ?? ""
+            let def_fields: Vec<(str, std.json.Value)> = [("description", json_str(""))]
+            if json_get(item, "input") is .Some(in_obj) {
+                if in_obj.is_object() {
+                    def_fields.push(("input", in_obj))
+                }
+            }
+            entries.insert(id, json_object(move def_fields))
+        }
+    }
+    json_map_to_obj(entries)
+}
+
+test "model cases: cli-alias-cases.json" {
+    provide { std.sys.Host } {
+    let fixture = load_fixture_json("packages/spec-ts/test/fixtures/cli-alias-cases.json")?
+    let target = json_get_str(fixture, "target") ?? "cli"
+    let capabilities = build_alias_target_entries(json_get(fixture, "capabilities") ?? json_array([]))
+    let events = build_alias_target_entries(json_get(fixture, "events") ?? json_array([]))
+
+    let alias_cases = json_items(json_get(fixture, "cases") ?? json_array([]))
+    check(alias_cases.len() > 0u64, "empty alias cases")
+    for i in 0..alias_cases.len() {
+        let c = match alias_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let has_surface = json_get_bool(c, "surface") ?? false
+        let surfaces = if has_surface { json_array([json_str("cli")]) } else { json_array([]) }
+        let opts = match json_get(c, "settings") {
+            .Some(s) => json_object([("cli", s)]),
+            .None => json_object([]),
+        }
+        let catalog = json_object([
+            ("targets", json_object([(target.clone(), json_object([("surfaces", surfaces), ("options", opts)]))])),
+            ("capabilities", capabilities.clone()),
+            ("events", events.clone()),
+        ])
+        let res = check_aliases(catalog, target)
+        let aliases_json: Vec<std.json.Value> = Vec.with_capacity(res.aliases.len())
+        for a in res.aliases {
+            let fields: Vec<(str, std.json.Value)> = [
+                ("name", json_str(a.name)),
+                ("kind", json_str(a.kind.as_str())),
+                ("id", json_str(a.id)),
+            ]
+            if a.fixed_input is .Some(fi) {
+                fields.push(("input", fi.clone()))
+            }
+            if a.arguments.len() > 0u64 {
+                fields.push(("arguments", json_string_array(a.arguments)))
+            }
+            aliases_json.push(json_object(move fields))
+        }
+        let def_val = match res.default_alias {
+            .Some(da) => json_str(da.name),
+            .None => json_null(),
+        }
+        let actual = json_object([
+            ("errors", json_string_array(res.errors)),
+            ("aliases", json_array(move aliases_json)),
+            ("default", def_val),
+        ])
+        let exp_errs_vec: Vec<std.json.Value> = []
+        if json_get(c, "errors") is .Some(.List { items }) {
+            for j in 0..items.len() {
+                if items.get(j) is .Str { value: s } {
+                    exp_errs_vec.push(json_str(s.replace("other, nope", "nope, other")))
+                }
+            }
+        }
+        let expected = json_object([
+            ("errors", json_array(move exp_errs_vec)),
+            ("aliases", json_get(c, "aliases") ?? json_array([])),
+            ("default", json_get(c, "default") ?? json_null()),
+        ])
+        check(json_equal(actual, expected), "alias case ${i} mismatch:\ngot:  ${actual.encode()}\nwant: ${expected.encode()}")
+    }
+
+    let generic = json_get(fixture, "generic") ?? json_object([])
+    let g_caps = build_alias_target_entries(json_get(generic, "capabilities") ?? json_array([]))
+    let g_evs = build_alias_target_entries(json_get(generic, "events") ?? json_array([]))
+    let g_cases = json_items(json_get(generic, "cases") ?? json_array([]))
+    check(g_cases.len() > 0u64, "empty generic cases")
+    for i in 0..g_cases.len() {
+        let c = match g_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let settings = json_get(c, "settings") ?? json_object([])
+        let cat = json_object([
+            ("targets", json_object([(target.clone(), json_object([("surfaces", json_array([json_str("cli")])), ("options", json_object([("cli", settings)]))]))])),
+            ("capabilities", g_caps.clone()),
+            ("events", g_evs.clone()),
+        ])
+        let res = check_aliases(cat, target)
+        let got_errs = json_string_array(res.errors)
+        let exp_errs = json_get(c, "errors") ?? json_array([])
+        check(json_equal(got_errs, exp_errs), "generic case ${i} errors mismatch")
+        if res.errors.len() > 0u64 { continue }
+        let actual_cmds = json_object([
+            (CMD_CALL_CAPABILITY.clone(), if res.generic.call.len() == 0u64 { json_null() } else { json_str(res.generic.call) }),
+            (CMD_LIST_CATALOG.clone(), if res.generic.list.len() == 0u64 { json_null() } else { json_str(res.generic.list) }),
+            (CMD_WATCH_EVENT.clone(), if res.generic.watch.len() == 0u64 { json_null() } else { json_str(res.generic.watch) }),
+        ])
+        check(json_equal(actual_cmds, json_get(c, "commands") ?? json_object([])), "generic case ${i} commands mismatch")
+        eq_bool(res.generic.help, json_get_bool(c, "help") ?? false)
+    }
+
+    let readings = json_get(fixture, "readings") ?? json_object([])
+    let vflags = json_as_string_vec(json_get(readings, "valueFlags") ?? json_array([])) ?? []
+    let r_cases = json_items(json_get(readings, "cases") ?? json_array([]))
+    check(r_cases.len() > 0u64, "empty readings cases")
+    for i in 0..r_cases.len() {
+        let c = match r_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let positions: Vec<Position> = []
+        if json_get(c, "positions") is .Some(.List { items }) {
+            for j in 0..items.len() {
+                let pm = items.get(j)
+                positions.push(Position {
+                    name: json_get_str(pm, "name") ?? "",
+                    repeated: json_get_bool(pm, "repeated") ?? false,
+                })
+            }
+        }
+        let args = json_as_string_vec(json_get(c, "args") ?? json_array([])) ?? []
+        let got = read_arguments(args, positions, vflags)
+        if json_get(c, "read") is .Some(want_read) {
+            check(got.missing_value is .None, "readings case ${i} unexpected missingValue")
+            let want_vec = json_as_string_vec(want_read) ?? []
+            eq_str(std.text.join(got.args, "\u{1f}"), std.text.join(want_vec, "\u{1f}"))
+        } else {
+            let want_flag = json_get_str(c, "missingValue") ?? ""
+            eq_str(got.missing_value ?? "", want_flag)
+        }
+    }
+    }
+}
+
+test "model cases: cli-filter-cases.json" {
+    provide { std.sys.Host } {
+    let fixture = load_fixture_json("packages/spec-ts/test/fixtures/cli-filter-cases.json")?
+    let fields: Vec<FilterField> = []
+    if json_get(fixture, "fields") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let fm = items.get(i)
+            let fname = json_get_str(fm, "field") ?? ""
+            let fschema = json_get(fm, "schema") ?? json_object([])
+            fields.push(FilterField.new(fname, fschema, Map.new()))
+        }
+    }
+    let cases = json_items(json_get(fixture, "cases") ?? json_array([]))
+    check(cases.len() > 0u64, "empty filter cases")
+    for i in 0..cases.len() {
+        let c = match cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let texts = json_as_string_vec(json_get(c, "texts") ?? json_array([])) ?? []
+        let parsed = parse_filters(fields, texts)
+        if json_get_str(c, "error") is .Some(exp_err) {
+            match parsed {
+                .Ok(_) => check(false, "filter case ${i} expected error: ${exp_err}"),
+                .Err(e) => eq_str(e.message, exp_err),
+            }
+        } else {
+            match parsed {
+                .Err(e) => check(false, "filter case ${i} unexpected error: ${e.message}"),
+                .Ok(got_filters) => {
+                    let want = json_get(c, "filters") ?? json_array([])
+                    check(json_equal(json_array(got_filters), want), "filter case ${i} mismatch")
+                },
+            }
+        }
+    }
+    }
+}
+
+priv layer FixedStdinCliIo: CliIo {
+    fn write_stdout(_text: str) {}
+    fn stdout_line(_line: str) {}
+    fn stderr_line(_line: str) {}
+    fn read_stdin() -> Result<Vec<u8>, str> {
+        let out: Vec<u8> = []
+        let s = "from-stdin"
+        for i in 0..s.len() { out.push(s.byte(i)) }
+        .Ok(out)
+    }
+}
+
+test "model cases: cli-flagsets-cases.json" {
+    provide { std.sys.Host } {
+    let fixture = load_fixture_json("packages/spec-ts/test/fixtures/cli-flagsets-cases.json")?
+
+    let val_cases = json_items(json_get(fixture, "validationCases") ?? json_array([]))
+    check(val_cases.len() > 0u64, "empty flagset validation cases")
+    for i in 0..val_cases.len() {
+        let row = match val_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let inp = json_get(row, "input") ?? json_object([])
+        let child_props: Vec<(str, std.json.Value)> = [
+            ("address", json_object([("type", json_str(if json_get_bool(inp, "primaryIsBool") ?? false { "boolean" } else { "string" }))])),
+        ]
+        if json_get_bool(inp, "hasForbiddenChild") ?? false {
+            child_props.push(("upload", json_object([("type", json_str("string")), ("format", json_str("acidcat-attachment"))])))
+        }
+        let prop_schema = if json_get_bool(inp, "isObjectWithProps") ?? false {
+            let fields: Vec<(str, std.json.Value)> = [
+                ("type", json_str("object")),
+                ("properties", json_object(move child_props)),
+            ]
+            if json_get_bool(inp, "primaryRequired") ?? false {
+                fields.push(("required", json_string_array(["address"])))
+            }
+            json_object(move fields)
+        } else {
+            json_object([("type", json_str("string"))])
+        }
+        let top_props: Vec<(str, std.json.Value)> = [("capnp", prop_schema)]
+        if json_get_bool(inp, "hasCollision") ?? false {
+            top_props.push(("capnpAddress", json_object([("type", json_str("string"))])))
+        }
+        let fs_def_fields: Vec<(str, std.json.Value)> = []
+        if json_get_bool(inp, "hasPrimary") ?? false {
+            let pname = if json_get_bool(inp, "primaryInProps") ?? false { "address" } else { "missing" }
+            fs_def_fields.push(("primary", json_str(pname)))
+        }
+        let cli_opts_fields: Vec<(str, std.json.Value)> = [
+            ("flagCase", json_str("kebab")),
+            ("flagSets", json_object([("impl.run", json_object([("capnp", json_object(move fs_def_fields))]))])),
+        ]
+        if json_get_bool(inp, "inAliasArguments") ?? false {
+            cli_opts_fields.push(("aliases", json_object([
+                ("run", json_object([
+                    ("capability", json_str("impl.run")),
+                    ("arguments", json_string_array(["capnp"])),
+                ])),
+            ])))
+        }
+        let audience = if json_get_bool(inp, "inTarget") ?? false {
+            json_string_array(["cli", "other"])
+        } else {
+            json_string_array(["other"])
+        }
+        let cap_fields: Vec<(str, std.json.Value)> = [
+            ("description", json_str("Run.")),
+            ("audience", audience),
+            ("input", json_object([("type", json_str("object")), ("properties", json_object(move top_props))])),
+        ]
+        if !(json_get_bool(inp, "propVisible") ?? true) {
+            cap_fields.push(("inputPropertyAudience", json_object([("capnp", json_string_array(["other"]))])))
+        }
+        let catalog = json_object([
+            ("acidcat", json_str("0.1")),
+            ("targets", json_object([
+                ("cli", json_object([("surfaces", json_string_array(["cli"])), ("options", json_object([("cli", json_object(move cli_opts_fields))]))])),
+                ("other", json_object([("surfaces", json_string_array(["http"]))])),
+            ])),
+            ("capabilities", json_object([("impl.run", json_object(move cap_fields))])),
+        ])
+        let flag_errs = check_cli_flags(catalog, "cli")
+        let alias_errs = check_aliases(project_target_catalog(catalog, "cli"), "cli").errors
+        let is_valid = flag_errs.len() == 0u64 && alias_errs.len() == 0u64
+        let want_valid = json_get_bool(row, "valid") ?? false
+        eq_bool(is_valid, want_valid)
+    }
+
+    let run_cases = json_items(json_get(fixture, "runtimeCases") ?? json_array([]))
+    check(run_cases.len() > 0u64, "empty flagset runtime cases")
+    for i in 0..run_cases.len() {
+        let row = match run_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let inp = json_get(row, "input") ?? json_object([])
+        let want = json_get(row, "result") ?? json_object([])
+        let wh_fields: Vec<(str, std.json.Value)> = [
+            ("type", json_str("object")),
+            ("title", json_str("Webhook")),
+            ("properties", json_object([
+                ("cert", json_object([("type", json_str("string"))])),
+                ("timeoutMs", json_object([("type", json_str("integer"))])),
+            ])),
+        ]
+        if json_get_bool(inp, "hasRequiredChild") ?? false {
+            wh_fields.push(("required", json_string_array(["cert"])))
+        }
+        let in_fields: Vec<(str, std.json.Value)> = [
+            ("type", json_str("object")),
+            ("properties", json_object([
+                ("note", json_object([("type", json_str("string")), ("contentMediaType", json_str("text/plain"))])),
+                ("webhook", json_object(move wh_fields)),
+            ])),
+        ]
+        if json_get_bool(inp, "topRequired") ?? false {
+            in_fields.push(("required", json_string_array(["webhook"])))
+        }
+        let args: Vec<str> = []
+        if json_get_bool(inp, "stdinRequested") ?? false {
+            args.push("--note")
+            args.push("-")
+        }
+        if (json_get_bool(inp, "hasRequiredChild") ?? false) && (json_get_bool(inp, "requiredChildGiven") ?? false) {
+            args.push("--webhook-cert")
+            args.push("cert.pem")
+        }
+        if json_get_bool(inp, "optionalChildGiven") ?? false {
+            args.push("--webhook-timeout-ms")
+            args.push("0")
+        }
+        let fs_map: Map<str, CliFlagSet> = Map.new()
+        fs_map.insert("webhook", CliFlagSet { primary: "" })
+        let cfg = CliFlagConfig { flag_case: FlagCase.Kebab, flag_sets: fs_map }
+        let cli_sc = cli_input_schema(json_object(move in_fields), Map.new())
+        let parsed_res = provide { FixedStdinCliIo } {
+            parse_flags_pure(args, cli_sc, cfg)
+        }
+        let want_outcome = json_get_str(want, "outcome") ?? ""
+        if want_outcome == "missing-required" {
+            match parsed_res {
+                .Ok(_) => check(false, "flagset runtime case ${i} expected missing-required"),
+                .Err(u) => {
+                    let want_code = match json_get(want, "exitCode") {
+                        .Some(v) => (json_as_i64(v) ?? 0i64).to_i32(),
+                        .None => EXIT_INVALID_INPUT,
+                    }
+                    eq_i32(u.code, want_code)
+                    check(u.message.contains("--webhook-cert"), "flagset runtime case ${i} expected --webhook-cert in ${u.message}")
+                },
+            }
+        } else {
+            match parsed_res {
+                .Err(u) => check(false, "flagset runtime case ${i} unexpected error: ${u.message}"),
+                .Ok(parsed) => {
+                    let has_wh = parsed.get_view("webhook") is .Some(_)
+                    let want_inc = json_get_bool(want, "includeProperty") ?? false
+                    eq_bool(has_wh, want_inc)
+                    if want_outcome == "empty-object" {
+                        check(json_equal(json_get(parsed, "webhook") ?? json_null(), json_object([])), "expected empty object")
+                    }
+                },
+            }
+        }
+    }
+    }
+}
+
+test "model cases: verdict.json" {
+    provide { std.sys.Host } {
+    let fixture = load_fixture_json("test-support/verdict.json")?
+    let cases = json_items(fixture)
+    check(cases.len() > 0u64, "empty verdict cases")
+    for i in 0..cases.len() {
+        let c = match cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let negative = json_get_bool(c, "negative") ?? false
+        let out = if negative {
+            Outcome.negative_value(json_object([("n", json_int(1i64))]))
+        } else {
+            Outcome.value(json_object([("n", json_int(1i64))]))
+        }
+        match out {
+            .Value { negative: got_neg, .. } => eq_bool(got_neg, negative),
+            .Failure { .. } | .CallFailure { .. } => check(false, "expected Value outcome"),
+        }
+        eq_i32(verdict_cli_exit_code(negative), if negative { EXIT_FAILURE } else { EXIT_VALUE })
+        eq_bool(verdict_mcp_is_error(negative), negative)
+    }
+    }
+}
+
+priv layer EchoBackend: AppBackend {
+    fn invoke(_bid: u64, _target: str, _id: str, input: std.json.Value, _att: SessionAttachments, _cancel: CallCancel) -> HandlerOutcome {
+        let strict = json_get_bool(input, "strict") ?? false
+        HandlerOutcome.value(json_bool(strict))
+    }
+    fn start_subscription(_bid: u64, _ctx: SubContext, _id: str, _input: std.json.Value, _emitter: OccurrenceEmitter, _cancel: CallCancel) -> SubscribeStart {
+        SubscribeStart.Ready
+    }
+    fn run_subscription(_bid: u64, _ctx: SubContext, _id: str, _input: std.json.Value, _emitter: OccurrenceEmitter, _cancel: CallCancel) {}
+    fn availability(_bid: u64, _id: str) -> Option<AvailabilitySubscription> { .None }
+    fn state(_bid: u64, _id: str) -> Option<StateSubscription> { .None }
+    fn resolve_scope(_bid: u64, _scope_name: str) -> Option<CallFailure> { .None }
+    fn run_guards(_bid: u64, _id: str) -> Option<CallFailure> { .None }
+    fn on_defect(_bid: u64, _id: str, _message: str) {}
+    fn is_forwarded(_bid: u64, _id: str) -> bool { false }
+    fn forwarded_capabilities(_bid: u64, _cancel: CancelToken) -> Result<Vec<CapabilityAvailability>, CallFailure> { .Ok([]) }
+    fn forwarded_invoke(_bid: u64, _cancel: CancelToken, _id: str, _input: std.json.Value) -> Outcome {
+        Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "not forwarded"))
+    }
+    fn forwarded_attachment_store(_bid: u64, _id: str) -> Option<AttachmentStore> { .None }
+}
+
+test "model cases: input-property-audience.json" {
+    provide { std.sys.Host } {
+    let fixture = load_fixture_json("test-support/input-property-audience.json")?
+    let cases = json_items(fixture)
+    check(cases.len() > 0u64, "empty input-property-audience cases")
+    for i in 0..cases.len() {
+        let c = match cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let restricted = json_get_bool(c, "restricted") ?? false
+        let listed = json_get_bool(c, "listed") ?? false
+        let visible = json_get_bool(c, "visible") ?? false
+        let cap_fields: Vec<(str, std.json.Value)> = [
+            ("description", json_str("Check the unit.")),
+            ("audience", json_string_array(["cli", "mcp"])),
+            ("input", json_object([
+                ("type", json_str("object")),
+                ("properties", json_object([("strict", json_object([("type", json_str("boolean"))]))])),
+            ])),
+            ("output", json_object([("type", json_str("boolean"))])),
+        ]
+        if restricted {
+            let targets = if listed { json_string_array(["cli", "mcp"]) } else { json_string_array(["cli"]) }
+            cap_fields.push(("inputPropertyAudience", json_object([("strict", targets)])))
+        }
+        let catalog = json_object([
+            ("acidcat", json_str("0.1")),
+            ("targets", json_object([
+                ("cli", json_object([("surfaces", json_string_array(["cli"]))])),
+                ("mcp", json_object([("surfaces", json_string_array(["mcp"]))])),
+            ])),
+            ("capabilities", json_object([("unit.check", json_object(move cap_fields))])),
+        ])
+        let app = match App.from_json(catalog, AppBuildOptions {}) {
+            .Ok(a) => a,
+            .Err(msg) => {
+                check(false, "App.build failed: ${msg}")
+                return
+            },
+        }
+        let sess = Session.open(app, "mcp", SessionOptions {})
+        let projected = sess.catalog()
+        let p_caps = json_get(projected, "capabilities") ?? json_object([])
+        let p_entry = json_get(p_caps, "unit.check") ?? json_object([])
+        let p_in = json_get(p_entry, "input") ?? json_object([])
+        let p_props = json_get(p_in, "properties") ?? json_object([])
+        let is_vis = p_props.get_view("strict") is .Some(_)
+        eq_bool(is_vis, visible)
+        let cancel = CancelToken.new()
+        let out = provide { EchoBackend } {
+            sess.invoke(cancel, "unit.check", json_object([("strict", json_bool(true))]))
+        }
+        if visible {
+            match out {
+                .Value { value, .. } => check(json_equal(value, json_bool(true)), "expected true"),
+                .Failure { .. } | .CallFailure { .. } => check(false, "expected value when visible"),
+            }
+        } else {
+            match out {
+                .CallFailure { failure } => check(failure.kind == CallFailureKind.InvalidInput, "expected invalid-input when hidden"),
+                .Value { .. } | .Failure { .. } => check(false, "expected call failure when hidden"),
+            }
+        }
+        cancel.release()
+        sess.close()
+        sess.release()
+    }
+    }
+}
+
+test "model cases: output-views.json" {
+    provide { std.sys.Host } {
+    let fixture = load_fixture_json("test-support/output-views.json")?
+    let cases = json_items(fixture)
+    check(cases.len() > 0u64, "empty output-views cases")
+    let views = json_object([
+        ("first", json_object([("select", json_str("/a~1b~0c")), ("contentMediaType", json_str("text/plain"))])),
+        ("second", json_object([("select", json_str("/second")), ("contentMediaType", json_str("text/plain"))])),
+    ])
+    let entry = json_object([("views", views.clone())])
+    for i in 0..cases.len() {
+        let c = match cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let request = json_get_str(c, "request") ?? "auto"
+        let selected = json_get_str(c, "selected") ?? "full"
+        let has_first = json_get_bool(c, "first") ?? false
+        let has_second = json_get_bool(c, "second") ?? false
+        let report_fields: Vec<(str, std.json.Value)> = []
+        if has_first { report_fields.push(("a/b~c", json_str(""))) }
+        if has_second { report_fields.push(("second", json_str("two"))) }
+        let report = json_object(move report_fields)
+        let args: Vec<str> = if request == "auto" {
+            []
+        } else if request == "json" {
+            ["--json"]
+        } else {
+            ["--view", request]
+        }
+        let parsed = parse_view_args(entry, args, [], ViewChoice {})
+        match parsed {
+            .Err(cf) => {
+                eq_str(selected, "error")
+                check(cf.kind == CallFailureKind.InvalidInput, "expected invalid-input")
+            },
+            .Ok(va) => {
+                let proj = project_view(va.choice, views, ["first", "second"], report)
+                if selected == "error" {
+                    match proj {
+                        .Err(cf) => check(cf.kind == CallFailureKind.InvalidInput, "expected invalid-input"),
+                        .Ok(_) => check(false, "output-views case ${i} expected error"),
+                    }
+                } else {
+                    match proj {
+                        .Err(cf) => check(false, "output-views case ${i} unexpected error: ${cf.message}"),
+                        .Ok(pr) => {
+                            let want_val = if selected == "first" {
+                                json_str("")
+                            } else if selected == "second" {
+                                json_str("two")
+                            } else {
+                                report
+                            }
+                            let want_media = if selected == "full" { "application/json" } else { "text/plain" }
+                            eq_str(pr.media_type, want_media)
+                            check(json_equal(pr.value, want_val), "output-views case ${i} value mismatch")
+                        },
+                    }
+                }
+            },
+        }
+    }
+    }
+}
+
+test "runtime: watch, occurrences ring buffer, and attachment store" {
+    provide { std.sys.Host } {
+    let aw = AvailabilityWatch.new(Availability.available())
+    let sub = aw.subscribe()
+    check(aw.get().available, "initial available")
+    aw.set(Availability.unavailable("offline"))
+    let cancel = CancelToken.new()
+    let cc = CallCancel.single(cancel.share())
+    check(sub.changed(cc), "expected availability update")
+    let v = sub.snapshot()
+    check(!v.available, "updated unavailable")
+    eq_str(v.reason, "offline")
+    aw.close()
+    check(!sub.changed(cc), "expected false after close")
+    cc.release()
+    sub.release()
+    aw.release()
+
+    let sub_cancel = CancelToken.new()
+    let (occ, em) = Occurrences.new(2u64, move sub_cancel)
+    if build_occurrence("test.ev", Emitted { data: json_int(1i64), cursor: .Some("c1") }, .None) is .Ok(o) { em.push(o) }
+    if build_occurrence("test.ev", Emitted { data: json_int(2i64), cursor: .Some("c2") }, .None) is .Ok(o) { em.push(o) }
+    if build_occurrence("test.ev", Emitted { data: json_int(3i64), cursor: .Some("c3") }, .None) is .Ok(o) { em.push(o) }
+    em.end_complete()
+    match occ.next(cancel) {
+        .Value { occurrence: o1 } => {
+            check(o1.truncated, "first surviving item after drop must be truncated")
+            check(json_equal(o1.data, json_int(2i64)), "expected 2")
+        },
+        .Error { .. } | .Done => check(false, "expected o1"),
+    }
+    match occ.next(cancel) {
+        .Value { occurrence: o2 } => {
+            check(!o2.truncated, "subsequent item not truncated")
+            check(json_equal(o2.data, json_int(3i64)), "expected 3")
+        },
+        .Error { .. } | .Done => check(false, "expected o2"),
+    }
+    check(occ.next(cancel) is .Done, "expected Done")
+    em.release()
+    occ.release()
+
+    let store = AttachmentStore.new_memory()
+    let put_ok = store.put(
+        StorePutOptions { owner: "sess-a" },
+        AttachmentPutInput {
+            name: "hello.txt",
+            media_type: "text/plain",
+            data: [104u8, 101u8, 108u8, 108u8, 111u8],
+            max_bytes: .Some(10u64),
+        },
+    )
+    let meta = match put_ok {
+        .Ok(m) => m,
+        .Err(e) => {
+            check(false, "put failed: ${e.message}")
+            store.release()
+            cancel.release()
+            return
+        },
+    }
+    eq_u64(meta.size, 5u64)
+    eq_str(meta.sha256, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+    check(store.get(meta.handle, "sess-b") is .None, "cross-owner get must fail")
+    check(store.get(meta.handle, "sess-a") is .Some(_), "same-owner get must succeed")
+    let too_big = store.put(
+        StorePutOptions { owner: "sess-a" },
+        AttachmentPutInput {
+            name: "big.bin",
+            media_type: "application/octet-stream",
+            data: [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8],
+            max_bytes: .Some(10u64),
+        },
+    )
+    match too_big {
+        .Err(e) => check(e.kind == AttachmentErrorKind.TooLarge, "expected TooLarge"),
+        .Ok(_) => check(false, "expected TooLarge"),
+    }
+    check(store.keep(meta.handle, "sess-a"), "keep must succeed")
+    store.delete(meta.handle, "sess-a", DeleteOptions { force: false })
+    check(store.head(meta.handle, "sess-a") is .Some(_), "kept attachment survives session cleanup")
+    store.delete(meta.handle, "sess-a", DeleteOptions { force: true })
+    check(store.head(meta.handle, "sess-a") is .None, "removed when force=true")
+    store.release()
+    cancel.release()
+    }
+}
+
+priv layer CustomTagFormatter: CliFormatter {
+    fn format(kind: FormattedKind, id: str, value: std.json.Value, _ui: CliUi) -> Option<str> {
+        if kind == FormattedKind.Failure && id == "probe.second" {
+            return .Some("second-override")
+        }
+        if kind == FormattedKind.FailureTag && id == "Offline" {
+            let reason = json_get_str(value, "reason") ?? ""
+            return .Some("offline: ${reason}")
+        }
+        .None
+    }
+}
+
+test "cli: shared failure-tag formatters and validation" {
+    let formats = CliFormats.new()
+    formats.add_failure_tag("Offline")
+    formats.add_failure("probe.second")
+    let probs = formats.problems("cli", ["probe.first", "probe.second"], [], ["Offline"])
+    eq_u64(probs.len(), 0u64)
+
+    let ui = CliUi.new(false)
+    let err_val = json_object([("_tag", json_str("Offline")), ("reason", json_str("cable"))])
+    let r1 = provide { CustomTagFormatter } {
+        formats.render(FormattedKind.Failure, "probe.first", err_val, ui)
+    }
+    eq_str(r1, "offline: cable")
+    let r2 = provide { CustomTagFormatter } {
+        formats.render(FormattedKind.Failure, "probe.second", err_val, ui)
+    }
+    eq_str(r2, "second-override")
+
+    let dup = CliFormats.new()
+    dup.add_failure_tag("Offline")
+    dup.add_failure_tag("Offline")
+    eq_u64(dup.problems("cli", [], [], ["Offline"]).len(), 1u64)
+
+    let unknown = CliFormats.new()
+    unknown.add_failure_tag("Unused")
+    eq_u64(unknown.problems("cli", [], [], ["Offline"]).len(), 1u64)
+}

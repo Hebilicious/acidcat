@@ -1,0 +1,840 @@
+namespace acidcat.core.fixture
+
+priv linear struct HoldEntry {
+    id: u64,
+    key: str,
+    released: bool,
+    wake: acidcat.core.Wake,
+}
+
+priv linear struct WatcherEntry {
+    id: u64,
+    key: str,
+    claimed: bool,
+    queue: Vec<str>,
+    wake: acidcat.core.Wake,
+}
+
+pub linear struct FixtureInner {
+    blocks: bool,
+    next_hold: u64,
+    holds: Vec<HoldEntry>,
+    next_watcher: u64,
+    watchers: Vec<WatcherEntry>,
+    starts_echo: i64,
+    starts_ticks: i64,
+    switch_avail: acidcat.core.AvailabilityWatch,
+    switch_state: acidcat.core.StateWatch,
+}
+
+priv fn drop_fixture_inner(move inner: FixtureInner) {
+    let FixtureInner { blocks, next_hold, holds, next_watcher, watchers, starts_echo, starts_ticks, switch_avail, switch_state } = move inner
+    let _ = blocks
+    let _ = next_hold
+    let _ = next_watcher
+    let _ = starts_echo
+    let _ = starts_ticks
+    switch_avail.close()
+    switch_state.close()
+    switch_avail.release()
+    switch_state.release()
+    std.Vec.drain_with<HoldEntry>(move holds) { move h =>
+        drop_hold_entry(move h)
+    }
+    std.Vec.drain_with<WatcherEntry>(move watchers) { move w =>
+        drop_watcher_entry(move w)
+    }
+}
+
+pub fn new_fixture_state(blocks: bool) -> std.sync.Shared<std.sync.Mutex<FixtureInner>> {
+    let inner = FixtureInner {
+        blocks,
+        next_hold: 0u64,
+        holds: Vec.new_linear<HoldEntry>(),
+        next_watcher: 0u64,
+        watchers: Vec.new_linear<WatcherEntry>(),
+        starts_echo: 0i64,
+        starts_ticks: 0i64,
+        switch_avail: acidcat.core.AvailabilityWatch.new(acidcat.core.Availability.available()),
+        switch_state: acidcat.core.StateWatch.new(j_obj([("on", j_bool(true))])),
+    }
+    std.sync.Shared.new_mutex<FixtureInner>(move inner)
+}
+
+pub fn release_fixture_state(move s: std.sync.Shared<std.sync.Mutex<FixtureInner>>) {
+    std.sync.Shared.release_mutex_with<FixtureInner>(move s) { move fi =>
+        drop_fixture_inner(move fi)
+    }
+}
+
+priv fn state_is_blocking(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>) -> bool {
+    std.sync.Shared.with_mutex<FixtureInner, bool>(s) { mut inner =>
+        inner.blocks
+    }
+}
+
+priv fn state_inc_echo(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>) {
+    std.sync.Shared.with_mutex<FixtureInner, ()>(s) { mut inner =>
+        inner.starts_echo = inner.starts_echo + 1i64
+    }
+}
+
+priv fn state_inc_ticks(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>) {
+    std.sync.Shared.with_mutex<FixtureInner, ()>(s) { mut inner =>
+        inner.starts_ticks = inner.starts_ticks + 1i64
+    }
+}
+
+priv fn state_starts(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>) -> (i64, i64) {
+    std.sync.Shared.with_mutex<FixtureInner, (i64, i64)>(s) { mut inner =>
+        (inner.starts_echo, inner.starts_ticks)
+    }
+}
+
+priv fn state_add_hold(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, key: str, move wake: acidcat.core.Wake) -> u64 {
+    std.sync.Shared.with_mutex<FixtureInner, u64>(s) { mut inner =>
+        inner.next_hold = inner.next_hold + 1u64
+        let id = inner.next_hold
+        inner.holds.push_linear(HoldEntry { id, key: key.clone(), released: false, wake })
+        id
+    }
+}
+
+priv fn state_is_hold_released(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, id: u64) -> bool {
+    std.sync.Shared.with_mutex<FixtureInner, bool>(s) { mut inner =>
+        for i in 0..inner.holds.len() {
+            if inner.holds[i].id == id {
+                return inner.holds[i].released
+            }
+        }
+        true
+    }
+}
+
+priv fn drop_hold_entry(move h: HoldEntry) {
+    let HoldEntry { id, key, released, wake } = move h
+    let _ = id
+    let _ = key
+    let _ = released
+    wake.release()
+}
+
+priv fn drop_watcher_entry(move w: WatcherEntry) {
+    let WatcherEntry { id, key, claimed, queue, wake } = move w
+    let _ = id
+    let _ = key
+    let _ = claimed
+    let _ = queue
+    wake.release()
+}
+
+priv fn state_remove_hold(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, id: u64) {
+    let removed = std.sync.Shared.with_mutex<FixtureInner, Option<HoldEntry>>(s) { mut inner =>
+        let keep = Vec.new_linear<HoldEntry>()
+        let old = std.mem.replace<Vec<HoldEntry>>(mut inner.holds, move keep)
+        let found: Option<HoldEntry> = .None
+        std.Vec.drain_with<HoldEntry>(move old) { move entry =>
+            if entry.id == id && found is .None {
+                let prev = std.mem.replace<Option<HoldEntry>>(mut found, .Some(entry))
+                if move prev is .Some(p) { drop_hold_entry(move p) }
+            } else {
+                inner.holds.push_linear(move entry)
+            }
+        }
+        found
+    }
+    if move removed is .Some(h) {
+        drop_hold_entry(move h)
+    }
+}
+
+priv fn state_held_keys(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<FixtureInner, Vec<str>>(s) { mut inner =>
+        let out: Vec<str> = Vec.with_capacity(inner.holds.len())
+        for i in 0..inner.holds.len() {
+            out.push(inner.holds[i].key.clone())
+        }
+        out
+    }
+}
+
+priv fn state_release_key(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, key: str) {
+    let wakes = std.sync.Shared.with_mutex<FixtureInner, Vec<acidcat.core.Wake>>(s) { mut inner =>
+        let list = Vec.new_linear<acidcat.core.Wake>()
+        for i in 0..inner.holds.len() {
+            if inner.holds[i].key == key {
+                inner.holds[i].released = true
+                list.push_linear(inner.holds[i].wake.share())
+            }
+        }
+        list
+    }
+    std.Vec.drain_with<acidcat.core.Wake>(move wakes) { move w =>
+        w.notify()
+        w.release()
+    }
+}
+
+priv fn state_add_watcher(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, key: str, move wake: acidcat.core.Wake) -> u64 {
+    std.sync.Shared.with_mutex<FixtureInner, u64>(s) { mut inner =>
+        inner.next_watcher = inner.next_watcher + 1u64
+        let id = inner.next_watcher
+        inner.watchers.push_linear(WatcherEntry { id, key: key.clone(), claimed: false, queue: [], wake })
+        id
+    }
+}
+
+priv fn state_claim_watcher(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, key: str) -> Option<(u64, acidcat.core.Wake)> {
+    std.sync.Shared.with_mutex<FixtureInner, Option<(u64, acidcat.core.Wake)>>(s) { mut inner =>
+        for i in 0..inner.watchers.len() {
+            if inner.watchers[i].key == key && !inner.watchers[i].claimed {
+                inner.watchers[i].claimed = true
+                return .Some((inner.watchers[i].id, inner.watchers[i].wake.share()))
+            }
+        }
+        .None
+    }
+}
+
+priv fn state_pop_watcher_values(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, id: u64) -> Vec<str> {
+    std.sync.Shared.with_mutex<FixtureInner, Vec<str>>(s) { mut inner =>
+        for i in 0..inner.watchers.len() {
+            if inner.watchers[i].id == id {
+                return std.mem.replace<Vec<str>>(mut inner.watchers[i].queue, [])
+            }
+        }
+        []
+    }
+}
+
+priv fn state_remove_watcher(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, id: u64) {
+    let removed = std.sync.Shared.with_mutex<FixtureInner, Option<WatcherEntry>>(s) { mut inner =>
+        let keep = Vec.new_linear<WatcherEntry>()
+        let old = std.mem.replace<Vec<WatcherEntry>>(mut inner.watchers, move keep)
+        let found: Option<WatcherEntry> = .None
+        std.Vec.drain_with<WatcherEntry>(move old) { move entry =>
+            if entry.id == id && found is .None {
+                let prev = std.mem.replace<Option<WatcherEntry>>(mut found, .Some(entry))
+                if move prev is .Some(p) { drop_watcher_entry(move p) }
+            } else {
+                inner.watchers.push_linear(move entry)
+            }
+        }
+        found
+    }
+    if move removed is .Some(w) {
+        drop_watcher_entry(move w)
+    }
+}
+
+priv fn state_watching_keys(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<FixtureInner, Vec<str>>(s) { mut inner =>
+        let out: Vec<str> = Vec.with_capacity(inner.watchers.len())
+        for i in 0..inner.watchers.len() {
+            out.push(inner.watchers[i].key.clone())
+        }
+        out
+    }
+}
+
+priv fn state_signal_watchers(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, key: str, value: str) -> i64 {
+    let (delivered, wakes) = std.sync.Shared.with_mutex<FixtureInner, (i64, Vec<acidcat.core.Wake>)>(s) { mut inner =>
+        let count: i64 = 0i64
+        let list = Vec.new_linear<acidcat.core.Wake>()
+        for i in 0..inner.watchers.len() {
+            if inner.watchers[i].key == key {
+                inner.watchers[i].queue.push(value.clone())
+                list.push_linear(inner.watchers[i].wake.share())
+                count = count + 1i64
+            }
+        }
+        (count, list)
+    }
+    std.Vec.drain_with<acidcat.core.Wake>(move wakes) { move w =>
+        w.notify()
+        w.release()
+    }
+    delivered
+}
+
+priv fn touch_file(path: str) needs { std.sys.Fs } {
+    let empty: Vec<u8> = []
+    let _ = try {
+        std.sys.Fs.write(path, empty)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn remove_file_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn sleep_forever() needs { std.tasks.Tasks } {
+    let keep_sleeping = true
+    while keep_sleeping {
+        let _ = try {
+            std.tasks.sleep(std.time.seconds(60i64))?
+            true
+        } catch {
+            std.tasks.Cancelled { .. } => false,
+        }
+    }
+}
+
+priv fn block_ignoring_cancellation(cancel: acidcat.core.CallCancel, marker: Option<str>) needs { std.sys.Fs, std.tasks.Tasks } {
+    if marker is .Some(path) {
+        if path.len() > 0u64 {
+            touch_file(path)
+            cancel.wait()
+            touch_file("${path}.cancelled")
+        }
+    }
+    sleep_forever()
+}
+
+priv fn run_hold(
+    state: std.sync.Shared<std.sync.Mutex<FixtureInner>>,
+    key: str,
+    marker: Option<str>,
+    cancel: acidcat.core.CallCancel,
+) needs { std.sys.Fs, std.tasks.Tasks } {
+    let wake = acidcat.core.Wake.new()
+    let id = state_add_hold(state, key, wake.share())
+    if state_is_blocking(state) {
+        block_ignoring_cancellation(cancel, marker)
+        state_remove_hold(state, id)
+        wake.release()
+        return
+    }
+    let marker_path = match marker {
+        .Some(p) => if p.len() > 0u64 { p.clone() } else { "" },
+        .None => "",
+    }
+    if marker_path.len() > 0u64 {
+        touch_file(marker_path)
+    }
+    cancel.register_wake(wake.share())
+    while !cancel.is_cancelled() && !state_is_hold_released(state, id) {
+        wake.wait()
+    }
+    if marker_path.len() > 0u64 {
+        remove_file_quiet(marker_path)
+    }
+    state_remove_hold(state, id)
+    wake.release()
+}
+
+priv fn after_cursor(cursor: Option<str>) -> i64 {
+    let .Some(s) = cursor else { return 1i64 }
+    let parsed = try {
+        std.text.parse_i64(s)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return 1i64,
+    }
+    if parsed < 0i64 { return 1i64 }
+    parsed + 1i64
+}
+
+priv fn make_numbered(n: i64) -> std.json.Value {
+    let note = if n % 4i64 == 0i64 { j_str("four") } else { acidcat.core.json_null() }
+    let parity = if n % 2i64 == 0i64 { "even" } else { "odd" }
+    let tags: Vec<std.json.Value> = []
+    if n % 3i64 == 0i64 { tags.push(j_str("three")) }
+    if n % 5i64 == 0i64 { tags.push(j_str("five")) }
+    j_obj([
+        ("n", j_int(n)),
+        ("note", note),
+        ("parity", j_str(parity)),
+        ("tags", j_arr(tags)),
+    ])
+}
+
+priv fn filter_keeps_item(filter: std.json.Value, item: std.json.Value) -> bool {
+    let field = acidcat.core.json_get_str(filter, "field") ?? ""
+    let op = acidcat.core.json_get_str(filter, "op") ?? "="
+    let values_raw = acidcat.core.json_get(filter, "values") ?? j_arr([])
+    let values: Vec<std.json.Value> = match values_raw {
+        .List { items } => {
+            let v: Vec<std.json.Value> = Vec.with_capacity(items.len())
+            for i in 0..items.len() { v.push(items.get(i).clone()) }
+            v
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => [],
+    }
+    let item_val = acidcat.core.json_get(item, field) ?? acidcat.core.json_null()
+    let matched = if field == "tags" {
+        let tag_items: Vec<std.json.Value> = match item_val {
+            .List { items } => {
+                let v: Vec<std.json.Value> = Vec.with_capacity(items.len())
+                for i in 0..items.len() { v.push(items.get(i).clone()) }
+                v
+            },
+            .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => [],
+        }
+        for tv in tag_items {
+            let hit = for fv in values {
+                if acidcat.core.json_equal(tv, fv) { break true }
+            } else {
+                false
+            }
+            if hit { break true }
+        } else {
+            false
+        }
+    } else {
+        for fv in values {
+            if acidcat.core.json_equal(item_val, fv) { break true }
+        } else {
+            false
+        }
+    }
+    if op == "!=" { !matched } else { matched }
+}
+
+priv fn compute_page(input: std.json.Value) -> std.json.Value {
+    let count = match acidcat.core.json_get(input, "count") {
+        .Some(v) => acidcat.core.json_as_i64(v) ?? 0i64,
+        .None => 0i64,
+    }
+    let limit = match acidcat.core.json_get(input, "limit") {
+        .Some(v) => (acidcat.core.json_as_i64(v) ?? 10i64).to_u64(),
+        .None => 10u64,
+    }
+    let cursor = acidcat.core.json_get_str(input, "cursor")
+    let filters: Vec<std.json.Value> = match acidcat.core.json_get(input, "where") {
+        .Some(.List { items }) => {
+            let v: Vec<std.json.Value> = Vec.with_capacity(items.len())
+            for i in 0..items.len() { v.push(items.get(i).clone()) }
+            v
+        },
+        .Some(_) | .None => [],
+    }
+    let start = after_cursor(cursor)
+    let out_items: Vec<std.json.Value> = []
+    let last_n: i64 = 0i64
+    let more = false
+    let n = start
+    while n <= count {
+        let item = make_numbered(n)
+        let keep = for f in filters {
+            if !filter_keeps_item(f, item) { break false }
+        } else {
+            true
+        }
+        if keep {
+            if out_items.len() < limit {
+                out_items.push(move item)
+                last_n = n
+            } else {
+                more = true
+                break
+            }
+        }
+        n = n + 1i64
+    }
+    let next_cursor = if more && out_items.len() > 0u64 {
+        j_str("${last_n}")
+    } else {
+        acidcat.core.json_null()
+    }
+    j_obj([
+        ("items", j_arr(out_items)),
+        ("nextCursor", next_cursor),
+    ])
+}
+
+priv fn guard_failure_from_input(input: std.json.Value, is_event: bool) -> acidcat.core.CallFailure {
+    let kind_str = acidcat.core.json_get_str(input, "kind") ?? "forbidden"
+    let kind = if kind_str == "unauthenticated" {
+        acidcat.core.CallFailureKind.Unauthenticated
+    } else if kind_str == "rate-limited" {
+        acidcat.core.CallFailureKind.RateLimited
+    } else {
+        acidcat.core.CallFailureKind.Forbidden
+    }
+    let msg = if is_event {
+        "Guard rejected event with ${kind_str}."
+    } else {
+        "Guard rejected with ${kind_str}."
+    }
+    let retry: Option<u64> = match acidcat.core.json_get(input, "retryAfterSeconds") {
+        .Some(v) => match acidcat.core.json_as_i64(v) {
+            .Some(n) => if n >= 0i64 { .Some(n.to_u64()) } else { .None },
+            .None => .None,
+        },
+        .None => .None,
+    }
+    acidcat.core.CallFailure {
+        kind,
+        message: msg,
+        retry_after_seconds: retry,
+    }
+}
+
+priv fn str_to_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(s.len())
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): acidcat.core.AppBackend needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+
+    fn invoke(
+        _backend_id: u64,
+        _target: str,
+        id: str,
+        input: std.json.Value,
+        attachments: acidcat.core.SessionAttachments,
+        cancel: acidcat.core.CallCancel,
+    ) -> acidcat.core.HandlerOutcome {
+        if id == "fixture.serve" {
+            let marker = acidcat.core.json_get_str(input, "marker") ?? ""
+            let stuck = acidcat.core.json_get_bool(input, "stuck") ?? false
+            if marker.len() > 0u64 {
+                touch_file(marker)
+            }
+            cancel.wait()
+            if stuck {
+                sleep_forever()
+            }
+            if marker.len() > 0u64 {
+                touch_file("${marker}.closed")
+            }
+            return acidcat.core.HandlerOutcome.value(j_obj([("closed", j_bool(true))]))
+        }
+        if id == "fixture.check" {
+            let path = acidcat.core.json_get_str(input, "path") ?? ""
+            let strict = acidcat.core.json_get_bool(input, "strict") ?? false
+            let line: i64 = if path == "invalid" { 0i64 } else { 1i64 }
+            let passed = path == "good" || (path == "warning" && !strict)
+            let report = j_obj([
+                ("passed", j_bool(passed)),
+                ("path", j_str(path)),
+                ("line", j_int(line)),
+            ])
+            if !passed && path != "ordinary" {
+                return acidcat.core.HandlerOutcome.negative_value(move report)
+            }
+            return acidcat.core.HandlerOutcome.value(move report)
+        }
+        if id == "fixture.echo" {
+            state_inc_echo(state)
+            return acidcat.core.HandlerOutcome.value(input.clone())
+        }
+        if id == "fixture.refuse" {
+            return acidcat.core.HandlerOutcome.failure(j_obj([
+                ("_tag", j_str("Refused")),
+                ("reason", j_str("No.")),
+            ]))
+        }
+        if id == "fixture.crash" {
+            return acidcat.core.HandlerOutcome.defect("secret internal detail")
+        }
+        if id == "fixture.guard" {
+            return acidcat.core.HandlerOutcome.call_failure(guard_failure_from_input(input, false))
+        }
+        if id == "fixture.hold" {
+            let key = acidcat.core.json_get_str(input, "key") ?? ""
+            let marker = acidcat.core.json_get_str(input, "marker")
+            run_hold(state, key, marker, cancel)
+            return acidcat.core.HandlerOutcome.value(j_obj([("key", j_str(key))]))
+        }
+        if id == "fixture.finish" {
+            let key = acidcat.core.json_get_str(input, "key") ?? ""
+            run_hold(state, key, .None, cancel)
+            return acidcat.core.HandlerOutcome.value(j_obj([("key", j_str(key))]))
+        }
+        if id == "fixture.held" {
+            return acidcat.core.HandlerOutcome.value(j_obj([("keys", j_strs(state_held_keys(state)))]))
+        }
+        if id == "fixture.note" || id == "fixture.raw" || id == "fixture.read" || id == "fixture.flags" || id == "fixture.flagsets" || id == "fixture.repeat" {
+            return acidcat.core.HandlerOutcome.value(input.clone())
+        }
+        if id == "fixture.document" {
+            let text = acidcat.core.json_get_str(input, "text") ?? ""
+            return acidcat.core.HandlerOutcome.value(j_str(text))
+        }
+        if id == "fixture.format" {
+            let text = acidcat.core.json_get_str(input, "text") ?? ""
+            let path_opt = acidcat.core.json_get_str(input, "path")
+            let check = acidcat.core.json_get_bool(input, "check") ?? false
+            let name = match path_opt {
+                .Some(p) => p.clone(),
+                .None => "-",
+            }
+            if name == "refuse" {
+                return acidcat.core.HandlerOutcome.failure(j_obj([
+                    ("_tag", j_str("Refused")),
+                    ("reason", j_str("Refused.")),
+                ]))
+            }
+            let formatted = text.replace("\t", "  ")
+            let changed: Vec<str> = if formatted != text { [name] } else { [] }
+            let fields: Vec<(str, std.json.Value)> = [("changed", j_strs(changed))]
+            if path_opt is .None && !check {
+                fields.push(("text", j_str(formatted)))
+            }
+            return acidcat.core.HandlerOutcome.value(j_obj(fields))
+        }
+        if id == "fixture.pages" {
+            return acidcat.core.HandlerOutcome.value(compute_page(input))
+        }
+        if id == "fixture.release" {
+            let key = acidcat.core.json_get_str(input, "key") ?? ""
+            state_release_key(state, key)
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == "fixture.hidden" || id == "fixture.toggle" {
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == "fixture.switch.set" {
+            let on = acidcat.core.json_get_bool(input, "on") ?? false
+            let (sw_a, sw_s) = std.sync.Shared.with_mutex<FixtureInner, (acidcat.core.AvailabilityWatch, acidcat.core.StateWatch)>(state) { mut inner =>
+                (inner.switch_avail.share(), inner.switch_state.share())
+            }
+            if on {
+                sw_a.set(acidcat.core.Availability.available())
+            } else {
+                sw_a.set(acidcat.core.Availability.unavailable("The switch is off."))
+            }
+            sw_s.set(j_obj([("on", j_bool(on))]))
+            sw_a.release()
+            sw_s.release()
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == "fixture.signal" {
+            let key = acidcat.core.json_get_str(input, "key") ?? ""
+            let value = acidcat.core.json_get_str(input, "value") ?? ""
+            let delivered = state_signal_watchers(state, key, value)
+            return acidcat.core.HandlerOutcome.value(j_obj([("delivered", j_int(delivered))]))
+        }
+        if id == "fixture.watching" {
+            return acidcat.core.HandlerOutcome.value(j_obj([("keys", j_strs(state_watching_keys(state)))]))
+        }
+        if id == "fixture.starts" {
+            let (e_cnt, t_cnt) = state_starts(state)
+            return acidcat.core.HandlerOutcome.value(j_obj([
+                ("echo", j_int(e_cnt)),
+                ("ticks", j_int(t_cnt)),
+            ]))
+        }
+        if id == "fixture.attachment.inspect" {
+            let handle = acidcat.core.json_get_str(input, "file") ?? ""
+            let keep = acidcat.core.json_get_bool(input, "keep") ?? false
+            let .Some(att) = attachments.get(handle) else {
+                return acidcat.core.HandlerOutcome.failure(j_obj([("_tag", j_str(acidcat.core.ATTACHMENT_FAILURE_TAG.clone()))]))
+            }
+            if keep {
+                let _ = attachments.keep(handle)
+            }
+            return acidcat.core.HandlerOutcome.value(j_obj([
+                ("name", j_str(att.meta.name)),
+                ("mediaType", j_str(att.meta.media_type)),
+                ("size", j_int(att.data.len().to_i64())),
+                ("sha256", j_str(att.meta.sha256)),
+            ]))
+        }
+        if id == "fixture.attachment.produce" {
+            let text = acidcat.core.json_get_str(input, "text") ?? ""
+            let media_type = acidcat.core.json_get_str(input, "mediaType") ?? "text/plain"
+            let media = if media_type.len() == 0u64 { "text/plain" } else { media_type }
+            match attachments.put(acidcat.core.AttachmentPutInput {
+                name: "output.txt",
+                media_type: media,
+                data: str_to_bytes(text),
+            }) {
+                .Ok(meta) => return acidcat.core.HandlerOutcome.value(j_obj([("file", j_str(meta.handle))])),
+                .Err(e) => return acidcat.core.HandlerOutcome.call_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, e.message)),
+            }
+        }
+        acidcat.core.HandlerOutcome.call_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.UnknownCapability, "Unknown capability ${id}."))
+    }
+
+    fn start_subscription(
+        _backend_id: u64,
+        ctx: acidcat.core.SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: acidcat.core.OccurrenceEmitter,
+        _cancel: acidcat.core.CallCancel,
+    ) -> acidcat.core.SubscribeStart {
+        if id == "fixture.guarded" {
+            return acidcat.core.SubscribeStart.Refused { failure: guard_failure_from_input(input, true) }
+        }
+        if id == "fixture.ticks" {
+            state_inc_ticks(state)
+            let count = match acidcat.core.json_get(input, "count") {
+                .Some(v) => acidcat.core.json_as_i64(v) ?? 0i64,
+                .None => 0i64,
+            }
+            let gap_opt: Option<i64> = match acidcat.core.json_get(input, "gap") {
+                .Some(v) => acidcat.core.json_as_i64(v),
+                .None => .None,
+            }
+            let n = after_cursor(ctx.cursor)
+            while n <= count {
+                let s = "${n}"
+                let trunc = match gap_opt {
+                    .Some(g) => g == n,
+                    .None => false,
+                }
+                let em = acidcat.core.Emitted {
+                    data: j_obj([("n", j_int(n))]),
+                    event_id: .Some(s.clone()),
+                    cursor: .Some(s),
+                    truncated: trunc,
+                }
+                match acidcat.core.build_occurrence(id, em, ctx.payload_validator) {
+                    .Ok(occ) => emitter.push(occ),
+                    .Err(_) => {
+                        emitter.end_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, "The event failed."))
+                        return acidcat.core.SubscribeStart.Ready
+                    },
+                }
+                n = n + 1i64
+            }
+            emitter.end_complete()
+            return acidcat.core.SubscribeStart.Ready
+        }
+        if id == "fixture.broken" {
+            let em = acidcat.core.Emitted { data: j_obj([("n", j_int(1i64))]) }
+            if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                emitter.push(occ)
+            }
+            emitter.end_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, "The event failed."))
+            return acidcat.core.SubscribeStart.Ready
+        }
+        if id == "fixture.echoes" {
+            let em = acidcat.core.Emitted { data: input.clone() }
+            if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                emitter.push(occ)
+            }
+            emitter.end_complete()
+            return acidcat.core.SubscribeStart.Ready
+        }
+        if id == "fixture.watch" {
+            if !state_is_blocking(state) {
+                let key = acidcat.core.json_get_str(input, "key") ?? ""
+                let w = acidcat.core.Wake.new()
+                let _ = state_add_watcher(state, key, move w)
+                if acidcat.core.json_get_str(input, "marker") is .Some(p) {
+                    if p.len() > 0u64 {
+                        touch_file(p)
+                    }
+                }
+            }
+            return acidcat.core.SubscribeStart.NeedsRunner
+        }
+        if id == "fixture.secret" {
+            return acidcat.core.SubscribeStart.NeedsRunner
+        }
+        acidcat.core.SubscribeStart.Refused {
+            failure: acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.UnknownCapability, "Unknown event ${id}."),
+        }
+    }
+
+    fn run_subscription(
+        _backend_id: u64,
+        ctx: acidcat.core.SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: acidcat.core.OccurrenceEmitter,
+        cancel: acidcat.core.CallCancel,
+    ) {
+        if id == "fixture.secret" {
+            cancel.wait()
+            emitter.end_complete()
+            return
+        }
+        if id == "fixture.watch" {
+            let key = acidcat.core.json_get_str(input, "key") ?? ""
+            let marker = acidcat.core.json_get_str(input, "marker")
+            if state_is_blocking(state) {
+                block_ignoring_cancellation(cancel, marker)
+                emitter.end_complete()
+                return
+            }
+            let claimed = state_claim_watcher(state, key)
+            let (wid, wake) = match move claimed {
+                .Some(pair) => {
+                    let (cid, cw) = move pair
+                    (cid, cw)
+                },
+                .None => {
+                    let w = acidcat.core.Wake.new()
+                    let new_id = state_add_watcher(state, key, w.share())
+                    (new_id, move w)
+                },
+            }
+            let marker_path = match marker {
+                .Some(p) => if p.len() > 0u64 { p.clone() } else { "" },
+                .None => "",
+            }
+            if marker_path.len() > 0u64 {
+                touch_file(marker_path)
+            }
+            cancel.register_wake(wake.share())
+            while !cancel.is_cancelled() && !emitter.is_cancelled() {
+                let vals = state_pop_watcher_values(state, wid)
+                if vals.len() == 0u64 {
+                    wake.wait()
+                    continue
+                }
+                for val in vals {
+                    if cancel.is_cancelled() || emitter.is_cancelled() { break }
+                    let em = acidcat.core.Emitted {
+                        data: j_obj([("key", j_str(key)), ("value", j_str(val))]),
+                    }
+                    if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                        emitter.push(occ)
+                    }
+                }
+            }
+            if marker_path.len() > 0u64 {
+                remove_file_quiet(marker_path)
+            }
+            state_remove_watcher(state, wid)
+            wake.release()
+            emitter.end_complete()
+            return
+        }
+        emitter.end_complete()
+    }
+
+    fn availability(_backend_id: u64, id: str) -> Option<acidcat.core.AvailabilitySubscription> {
+        if id == "fixture.toggle" {
+            let sub = std.sync.Shared.with_mutex<FixtureInner, acidcat.core.AvailabilitySubscription>(state) { mut inner =>
+                inner.switch_avail.subscribe()
+            }
+            return .Some(sub)
+        }
+        .None
+    }
+
+    fn state(_backend_id: u64, id: str) -> Option<acidcat.core.StateSubscription> {
+        if id == "fixture.switch.set" {
+            let sub = std.sync.Shared.with_mutex<FixtureInner, acidcat.core.StateSubscription>(state) { mut inner =>
+                inner.switch_state.subscribe()
+            }
+            return .Some(sub)
+        }
+        .None
+    }
+
+    fn resolve_scope(_backend_id: u64, _scope: str) -> Option<acidcat.core.CallFailure> { .None }
+    fn run_guards(_backend_id: u64, _id: str) -> Option<acidcat.core.CallFailure> { .None }
+    fn on_defect(_backend_id: u64, _id: str, _message: str) {}
+    fn is_forwarded(_backend_id: u64, _id: str) -> bool { false }
+    fn forwarded_capabilities(_backend_id: u64, _cancel: acidcat.core.CancelToken) -> Result<Vec<acidcat.core.CapabilityAvailability>, acidcat.core.CallFailure> { .Ok([]) }
+    fn forwarded_invoke(_backend_id: u64, _cancel: acidcat.core.CancelToken, _id: str, _input: std.json.Value) -> acidcat.core.Outcome {
+        acidcat.core.Outcome.call_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, "not forwarded"))
+    }
+    fn forwarded_attachment_store(_backend_id: u64, _id: str) -> Option<acidcat.core.AttachmentStore> { .None }
+}

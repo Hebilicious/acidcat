@@ -1,0 +1,9 @@
+Package {
+    name: "acidcat.core"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "acidcat.catalog", source: .Path { path: "../catalog/blood" } }
+        Dep { name: "acidcat.jsonschema", source: .Path { path: "../jsonschema-blood" } }
+        Dep { name: "acidcat.capnp", source: .Path { path: "../capnp-blood" } }
+    ]
+}

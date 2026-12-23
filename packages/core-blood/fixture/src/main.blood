@@ -1,0 +1,230 @@
+namespace acidcat.core.fixture
+
+priv fn collect_args() -> Vec<str> needs { std.sys.Env } {
+    let args: Vec<str> = []
+    let i: u64 = 0u64
+    loop {
+        match std.sys.Env.arg(i) {
+            .Some(a) => {
+                args.push(a)
+                i = i + 1u64
+            },
+            .None => break,
+        }
+    }
+    args
+}
+
+priv fn slice_args(args: Vec<str>, start: u64) -> Vec<str> {
+    if start >= args.len() { return [] }
+    let out: Vec<str> = Vec.with_capacity(args.len() - start)
+    for i in start..args.len() {
+        if args.get_view(i) is .Some(v) {
+            out.push(v.to_owned())
+        }
+    }
+    out
+}
+
+priv fn drain_stdin_to_eof() needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.with_capacity(1024u64)
+    loop {
+        buf.clear()
+        let n = try {
+            std.sys.Stdio.read_in(mut buf)?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+        if n == 0u64 { break }
+    }
+}
+
+priv fn parse_env_u64(name: str) -> Option<u64> needs { std.sys.Env } {
+    let .Some(raw) = std.sys.Env.var(name) else { return .None }
+    try {
+        .Some(std.text.parse_u64(raw.trim())?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+}
+
+priv fn run_host_signal_mode(app: acidcat.core.App, mode: str, cli_args: Vec<str>) -> u8 needs { acidcat.core.AppBackend, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    let host_watcher: Option<std.sys.SignalWatcher> = if mode == "host-then-cli" {
+        try {
+            .Some(std.sys.Signals.open([std.sys.Signal.Int])?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+    } else {
+        .None
+    }
+
+    let _ = acidcat.core.run_cli_process(
+        app,
+        acidcat.core.CliOptions { name: "fixture", version: "0.0.0" },
+        cli_args,
+    )
+
+    if mode == "cli-then-host-with-no-handler" {
+        if move host_watcher is .Some(w) {
+            let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+        }
+        std.sys.Stdio.eprintln("returned")
+        drain_stdin_to_eof()
+        std.sys.Stdio.eprintln("still running")
+        return 0u8
+    }
+
+    let final_watcher: Option<std.sys.SignalWatcher> = match move host_watcher {
+        .Some(w) => .Some(w),
+        .None => try {
+            .Some(std.sys.Signals.open([std.sys.Signal.Int])?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        },
+    }
+
+    std.sys.Stdio.eprintln("returned")
+    if move final_watcher is .Some(w) {
+        let _ = try { let _ = std.sys.Signals.wait(w, .None)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Stdio.eprintln("interrupt 1")
+        let _ = try { let _ = std.sys.Signals.wait(w, .None)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Stdio.eprintln("interrupt 2")
+        let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    drain_stdin_to_eof()
+    std.sys.Stdio.eprintln("still running")
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = collect_args()
+        if args.len() == 0u64 {
+            std.sys.Stdio.eprintln("Usage: fixture <catalog|cli|cli-target|cli-blocking|cli-finishing|cli-then-host|host-then-cli|cli-then-host-with-no-handler|language> [args]")
+            return 2u8
+        }
+        let cmd = match args.get_view(0u64) {
+            .Some(v) => v.to_owned(),
+            .None => return 2u8,
+        }
+        let app = match build_fixture_app() {
+            .Ok(a) => a,
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("the fixture does not conform: ${msg}")
+                return 1u8
+            },
+        }
+
+        if cmd == "catalog" {
+            let rendered = app.render_catalog()
+            write_stdout_line_raw(rendered)
+            return 0u8
+        }
+
+        if cmd == "cli-finishing" {
+            let .Some(grace_ms) = parse_env_u64("FIXTURE_INTERRUPT_GRACE_MS") else {
+                std.sys.Stdio.eprintln("FIXTURE_INTERRUPT_GRACE_MS must be an integer")
+                return 1u8
+            }
+            let fin_app = match build_finishing_app() {
+                .Ok(a) => a,
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("the serving fixture does not conform: ${msg}")
+                    return 1u8
+                },
+            }
+            let state = new_fixture_state(false)
+            let code = provide { FixtureBackend(state) } {
+                acidcat.core.run_cli_process(
+                    fin_app,
+                    acidcat.core.CliOptions {
+                        name: "fixture",
+                        version: "0.0.0",
+                        interrupt_grace_ms: grace_ms,
+                    },
+                    slice_args(args, 1u64),
+                )
+            }
+            release_fixture_state(move state)
+            return code.to_u8()
+        }
+
+        if cmd == "cli-blocking" {
+            let grace_ms = parse_env_u64("FIXTURE_INTERRUPT_GRACE_MS") ?? acidcat.core.INTERRUPT_GRACE_MS
+            let state = new_fixture_state(true)
+            let code = provide { FixtureBackend(state) } {
+                acidcat.core.run_cli_process(
+                    app,
+                    acidcat.core.CliOptions {
+                        name: "fixture",
+                        version: "0.0.0",
+                        interrupt_grace_ms: grace_ms,
+                    },
+                    slice_args(args, 1u64),
+                )
+            }
+            release_fixture_state(move state)
+            return code.to_u8()
+        }
+
+        if cmd == "cli" {
+            let state = new_fixture_state(false)
+            let code = provide { FixtureBackend(state) } {
+                acidcat.core.run_cli_process(
+                    app,
+                    acidcat.core.CliOptions { name: "fixture", version: "0.0.0" },
+                    slice_args(args, 1u64),
+                )
+            }
+            release_fixture_state(move state)
+            return code.to_u8()
+        }
+
+        if cmd == "cli-target" {
+            if args.len() < 2u64 {
+                std.sys.Stdio.eprintln("Usage: fixture cli-target <target> [args]")
+                return 2u8
+            }
+            let target = match args.get_view(1u64) {
+                .Some(v) => v.to_owned(),
+                .None => return 2u8,
+            }
+            let state = new_fixture_state(false)
+            let code = provide { FixtureBackend(state) } {
+                acidcat.core.run_cli_process(
+                    app,
+                    acidcat.core.CliOptions {
+                        name: "fixture",
+                        version: "0.0.0",
+                        target,
+                    },
+                    slice_args(args, 2u64),
+                )
+            }
+            release_fixture_state(move state)
+            return code.to_u8()
+        }
+
+        if cmd == "cli-then-host" || cmd == "host-then-cli" || cmd == "cli-then-host-with-no-handler" {
+            let state = new_fixture_state(false)
+            let code = provide { FixtureBackend(state) } {
+                run_host_signal_mode(app, cmd, slice_args(args, 1u64))
+            }
+            release_fixture_state(move state)
+            return code
+        }
+
+        if cmd == "language" {
+            let state = new_fixture_state(false)
+            provide { FixtureBackend(state) } {
+                run_language_adapter(app)
+            }
+            release_fixture_state(move state)
+            return 0u8
+        }
+
+        std.sys.Stdio.eprintln("Unknown subcommand: ${cmd}")
+        2u8
+    }
+}

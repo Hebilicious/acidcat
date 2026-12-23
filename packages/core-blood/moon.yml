@@ -1,0 +1,48 @@
+language: "unknown"
+layer: "library"
+
+project:
+  title: "acidcat.core"
+  description: "Serve AcidCat capabilities and events in Blood, through the programmatic and CLI surfaces."
+
+tasks:
+  test:
+    deps: ["acid-cat:blood-fetch"]
+    description: "Run Blood unit and model-case tests and verify the Blood conformance fixture against acid-cat conform and core-suite."
+    script: "blood --db .blood test acidcat.core && node --test packages/core-blood/test/conform.test.ts"
+    inputs:
+      - "src/**/*.blood"
+      - "fixture/src/**/*.blood"
+      - "fixture/package.blood"
+      - "package.blood"
+      - "test/**/*.ts"
+      - "README.md"
+      - "/package.lock"
+      - "/workspace.blood"
+      - "/packages/catalog/blood/src/**/*.blood"
+      - "/packages/catalog/blood/package.blood"
+      - "/packages/jsonschema-blood/src/**/*.blood"
+      - "/packages/jsonschema-blood/package.blood"
+      - "/packages/capnp-blood/src/**/*.blood"
+      - "/packages/capnp-blood/package.blood"
+      - "/packages/shared-ts/test/fixtures/access-cases.json"
+      - "/packages/shared-ts/test/fixtures/cli-output-cases.json"
+      - "/packages/spec-ts/test/fixtures/cli-alias-cases.json"
+      - "/packages/spec-ts/test/fixtures/cli-filter-cases.json"
+      - "/packages/spec-ts/test/fixtures/cli-flagsets-cases.json"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/core-suite/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/capnp-ts/src/**/*.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/cli/conformance/acidcatgen/*.acidcat.json"
+      - "/model/lifecycle/*.tla"
+      - "/test-support/input-property-audience.json"
+      - "/test-support/verdict.json"
+      - "/test-support/output-views.json"
+    toolchains: ["system"]
+    options:
+      runFromWorkspaceRoot: true

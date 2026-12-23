@@ -1,0 +1,559 @@
+namespace acidcat.core
+
+@derive(std.Eq, std.Copy)
+pub enum OutputForm {
+    Json,
+    Human,
+}
+
+@derive(std.Eq, std.Copy)
+pub enum OutputDefault {
+    Json,
+    Auto,
+}
+
+@derive(std.Eq, std.Copy)
+pub enum OutputKindTag {
+    None,
+    Document,
+    Other,
+}
+
+@derive(std.Eq)
+pub struct OutputKind {
+    pub kind: OutputKindTag,
+    pub media_type: str,
+}
+
+@derive(std.Eq, std.Copy)
+pub enum Written {
+    Nothing,
+    Form,
+    Document,
+}
+
+@derive(std.Eq, std.Copy)
+pub enum StandardInputKind {
+    None,
+    Document,
+    Json,
+}
+
+pub const FROM_STANDARD_INPUT: str = "-"
+
+pub fn output_kind_of(output: Option<std.json.Value>, defs: Map<str, std.json.Value>) -> OutputKind {
+    let .Some(out_schema) = output else {
+        return OutputKind { kind: OutputKindTag.None, media_type: "" }
+    }
+    let schemas: Vec<std.json.Value> = [out_schema.clone()]
+    if reference_name(out_schema) is .Some(name) {
+        if defs.get_view(name) is .Some(referred) {
+            schemas.push(referred.to_owned())
+        }
+    }
+    let declared_count: u64 = 0u64
+    let is_string = true
+    for schema in schemas {
+        if schema.get_view("type") is .Some(tv) {
+            declared_count = declared_count + 1u64
+            if !(tv.as_str_view() is .Some("string")) {
+                is_string = false
+            }
+        }
+    }
+    if declared_count == 0u64 {
+        is_string = false
+    }
+    let media_type = ""
+    let has_media_type = false
+    for schema in schemas {
+        if schema.get_view("contentMediaType") is .Some(mv) {
+            if mv.as_str_view() is .Some(s) {
+                media_type = s.to_owned()
+                has_media_type = true
+            }
+            break
+        }
+    }
+    if is_string && has_media_type {
+        return OutputKind { kind: OutputKindTag.Document, media_type }
+    }
+    OutputKind { kind: OutputKindTag.Other, media_type: "" }
+}
+
+pub fn written_of(outcome: Outcome, kind: OutputKind) -> Written {
+    match outcome {
+        .Value { .. } => match kind.kind {
+            .None => Written.Nothing,
+            .Document => Written.Document,
+            .Other => Written.Form,
+        },
+        .Failure { .. } | .CallFailure { .. } => Written.Form,
+    }
+}
+
+pub fn standard_input_of(property: std.json.Value, defs: Map<str, std.json.Value>) -> StandardInputKind {
+    let resolved = resolve_schema(property, defs)
+    let is_enum = string_enum_of(resolved) is .Some(_)
+    let kind = json_get_str(resolved, "type") ?? ""
+    let is_repeated = repeated_items_of(resolved, defs) is .Some(_)
+    if is_enum || kind == "boolean" || kind == "integer" || kind == "number" || is_repeated {
+        return StandardInputKind.None
+    }
+    if kind != "string" {
+        return StandardInputKind.Json
+    }
+    if output_kind_of(.Some(property.clone()), defs).kind == OutputKindTag.Document {
+        return StandardInputKind.Document
+    }
+    StandardInputKind.None
+}
+
+priv fn is_trim_code(ch: u32, trim_codes: Vec<u32>) -> bool {
+    trim_codes.contains(ch)
+}
+
+priv fn trim_env_value(value: str) -> str {
+    let trim_codes = cli_trim_character_codes()
+    let start: u64 = 0u64
+    let end: u64 = value.len()
+    while start < end {
+        let dec = std.text.decode_char(value, start)
+        if !is_trim_code(dec.c, trim_codes) {
+            break
+        }
+        start = start + dec.len
+    }
+    while end > start {
+        let prev = value.floor_char_boundary(end - 1u64)
+        let dec = std.text.decode_char(value, prev)
+        if !is_trim_code(dec.c, trim_codes) {
+            break
+        }
+        end = prev
+    }
+    value[start..end].clone()
+}
+
+priv fn is_truthy_env(value: Option<str>) -> bool {
+    let .Some(raw) = value else { return false }
+    let trimmed = trim_env_value(raw)
+    let lower = ascii_lower(trimmed)
+    !cli_false_values().contains(lower)
+}
+
+pub fn output_form_from_env(is_terminal: bool, env: Map<str, str>) -> OutputForm {
+    let ci_val: Option<str> = match env.get_view(CLI_CI_VARIABLE) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+    let automated = is_truthy_env(ci_val)
+    if !automated {
+        for name in cli_agent_variables() {
+            let v: Option<str> = match env.get_view(name) {
+                .Some(s) => .Some(s.to_owned()),
+                .None => .None,
+            }
+            if is_truthy_env(v) {
+                automated = true
+                break
+            }
+        }
+    }
+    if is_terminal && !automated {
+        OutputForm.Human
+    } else {
+        OutputForm.Json
+    }
+}
+
+pub fn output_color_from_env(is_terminal: bool, env: Map<str, str>) -> bool {
+    if !is_terminal { return false }
+    match env.get_view("NO_COLOR") {
+        .Some(v) => v.len() == 0u64,
+        .None => true,
+    }
+}
+
+@derive(std.Eq)
+pub struct OutputValue {
+    pub value: str,
+    pub form: OutputForm,
+}
+
+@derive(std.Eq)
+pub struct FlagOwner {
+    pub name: str,
+    pub description: str,
+}
+
+pub struct OutputFlagDef {
+    pub names: Vec<str>,
+    pub is_values: bool,
+    pub form: OutputForm,
+    pub values: Vec<OutputValue>,
+}
+
+pub struct CliOutput {
+    pub flags: Vec<OutputFlagDef>,
+    pub default_form: OutputDefault,
+    pub formats: Option<CliFormats>,
+}
+
+pub fn CliOutput.new() -> CliOutput {
+    CliOutput {
+        flags: [],
+        default_form: OutputDefault.Json,
+        formats: .None,
+    }
+}
+
+pub fn CliOutput.set_formats(mut o: CliOutput, formats: CliFormats) {
+    o.formats = .Some(formats.clone())
+}
+
+pub fn CliOutput.add_switch(mut o: CliOutput, names: Vec<str>, form: OutputForm) {
+    o.flags.push(OutputFlagDef {
+        names: names.clone(),
+        is_values: false,
+        form,
+        values: [],
+    })
+}
+
+pub fn CliOutput.add_values(mut o: CliOutput, names: Vec<str>, values: Vec<OutputValue>) {
+    o.flags.push(OutputFlagDef {
+        names: names.clone(),
+        is_values: true,
+        form: OutputForm.Json,
+        values: values.clone(),
+    })
+}
+
+pub fn CliOutput.set_default(mut o: CliOutput, def: OutputDefault) {
+    o.default_form = def
+}
+
+priv fn is_long_output_flag_name(name: str) -> bool {
+    if !name.starts_with("--") { return false }
+    is_word(name[2..name.len()].clone())
+}
+
+priv fn is_short_output_flag_name(name: str) -> bool {
+    if name.len() != 2u64 || name.byte(0u64) != 45u8 { return false }
+    let c = name.byte(1u64)
+    (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8)
+}
+
+priv fn form_display_name(form: OutputForm) -> str {
+    match form {
+        .Human => CLI_HUMAN_FORM_NAME,
+        .Json => CLI_JSON_FORM_NAME,
+    }
+}
+
+priv fn sorted_output_values(values: Vec<OutputValue>) -> Vec<OutputValue> {
+    let out = values.clone()
+    out.sort_by { a, b => std.text.cmp(a.value, b.value) }
+    out
+}
+
+priv fn join_with_word(values: Vec<str>, word: str) -> str {
+    if values.len() == 0u64 { return "" }
+    if values.len() == 1u64 {
+        return match values.get_view(0u64) {
+            .Some(v) => v.to_owned(),
+            .None => "",
+        }
+    }
+    let head: Vec<str> = Vec.with_capacity(values.len() - 1u64)
+    for i in 0..(values.len() - 1u64) {
+        if values.get_view(i) is .Some(v) {
+            head.push(v.to_owned())
+        }
+    }
+    let last = match values.get_view(values.len() - 1u64) {
+        .Some(v) => v.to_owned(),
+        .None => "",
+    }
+    let prefix = std.text.join(head, CLI_LIST_SEPARATOR)
+    "${prefix} ${word} ${last}"
+}
+
+pub fn CliOutput.problems(o: CliOutput, other_flags: Vec<FlagOwner>) -> Vec<str> {
+    let problems: Vec<str> = []
+    let seen: Vec<str> = []
+    for flag in o.flags {
+        if flag.names.len() == 0u64 {
+            problems.push(CLI_MSG_NO_NAME.clone())
+        }
+        for name in flag.names {
+            if !is_long_output_flag_name(name) && !is_short_output_flag_name(name) {
+                problems.push(fill_template(CLI_MSG_BAD_NAME, [("name", name.clone())]))
+                continue
+            }
+            if seen.contains(name) {
+                problems.push(fill_template(CLI_MSG_SAME_AS_OUTPUT_FLAG, [("name", name.clone())]))
+            }
+            seen.push(name.clone())
+            for other in other_flags {
+                if other.name == name {
+                    problems.push(fill_template(CLI_MSG_SAME_AS_OTHER, [
+                        ("name", name.clone()),
+                        ("other", other.description.clone()),
+                    ]))
+                    break
+                }
+            }
+        }
+        if flag.names.len() > 0u64 && flag.is_values && flag.values.len() == 0u64 {
+            if flag.names.get_view(0u64) is .Some(first) {
+                problems.push(fill_template(CLI_MSG_NO_VALUES, [("name", first.to_owned())]))
+            }
+        }
+    }
+    problems
+}
+
+pub fn CliOutput.help_lines(o: CliOutput) -> Vec<str> {
+    let lines: Vec<str> = Vec.with_capacity(o.flags.len())
+    for flag in o.flags {
+        let names = std.text.join(flag.names, CLI_NAME_SEPARATOR)
+        if !flag.is_values {
+            lines.push(fill_template(CLI_MSG_SWITCH_HELP, [
+                ("names", names),
+                ("form", form_display_name(flag.form)),
+            ]))
+            continue
+        }
+        let sorted = sorted_output_values(flag.values)
+        let words: Vec<str> = Vec.with_capacity(sorted.len())
+        let meanings: Vec<str> = Vec.with_capacity(sorted.len())
+        for v in sorted {
+            words.push(v.value.clone())
+            meanings.push(fill_template(CLI_MSG_MEANING, [
+                ("value", v.value.clone()),
+                ("form", form_display_name(v.form)),
+            ]))
+        }
+        lines.push(fill_template(CLI_MSG_VALUES_HELP, [
+            ("names", names),
+            ("values", std.text.join(words, CLI_VALUE_SEPARATOR)),
+            ("meanings", join_with_word(meanings, CLI_AND_WORD)),
+        ]))
+    }
+    lines
+}
+
+pub struct ChooseResult {
+    pub form: Option<OutputForm>,
+    pub rest: Vec<str>,
+    pub explicit_json: bool,
+    pub error: Option<str>,
+}
+
+pub struct DecideResult {
+    pub form: OutputForm,
+    pub rest: Vec<str>,
+    pub explicit_json: bool,
+    pub exit_code: i32,
+    pub error: Option<str>,
+}
+
+pub fn program_arguments(args: Vec<str>) -> Vec<str> {
+    if args.len() > 0u64 {
+        if args.get_view(0u64) is .Some(first) {
+            if first == "--" {
+                let out: Vec<str> = Vec.with_capacity(args.len() - 1u64)
+                for i in 1..args.len() {
+                    if args.get_view(i) is .Some(v) {
+                        out.push(v.to_owned())
+                    }
+                }
+                return out
+            }
+        }
+    }
+    args.clone()
+}
+
+pub fn CliOutput.choose(o: CliOutput, args: Vec<str>) -> ChooseResult {
+    o.choose_with(args) { _ => [] }
+}
+
+pub fn CliOutput.choose_with(
+    o: CliOutput,
+    args: Vec<str>,
+    value_flags_of: |Vec<str>| -> Vec<str>,
+) -> ChooseResult {
+    let rest: Vec<str> = []
+    let chosen_form: Option<OutputForm> = .None
+    let explicit_json = false
+    let allow_short_help = for f in o.flags {
+        if f.names.contains("-h") {
+            break false
+        }
+    } else {
+        true
+    }
+    let items = program_arguments(args)
+    let i: u64 = 0u64
+    while i < items.len() {
+        let arg = match items.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => break,
+        }
+        if arg == "--" {
+            for j in i..items.len() {
+                if items.get_view(j) is .Some(v) {
+                    rest.push(v.to_owned())
+                }
+            }
+            break
+        }
+        let name = arg.clone()
+        let has_inline = false
+        let inline_val = ""
+        if arg.starts_with("--") {
+            let eq_pos: Option<u64> = try { .Some(arg.find("=")?) } catch { std.NotFound { .. } => .None }
+            if eq_pos is .Some(pos) {
+                name = arg[0..pos].clone()
+                inline_val = arg[(pos + 1u64)..arg.len()].clone()
+                has_inline = true
+            }
+        }
+        let matched_idx: Option<u64> = .None
+        for idx in 0..o.flags.len() {
+            if o.flags.get_view(idx) is .Some(fd) {
+                if fd.names.contains(name) {
+                    matched_idx = .Some(idx)
+                    break
+                }
+            }
+        }
+        let .Some(m_idx) = matched_idx else {
+            rest.push(arg.clone())
+            if !has_inline && i + 1u64 < items.len() {
+                let next_arg = match items.get_view(i + 1u64) {
+                    .Some(v) => v.to_owned(),
+                    .None => "",
+                }
+                let next_is_help = next_arg == "--help" || (allow_short_help && next_arg == "-h")
+                if !next_is_help && value_flags_of(rest).contains(arg) {
+                    i = i + 1u64
+                    rest.push(next_arg)
+                }
+            }
+            i = i + 1u64
+            continue
+        }
+        let .Some(matched) = o.flags.get_view(m_idx) else {
+            i = i + 1u64
+            continue
+        }
+        if !matched.is_values {
+            if !has_inline {
+                chosen_form = .Some(matched.form)
+                if name == "--json" {
+                    explicit_json = true
+                }
+            } else {
+                rest.push(arg)
+            }
+            i = i + 1u64
+            continue
+        }
+        if !has_inline && i + 1u64 < items.len() {
+            let next_arg = match items.get_view(i + 1u64) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+            let next_is_help = next_arg == "--help" || (allow_short_help && next_arg == "-h")
+            if next_is_help {
+                i = i + 1u64
+                continue
+            }
+        }
+        let val_opt: Option<str> = if has_inline {
+            .Some(inline_val)
+        } else if i + 1u64 < items.len() {
+            i = i + 1u64
+            match items.get_view(i) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+        } else {
+            .None
+        }
+        let found = false
+        if val_opt is .Some(val) {
+            for candidate in matched.values {
+                if candidate.value == val {
+                    chosen_form = .Some(candidate.form)
+                    found = true
+                    break
+                }
+            }
+        }
+        if !found {
+            let sorted = sorted_output_values(matched.values.clone())
+            let words: Vec<str> = Vec.with_capacity(sorted.len())
+            for v in sorted {
+                words.push(v.value.clone())
+            }
+            let err_msg = fill_template(CLI_MSG_BAD_VALUE, [
+                ("name", name),
+                ("values", join_with_word(words, CLI_OR_WORD)),
+            ])
+            return ChooseResult {
+                form: .None,
+                rest: [],
+                explicit_json: false,
+                error: .Some(err_msg),
+            }
+        }
+        i = i + 1u64
+    }
+    ChooseResult {
+        form: chosen_form,
+        rest,
+        explicit_json,
+        error: .None,
+    }
+}
+
+pub fn CliOutput.decide(o: CliOutput, args: Vec<str>, auto_form: OutputForm) -> DecideResult {
+    o.decide_with(args, auto_form) { _ => [] }
+}
+
+pub fn CliOutput.decide_with(
+    o: CliOutput,
+    args: Vec<str>,
+    auto_form: OutputForm,
+    value_flags_of: |Vec<str>| -> Vec<str>,
+) -> DecideResult {
+    let ch = o.choose_with(args, value_flags_of)
+    if ch.error is .Some(msg) {
+        return DecideResult {
+            form: OutputForm.Json,
+            rest: [],
+            explicit_json: false,
+            exit_code: CLI_INVALID_INPUT_EXIT_CODE,
+            error: .Some(msg),
+        }
+    }
+    let final_form = match ch.form {
+        .Some(f) => f,
+        .None => match o.default_form {
+            .Auto => auto_form,
+            .Json => OutputForm.Json,
+        },
+    }
+    DecideResult {
+        form: final_form,
+        rest: ch.rest,
+        explicit_json: ch.explicit_json,
+        exit_code: 0i32,
+        error: .None,
+    }
+}

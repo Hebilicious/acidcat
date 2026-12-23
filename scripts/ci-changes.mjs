@@ -22,6 +22,7 @@ export const GATES = [
 /** @type {readonly string[]} */
 const ALL_TS_DOWNSTREAM = [
   "npm",
+  "blood",
   "cli_generate",
   "core_suite_self",
   "core_ts",
@@ -51,7 +52,7 @@ const RULES = [
   [/^skills\//u, ["site", "site_browsers"]],
   [/^README\.md$/u, ["site", "site_browsers"]],
   [/^packages\/README\.md$/u, ["site", "site_browsers"]],
-  [/^model\/lifecycle\//u, ["model", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
+  [/^model\/lifecycle\//u, ["model", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
   [/^model\//u, ["model"]],
   [/^examples\//u, ["examples", "site", "site_browsers"]],
   [/^packages\/.*\/(package\.json|Cargo\.toml|pyproject\.toml|go\.mod|package\.blood)$/u, ["site", "site_browsers"]],
@@ -59,18 +60,19 @@ const RULES = [
   [/^packages\/catalog\/pkl\//u, ["catalog_other", "examples"]],
   [/^packages\/catalog\/python\//u, ["catalog_other", "examples"]],
   [/^packages\/catalog\/blood\//u, ["blood", "examples"]],
+  [/^packages\/core-blood\//u, ["blood"]],
   [/^packages\/catalog\/rust\//u, ["cli_generate", "core_rust", "rust_packaging", "examples"]],
   [/^packages\/catalog\/go\//u, ["cli_generate", "core_go", "examples", "site", "site_browsers"]],
   [/^packages\/core-rust\//u, ["cli_generate", "core_rust", "rust_packaging", "examples"]],
   [/^packages\/core-go\//u, ["cli_generate", "core_go", "examples"]],
-  [/^packages\/core-effect\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
+  [/^packages\/core-effect\//u, ["npm", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
   [/^packages\/core-ts\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "examples", "site", "site_browsers"]],
-  [/^packages\/core-suite\//u, ["cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go"]],
-  [/^packages\/toolkit\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
-  [/^packages\/cli\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
+  [/^packages\/core-suite\//u, ["blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go"]],
+  [/^packages\/toolkit\//u, ["npm", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
+  [/^packages\/cli\//u, ["npm", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
   [/^packages\/(spec-ts|capnp-ts|shared-ts|mcp-handshake)\//u, ALL_TS_DOWNSTREAM],
   [/^packages\/catalog\/typescript\//u, ALL_TS_DOWNSTREAM],
-  [/^test-support\//u, ["npm", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
+  [/^test-support\//u, ["npm", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
 ];
 
 /**

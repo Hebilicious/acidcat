@@ -1,0 +1,634 @@
+namespace acidcat.core.fixture
+
+priv const LANGUAGE_WORKERS: u64 = 32u64
+
+priv linear enum WorkJob {
+    Call {
+        session: acidcat.core.Session,
+        capability: str,
+        work: str,
+        input: std.json.Value,
+        cancel: acidcat.core.CancelToken,
+    },
+    AvailWatch {
+        session: acidcat.core.Session,
+        watcher: acidcat.core.AvailabilityWatcher,
+        watch_id: str,
+        capability: str,
+        stop: acidcat.core.CancelToken,
+    },
+    StateWatch {
+        sub: acidcat.core.StateSubscription,
+        watch_id: str,
+        stop: acidcat.core.CancelToken,
+        session_closing: acidcat.core.CancelToken,
+    },
+    SubRunner {
+        session: acidcat.core.Session,
+        runner: acidcat.core.SubscriptionRunner,
+    },
+    SubNext {
+        occ: acidcat.core.Occurrences,
+        work: str,
+        req: str,
+        cancel: acidcat.core.CancelToken,
+    },
+}
+
+priv fn drop_work_job(move job: WorkJob) {
+    match move job {
+        .Call { session, capability, work, input, cancel } => {
+            let _ = capability
+            let _ = work
+            let _ = input
+            cancel.release()
+            session.release()
+        },
+        .AvailWatch { session, watcher, watch_id, capability, stop } => {
+            let _ = watch_id
+            let _ = capability
+            stop.release()
+            watcher.release()
+            session.release()
+        },
+        .StateWatch { sub, watch_id, stop, session_closing } => {
+            let _ = watch_id
+            stop.release()
+            session_closing.release()
+            sub.release()
+        },
+        .SubRunner { session, runner } => {
+            runner.release()
+            session.release()
+        },
+        .SubNext { occ, work, req, cancel } => {
+            let _ = work
+            let _ = req
+            cancel.release()
+            occ.release()
+        },
+    }
+}
+
+priv linear struct SessionEntry {
+    sid: str,
+    session: acidcat.core.Session,
+}
+
+priv linear struct CallEntry {
+    work: str,
+    cancel: acidcat.core.CancelToken,
+}
+
+priv linear struct WatchEntry {
+    watch_id: str,
+    stop: acidcat.core.CancelToken,
+}
+
+priv linear struct SubEntry {
+    work: str,
+    occ: acidcat.core.Occurrences,
+    next_cancel: Option<acidcat.core.CancelToken>,
+}
+
+priv fn send_json_line(out_ch: std.sync.Channel<str>, msg: std.json.Value) {
+    let encoded = acidcat.core.json_encode_compact(msg)
+    let _ = out_ch.try_send("${encoded}\n")
+}
+
+priv fn send_job(job_ch: std.sync.Channel<WorkJob>, move job: WorkJob) {
+    match job_ch.try_send(move job) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => drop_work_job(move item),
+    }
+}
+
+priv fn write_stdout_line_raw(line: str) needs { std.sys.Stdio } {
+    let bytes = str_to_bytes(line)
+    let _ = try {
+        std.sys.Stdio.write_out(bytes.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn run_worker(job_ch: std.sync.Channel<WorkJob>, out_ch: std.sync.Channel<str>) needs { acidcat.core.AppBackend } {
+    loop {
+        let job_opt: Option<WorkJob> = try {
+            .Some(job_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        match move job {
+            .Call { session, capability, work, input, cancel } => {
+                let outcome = session.invoke(cancel, capability, input)
+                send_json_line(out_ch, j_obj([
+                    ("event", j_str("call_end")),
+                    ("work", j_str(work)),
+                    ("outcome", outcome.to_json()),
+                ]))
+                cancel.release()
+                session.release()
+            },
+            .AvailWatch { session, watcher, watch_id, capability, stop } => {
+                loop {
+                    if !watcher.changed(stop) {
+                        if !stop.is_cancelled() {
+                            send_json_line(out_ch, j_obj([
+                                ("event", j_str("watch_end")),
+                                ("watch", j_str(watch_id)),
+                            ]))
+                        }
+                        break
+                    }
+                    let fields: Vec<(str, std.json.Value)> = [
+                        ("event", j_str("availability_changed")),
+                        ("watch", j_str(watch_id)),
+                    ]
+                    if capability.len() > 0u64 {
+                        if session.availability(capability) is .Some(a) {
+                            fields.push(("availability", a.to_json()))
+                        }
+                    }
+                    send_json_line(out_ch, j_obj(fields))
+                }
+                stop.release()
+                watcher.release()
+                session.release()
+            },
+            .StateWatch { sub, watch_id, stop, session_closing } => {
+                let cc = acidcat.core.CallCancel.new(stop.share(), session_closing.share())
+                while sub.changed(cc) {
+                    let snap = sub.snapshot()
+                    send_json_line(out_ch, j_obj([
+                        ("event", j_str("state_changed")),
+                        ("watch", j_str(watch_id)),
+                        ("snapshot", snap),
+                    ]))
+                }
+                if !stop.is_cancelled() {
+                    send_json_line(out_ch, j_obj([
+                        ("event", j_str("watch_end")),
+                        ("watch", j_str(watch_id)),
+                    ]))
+                }
+                cc.release()
+                stop.release()
+                session_closing.release()
+                sub.release()
+            },
+            .SubRunner { session, runner } => {
+                session.run_subscription(move runner)
+                session.release()
+            },
+            .SubNext { occ, work, req, cancel } => {
+                let res = occ.next(cancel)
+                if cancel.is_cancelled() {
+                    send_json_line(out_ch, j_obj([
+                        ("event", j_str("next_result")),
+                        ("work", j_str(work)),
+                        ("req", j_str(req)),
+                        ("status", j_str("abandoned")),
+                    ]))
+                } else {
+                    match res {
+                        .Value { occurrence } => {
+                            send_json_line(out_ch, j_obj([
+                                ("event", j_str("next_result")),
+                                ("work", j_str(work)),
+                                ("req", j_str(req)),
+                                ("status", j_str("value")),
+                                ("occurrence", occurrence.to_json()),
+                            ]))
+                        },
+                        .Error { failure } => {
+                            send_json_line(out_ch, j_obj([
+                                ("event", j_str("next_result")),
+                                ("work", j_str(work)),
+                                ("req", j_str(req)),
+                                ("status", j_str("error")),
+                                ("failure", failure.to_json()),
+                            ]))
+                        },
+                        .Done => {
+                            send_json_line(out_ch, j_obj([
+                                ("event", j_str("next_result")),
+                                ("work", j_str(work)),
+                                ("req", j_str(req)),
+                                ("status", j_str("done")),
+                            ]))
+                        },
+                    }
+                }
+                cancel.release()
+                occ.release()
+            },
+        }
+    }
+}
+
+priv fn find_session_share(sessions: Vec<SessionEntry>, sid: str) -> Option<acidcat.core.Session> {
+    for i in 0..sessions.len() {
+        if sessions[i].sid == sid {
+            return .Some(sessions[i].session.share())
+        }
+    }
+    .None
+}
+
+priv fn read_stdin_lines_into(mut buf: std.bytes.Bytes, mut eof: bool) -> Vec<str> needs { std.sys.Stdio } {
+    let lines: Vec<str> = []
+    loop {
+        let nl_idx: Option<u64> = for i in 0..buf.len() {
+            if buf.byte(i) == 10u8 { break .Some(i) }
+        } else {
+            .None
+        }
+        if nl_idx is .Some(pos) {
+            let line_bytes: Vec<u8> = Vec.with_capacity(pos)
+            for i in 0..pos { line_bytes.push(buf.byte(i)) }
+            let rem = std.bytes.Bytes.with_capacity(buf.len() - pos - 1u64)
+            for i in (pos + 1u64)..buf.len() { rem.push_byte(buf.byte(i)) }
+            buf = rem
+            let decoded: Option<str> = try { .Some(std.text.from_utf8(line_bytes)?) } catch { std.Malformed { .. } => .None }
+            if decoded is .Some(s) {
+                lines.push(s)
+            }
+            continue
+        }
+        if lines.len() > 0u64 || eof {
+            break
+        }
+        let n = try {
+            std.sys.Stdio.read_in(mut buf)?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+        if n == 0u64 {
+            eof = true
+            if buf.len() > 0u64 {
+                let tail: Vec<u8> = Vec.with_capacity(buf.len())
+                for i in 0..buf.len() { tail.push(buf.byte(i)) }
+                buf = std.bytes.Bytes.new()
+                let decoded_tail: Option<str> = try { .Some(std.text.from_utf8(tail)?) } catch { std.Malformed { .. } => .None }
+                if decoded_tail is .Some(s) {
+                    lines.push(s)
+                }
+            }
+            break
+        }
+    }
+    lines
+}
+
+pub fn run_language_adapter(app: acidcat.core.App) needs { acidcat.core.AppBackend, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
+    let job_ch: std.sync.Channel<WorkJob> = std.sync.Channel.new(0u64)
+    let out_ch: std.sync.Channel<str> = std.sync.Channel.new(0u64)
+
+    scope {
+        let writer_task = fork {
+            loop {
+                let line_opt: Option<str> = try {
+                    .Some(out_ch.recv()?)
+                } catch {
+                    std.sync.ChannelClosed { .. } => .None,
+                }
+                let .Some(line) = line_opt else { break }
+                write_stdout_line_raw(line)
+            }
+        }
+
+        let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _w in 0..LANGUAGE_WORKERS {
+            workers.push_linear(fork {
+                run_worker(job_ch, out_ch)
+            })
+        }
+
+        let sessions: Vec<SessionEntry> = Vec.new_linear<SessionEntry>()
+        let calls: Vec<CallEntry> = Vec.new_linear<CallEntry>()
+        let watches: Vec<WatchEntry> = Vec.new_linear<WatchEntry>()
+        let subs: Vec<SubEntry> = Vec.new_linear<SubEntry>()
+        let next_session: u64 = 0u64
+
+        let in_buf = std.bytes.Bytes.with_capacity(65536u64)
+        let eof = false
+        while !eof {
+            let lines = read_stdin_lines_into(mut in_buf, mut eof)
+            for raw_line in lines {
+                let line = raw_line.trim()
+                if line.len() == 0u64 { continue }
+                let .Some(msg) = acidcat.core.json_parse(line) else { continue }
+                let .Some(id_val) = acidcat.core.json_get(msg, "id") else { continue }
+                let .Some(id) = acidcat.core.json_as_i64(id_val) else { continue }
+                let op = acidcat.core.json_get_str(msg, "op") ?? ""
+
+                if op == "hello" {
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("language", j_str("blood"))]))
+                } else if op == "open" {
+                    let target = acidcat.core.json_get_str(msg, "target") ?? ""
+                    let bl: u64 = match acidcat.core.json_get(msg, "bufferLimit") {
+                        .Some(v) => match acidcat.core.json_as_i64(v) {
+                            .Some(n) => if n > 0i64 { n.to_u64() } else { 0u64 },
+                            .None => 0u64,
+                        },
+                        .None => 0u64,
+                    }
+                    let session = acidcat.core.Session.open(app, target, acidcat.core.SessionOptions { buffer_limit: bl })
+                    next_session = next_session + 1u64
+                    let sid = "s${next_session}"
+                    let cat_json = session.catalog()
+                    let caps = session.capability_ids()
+                    let evs = session.event_ids()
+                    let is_closing = session.is_closing()
+                    sessions.push_linear(SessionEntry { sid: sid.clone(), session: move session })
+                    send_json_line(out_ch, j_obj([
+                        ("id", j_int(id)),
+                        ("session", j_str(sid)),
+                        ("catalog", cat_json),
+                        ("capabilities", j_strs(caps)),
+                        ("events", j_strs(evs)),
+                        ("closing", j_bool(is_closing)),
+                    ]))
+                } else if op == "close" {
+                    let sid = acidcat.core.json_get_str(msg, "session") ?? ""
+                    let is_closing = true
+                    if move find_session_share(sessions, sid) is .Some(sess) {
+                        let was_closing = sess.is_closing()
+                        sess.close()
+                        if !was_closing {
+                            send_json_line(out_ch, j_obj([
+                                ("event", j_str("session_closing")),
+                                ("session", j_str(sid)),
+                            ]))
+                        }
+                        is_closing = sess.is_closing()
+                        sess.release()
+                    }
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("closing", j_bool(is_closing))]))
+                } else if op == "call" {
+                    let sid = acidcat.core.json_get_str(msg, "session") ?? ""
+                    let capability = acidcat.core.json_get_str(msg, "capability") ?? ""
+                    let work = acidcat.core.json_get_str(msg, "work") ?? ""
+                    let input = acidcat.core.json_get(msg, "input") ?? acidcat.core.json_null()
+                    let pre_cancelled = acidcat.core.json_get_bool(msg, "preCancelled") ?? false
+                    let cancel = acidcat.core.CancelToken.new()
+                    if pre_cancelled { cancel.cancel() }
+                    let c_for_job = cancel.share()
+                    calls.push_linear(CallEntry { work: work.clone(), cancel: move cancel })
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("started", j_bool(true))]))
+                    match move find_session_share(sessions, sid) {
+                        .Some(sess) => {
+                            send_job(job_ch, WorkJob.Call {
+                                session: move sess,
+                                capability,
+                                work,
+                                input,
+                                cancel: move c_for_job,
+                            })
+                        },
+                        .None => {
+                            c_for_job.release()
+                            send_json_line(out_ch, j_obj([
+                                ("event", j_str("call_end")),
+                                ("work", j_str(work)),
+                                ("outcome", j_obj([("kind", j_str("cancelled")), ("message", j_str("Unknown session."))])),
+                            ]))
+                        },
+                    }
+                } else if op == "cancel" {
+                    let work = acidcat.core.json_get_str(msg, "work") ?? ""
+                    let found_call = for i in 0..calls.len() {
+                        if calls[i].work == work {
+                            calls[i].cancel.cancel()
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if !found_call {
+                        for i in 0..subs.len() {
+                            if subs[i].work == work {
+                                if subs[i].next_cancel is .Some(nc) {
+                                    nc.cancel()
+                                }
+                                subs[i].occ.cancel()
+                                break
+                            }
+                        }
+                    }
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("ok", j_bool(true))]))
+                } else if op == "availability" {
+                    let sid = acidcat.core.json_get_str(msg, "session") ?? ""
+                    let capability = acidcat.core.json_get_str(msg, "capability") ?? ""
+                    let avail_val = match move find_session_share(sessions, sid) {
+                        .Some(sess) => {
+                            let res = match sess.availability(capability) {
+                                .Some(a) => a.to_json(),
+                                .None => acidcat.core.json_null(),
+                            }
+                            sess.release()
+                            res
+                        },
+                        .None => acidcat.core.json_null(),
+                    }
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("availability", avail_val)]))
+                } else if op == "watch_availability" {
+                    let sid = acidcat.core.json_get_str(msg, "session") ?? ""
+                    let watch_id = acidcat.core.json_get_str(msg, "watch") ?? ""
+                    let capability = acidcat.core.json_get_str(msg, "capability") ?? ""
+                    let stop = acidcat.core.CancelToken.new()
+                    let stop_job = stop.share()
+                    watches.push_linear(WatchEntry { watch_id: watch_id.clone(), stop: move stop })
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("ok", j_bool(true))]))
+                    match move find_session_share(sessions, sid) {
+                        .Some(sess) => {
+                            let watcher = sess.watch_availability()
+                            send_job(job_ch, WorkJob.AvailWatch {
+                                session: move sess,
+                                watcher: move watcher,
+                                watch_id,
+                                capability,
+                                stop: move stop_job,
+                            })
+                        },
+                        .None => stop_job.release(),
+                    }
+                } else if op == "state" {
+                    let sid = acidcat.core.json_get_str(msg, "session") ?? ""
+                    let capability = acidcat.core.json_get_str(msg, "capability") ?? ""
+                    let reply = match move find_session_share(sessions, sid) {
+                        .Some(sess) => {
+                            let r = match move sess.state(capability) {
+                                .Some(sw) => {
+                                    let snap = sw.snapshot()
+                                    sw.release()
+                                    j_obj([("id", j_int(id)), ("hasState", j_bool(true)), ("snapshot", snap)])
+                                },
+                                .None => j_obj([("id", j_int(id)), ("hasState", j_bool(false))]),
+                            }
+                            sess.release()
+                            r
+                        },
+                        .None => j_obj([("id", j_int(id)), ("hasState", j_bool(false))]),
+                    }
+                    send_json_line(out_ch, reply)
+                } else if op == "watch_state" {
+                    let sid = acidcat.core.json_get_str(msg, "session") ?? ""
+                    let capability = acidcat.core.json_get_str(msg, "capability") ?? ""
+                    let watch_id = acidcat.core.json_get_str(msg, "watch") ?? ""
+                    let stop = acidcat.core.CancelToken.new()
+                    let stop_job = stop.share()
+                    watches.push_linear(WatchEntry { watch_id: watch_id.clone(), stop: move stop })
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("ok", j_bool(true))]))
+                    match move find_session_share(sessions, sid) {
+                        .Some(sess) => {
+                            let closing_tok = sess.closing_token()
+                            match move sess.state(capability) {
+                                .Some(sw) => {
+                                    send_job(job_ch, WorkJob.StateWatch {
+                                        sub: move sw,
+                                        watch_id,
+                                        stop: move stop_job,
+                                        session_closing: move closing_tok,
+                                    })
+                                },
+                                .None => {
+                                    closing_tok.release()
+                                    stop_job.release()
+                                },
+                            }
+                            sess.release()
+                        },
+                        .None => stop_job.release(),
+                    }
+                } else if op == "unwatch" {
+                    let watch_id = acidcat.core.json_get_str(msg, "watch") ?? ""
+                    for i in 0..watches.len() {
+                        if watches[i].watch_id == watch_id {
+                            watches[i].stop.cancel()
+                        }
+                    }
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("ok", j_bool(true))]))
+                } else if op == "subscribe" {
+                    let sid = acidcat.core.json_get_str(msg, "session") ?? ""
+                    let event = acidcat.core.json_get_str(msg, "event") ?? ""
+                    let work = acidcat.core.json_get_str(msg, "work") ?? ""
+                    let input = acidcat.core.json_get(msg, "input") ?? acidcat.core.json_null()
+                    let cursor = acidcat.core.json_get_str(msg, "cursor")
+                    let pre_cancelled = acidcat.core.json_get_bool(msg, "preCancelled") ?? false
+                    let max_age_ms: Option<f64> = match acidcat.core.json_get(msg, "maxAgeMs") {
+                        .Some(.Number { value }) => acidcat.core.json_as_f64(std.json.Value.Number { value: value.clone() }),
+                        .Some(_) | .None => .None,
+                    }
+                    match move find_session_share(sessions, sid) {
+                        .None => {
+                            send_json_line(out_ch, j_obj([
+                                ("id", j_int(id)),
+                                ("started", j_bool(false)),
+                                ("failure", j_obj([("kind", j_str("cancelled")), ("message", j_str("Unknown session."))])),
+                            ]))
+                        },
+                        .Some(sess) => {
+                            let sub_cancel = acidcat.core.CancelToken.new()
+                            if pre_cancelled { sub_cancel.cancel() }
+                            let res = sess.subscribe(sub_cancel, event, input, acidcat.core.SubscribeOptions { cursor, max_age_ms })
+                            sub_cancel.release()
+                            match move res {
+                                .Err(cf) => {
+                                    send_json_line(out_ch, j_obj([
+                                        ("id", j_int(id)),
+                                        ("started", j_bool(false)),
+                                        ("failure", cf.to_json()),
+                                    ]))
+                                    sess.release()
+                                },
+                                .Ok(opened) => {
+                                    let (occurrences, runner) = opened.into_parts()
+                                    subs.push_linear(SubEntry { work: work.clone(), occ: move occurrences, next_cancel: .None })
+                                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("started", j_bool(true))]))
+                                    if move runner is .Some(r) {
+                                        send_job(job_ch, WorkJob.SubRunner { session: sess.share(), runner: move r })
+                                    }
+                                    sess.release()
+                                },
+                            }
+                        },
+                    }
+                } else if op == "next" {
+                    let work = acidcat.core.json_get_str(msg, "work") ?? ""
+                    let req = acidcat.core.json_get_str(msg, "req") ?? ""
+                    send_json_line(out_ch, j_obj([("id", j_int(id)), ("pending", j_bool(true))]))
+                    let found_idx: Option<u64> = for i in 0..subs.len() {
+                        if subs[i].work == work { break .Some(i) }
+                    } else {
+                        .None
+                    }
+                    match found_idx {
+                        .Some(idx) => {
+                            let nc = acidcat.core.CancelToken.new()
+                            let nc_for_job = nc.share()
+                            let prev_nc = std.mem.replace<Option<acidcat.core.CancelToken>>(mut subs[idx].next_cancel, .Some(move nc))
+                            if move prev_nc is .Some(old) {
+                                old.release()
+                            }
+                            send_job(job_ch, WorkJob.SubNext {
+                                occ: subs[idx].occ.share(),
+                                work,
+                                req,
+                                cancel: move nc_for_job,
+                            })
+                        },
+                        .None => {
+                            send_json_line(out_ch, j_obj([
+                                ("event", j_str("next_result")),
+                                ("work", j_str(work)),
+                                ("req", j_str(req)),
+                                ("status", j_str("done")),
+                            ]))
+                        },
+                    }
+                }
+            }
+        }
+
+        std.Vec.drain_with<WatchEntry>(move watches) { move w =>
+            let WatchEntry { watch_id: _wid, stop } = move w
+            stop.cancel()
+            stop.release()
+        }
+        std.Vec.drain_with<CallEntry>(move calls) { move c =>
+            let CallEntry { work: _w, cancel } = move c
+            cancel.cancel()
+            cancel.release()
+        }
+        std.Vec.drain_with<SubEntry>(move subs) { move s =>
+            let SubEntry { work: _w, occ, next_cancel } = move s
+            if move next_cancel is .Some(nc) {
+                nc.cancel()
+                nc.release()
+            }
+            occ.cancel()
+            occ.release()
+        }
+        std.Vec.drain_with<SessionEntry>(move sessions) { move se =>
+            let SessionEntry { sid: _sid, session } = move se
+            session.close()
+            session.release()
+        }
+
+        std.sync.Channel.close(job_ch)
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move workers) { move t =>
+            std.tasks.Task.join_ok<()>(move t)
+        }
+        std.sync.Channel.close(out_ch)
+        std.tasks.Task.join_ok<()>(move writer_task)
+    }
+
+    std.sync.Channel.close_drain<WorkJob>(move job_ch) { move job =>
+        drop_work_job(move job)
+    }
+    std.sync.Channel.release<str>(move out_ch)
+}

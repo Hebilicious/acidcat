@@ -47,6 +47,10 @@ test("single-language core changes run only affected jobs", () => {
     blood: true,
     examples: true,
   });
+  assert.deepEqual(decide(["packages/core-blood/src/app.blood"]), {
+    ...allFalse,
+    blood: true,
+  });
   assert.deepEqual(decide(["packages/core-rust/src/http.rs"]), {
     ...allFalse,
     cli_generate: true,
@@ -63,6 +67,7 @@ test("single-language core changes run only affected jobs", () => {
   assert.deepEqual(decide(["packages/core-effect/src/Cli.ts"]), {
     ...allFalse,
     npm: true,
+    blood: true,
     cli_generate: true,
     core_suite_self: true,
     core_ts: true,
@@ -76,6 +81,7 @@ test("single-language core changes run only affected jobs", () => {
 test("package manifests, core READMEs and test-support match all moon inputs", () => {
   assert.deepEqual(decide(["packages/core-suite/README.md"]), {
     ...allFalse,
+    blood: true,
     cli_generate: true,
     core_suite_self: true,
     core_ts: true,
@@ -102,6 +108,7 @@ test("package manifests, core READMEs and test-support match all moon inputs", (
   assert.deepEqual(decide(["test-support/server-card-names.json"]), {
     ...allFalse,
     npm: true,
+    blood: true,
     cli_generate: true,
     core_suite_self: true,
     core_ts: true,
@@ -120,6 +127,7 @@ test("model/lifecycle touches conform suites while model/src only runs model", (
   assert.deepEqual(decide(["model/lifecycle/Session.tla"]), {
     ...allFalse,
     model: true,
+    blood: true,
     cli_generate: true,
     core_suite_self: true,
     core_ts: true,

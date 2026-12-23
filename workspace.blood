@@ -1,6 +1,8 @@
 Workspace {
     members: [
         "packages/catalog/blood",
+        "packages/core-blood",
+        "packages/core-blood/fixture",
         "examples/aircon/catalog/blood",
     ]
 }

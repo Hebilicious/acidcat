@@ -1,0 +1,312 @@
+namespace acidcat.core
+
+pub fn defs_map(doc: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    if json_get(doc, "$$defs") is .Some(defs_val) {
+        let m = json_obj_to_map(defs_val)
+        for k in m.keys_view() {
+            if m.get_view(k) is .Some(v) {
+                if v.is_object() {
+                    out.insert(k.clone(), v.to_owned())
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn reference_name(schema: std.json.Value) -> Option<str> {
+    let .Some(raw) = json_get_str(schema, "$$ref") else { return .None }
+    let prefix = "#/$$defs/"
+    if !raw.starts_with(prefix) { return .None }
+    let name = raw[prefix.len()..raw.len()].clone()
+    if name.len() == 0u64 || name.contains("/") { return .None }
+    .Some(name)
+}
+
+pub fn resolve_schema(schema: std.json.Value, defs: Map<str, std.json.Value>) -> std.json.Value {
+    let current = schema.clone()
+    let limit = defs.len() + 1u64
+    for _ in 0..limit {
+        let .Some(name) = reference_name(current) else { return current }
+        let .Some(target) = defs.get_view(name) else { return current }
+        current = target.to_owned()
+    }
+    current
+}
+
+pub fn cli_input_schema(raw_input: std.json.Value, defs: Map<str, std.json.Value>) -> std.json.Value {
+    let resolved = resolve_schema(raw_input, defs)
+    if defs.len() == 0u64 || !resolved.is_object() {
+        return resolved
+    }
+    if resolved.get_view("$$defs") is .Some(_) {
+        return resolved
+    }
+    let defs_obj = json_map_to_obj(defs)
+    json_obj_set(resolved, "$$defs", move defs_obj)
+}
+
+pub fn without_properties(schema: std.json.Value, names: Vec<str>) -> std.json.Value {
+    if names.len() == 0u64 || !schema.is_object() {
+        return schema.clone()
+    }
+    let m = json_obj_to_map(schema)
+    if m.get_view("properties") is .Some(props_view) {
+        let pm = json_obj_to_map(props_view.to_owned())
+        for name in names {
+            let _ = pm.remove(name)
+        }
+        m.insert("properties", json_map_to_obj(pm))
+    }
+    if m.get_view("required") is .Some(req_view) {
+        if json_as_string_vec(req_view.to_owned()) is .Some(reqs) {
+            let kept: Vec<str> = []
+            for r in reqs {
+                if !names.contains(r) {
+                    kept.push(r.clone())
+                }
+            }
+            if kept.len() > 0u64 {
+                m.insert("required", json_strings(kept))
+            } else {
+                let _ = m.remove("required")
+            }
+        }
+    }
+    json_map_to_obj(m)
+}
+
+pub fn hidden_input_fields(cap_entry: std.json.Value, target: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(ipa) = json_get(cap_entry, "inputPropertyAudience") else { return out }
+    let m = json_obj_to_map(ipa)
+    for field in sorted_map_keys<std.json.Value>(m) {
+        if m.get_view(field) is .Some(targets_val) {
+            if json_as_string_vec(targets_val.to_owned()) is .Some(targets) {
+                if !targets.contains(target) {
+                    out.push(field.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn has_hidden_input(
+    input: std.json.Value,
+    hidden: Vec<str>,
+    declared_props: Set<str>,
+) -> bool {
+    if hidden.len() == 0u64 || !input.is_object() {
+        return false
+    }
+    let keys = json_obj_sorted_keys(input)
+    for field in hidden {
+        for key in keys {
+            if key == field {
+                return true
+            }
+            if !declared_props.contains(key) && ascii_eq_ignore_case(key, field) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn compile_schema(
+    schema: std.json.Value,
+    defs: Map<str, std.json.Value>,
+) -> Result<acidcat.jsonschema.Schema, str> {
+    let with_defs = if defs.len() > 0u64 && schema.is_object() && schema.get_view("$$defs") is .None {
+        json_obj_set(schema, "$$defs", json_map_to_obj(defs))
+    } else {
+        schema.clone()
+    }
+    try {
+        .Ok(acidcat.jsonschema.Schema.compile(with_defs)?)
+    } catch {
+        err => .Err(err.format()),
+    }
+}
+
+pub fn validate_with_schema(schema: acidcat.jsonschema.Schema, instance: std.json.Value) -> Option<str> {
+    let res = schema.validate(instance)
+    if res.valid {
+        return .None
+    }
+    if res.errors.len() > 0u64 {
+        if res.errors.get_view(0u64) is .Some(e) {
+            return .Some(e.format())
+        }
+    }
+    .Some("value does not match schema")
+}
+
+priv fn collect_refs(value: std.json.Value, mut seen: Set<str>, defs: Map<str, std.json.Value>, depth: u64) {
+    if depth > 128u64 { return }
+    match value {
+        .Object { keys, values } => {
+            if reference_name(value) is .Some(name) {
+                if seen.insert(name.clone()) {
+                    if defs.get_view(name) is .Some(target) {
+                        collect_refs(target.to_owned(), mut seen, defs, depth + 1u64)
+                    }
+                }
+            }
+            let n = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                collect_refs(values.get(i).clone(), mut seen, defs, depth + 1u64)
+            }
+        },
+        .List { items } => {
+            for i in 0..items.len() {
+                collect_refs(items.get(i).clone(), mut seen, defs, depth + 1u64)
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => {},
+    }
+}
+
+priv fn project_input_schema(
+    raw_input: std.json.Value,
+    hidden: Vec<str>,
+    defs: Map<str, std.json.Value>,
+) -> std.json.Value {
+    if hidden.len() == 0u64 {
+        return raw_input.clone()
+    }
+    let resolved = resolve_schema(raw_input, defs)
+    let stripped = without_properties(resolved, hidden)
+    if raw_input.get_view("$$ref") is .Some(_) {
+        let base_map = json_obj_to_map(raw_input)
+        let _ = base_map.remove("$$ref")
+        let stripped_map = json_obj_to_map(stripped)
+        for k in base_map.keys_view() {
+            if !stripped_map.contains(k) {
+                if base_map.get_view(k) is .Some(v) {
+                    stripped_map.insert(k.clone(), v.to_owned())
+                }
+            }
+        }
+        return json_map_to_obj(stripped_map)
+    }
+    stripped
+}
+
+pub fn project_target_catalog(catalog: std.json.Value, target: str) -> std.json.Value {
+    let defs = defs_map(catalog)
+    let referenced: Set<str> = Set.new()
+    let kept_cap_ids: Set<str> = Set.new()
+
+    let out_caps: Map<str, std.json.Value> = Map.new()
+    if json_get(catalog, "capabilities") is .Some(caps_val) {
+        let cm = json_obj_to_map(caps_val)
+        for id in sorted_map_keys<std.json.Value>(cm) {
+            let .Some(cap_view) = cm.get_view(id) else { continue }
+            let cap = cap_view.to_owned()
+            let audience_ok = match json_get(cap, "audience") {
+                .Some(aud) => match json_as_string_vec(aud) {
+                    .Some(list) => list.contains(target),
+                    .None => false,
+                },
+                .None => false,
+            }
+            if !audience_ok { continue }
+            let _ = kept_cap_ids.insert(id.clone())
+            let hidden = hidden_input_fields(cap, target)
+            let projected_map = json_obj_to_map(cap)
+            projected_map.insert("audience", json_strings([target.clone()]))
+            let _ = projected_map.remove("inputPropertyAudience")
+            if projected_map.get_view("input") is .Some(in_view) {
+                let proj_in = project_input_schema(in_view.to_owned(), hidden, defs)
+                projected_map.insert("input", proj_in)
+            }
+            let projected_cap = json_map_to_obj(projected_map)
+            collect_refs(projected_cap, mut referenced, defs, 0u64)
+            out_caps.insert(id.clone(), move projected_cap)
+        }
+    }
+
+    let out_events: Map<str, std.json.Value> = Map.new()
+    if json_get(catalog, "events") is .Some(evs_val) {
+        let em = json_obj_to_map(evs_val)
+        for id in sorted_map_keys<std.json.Value>(em) {
+            let .Some(ev_view) = em.get_view(id) else { continue }
+            let ev = ev_view.to_owned()
+            let audience_ok = match json_get(ev, "audience") {
+                .Some(aud) => match json_as_string_vec(aud) {
+                    .Some(list) => list.contains(target),
+                    .None => false,
+                },
+                .None => false,
+            }
+            if !audience_ok { continue }
+            let projected_map = json_obj_to_map(ev)
+            projected_map.insert("audience", json_strings([target.clone()]))
+            let projected_ev = json_map_to_obj(projected_map)
+            collect_refs(projected_ev, mut referenced, defs, 0u64)
+            out_events.insert(id.clone(), move projected_ev)
+        }
+    }
+
+    let out_targets: Map<str, std.json.Value> = Map.new()
+    if json_get(catalog, "targets") is .Some(targets_val) {
+        if json_get(targets_val, target) is .Some(t_val) {
+            let tm = json_obj_to_map(t_val)
+            if tm.get_view("options") is .Some(opts_view) {
+                let opts_map = json_obj_to_map(opts_view.to_owned())
+                if opts_map.get_view("cli") is .Some(cli_view) {
+                    let cli_map = json_obj_to_map(cli_view.to_owned())
+                    if cli_map.get_view("flagSets") is .Some(fs_view) {
+                        if fs_view.is_object() {
+                            let fs_map = json_obj_to_map(fs_view.to_owned())
+                            let kept_fs: Map<str, std.json.Value> = Map.new()
+                            for k in sorted_map_keys<std.json.Value>(fs_map) {
+                                if kept_cap_ids.contains(k) {
+                                    if fs_map.get_view(k) is .Some(v) {
+                                        kept_fs.insert(k.clone(), v.to_owned())
+                                    }
+                                }
+                            }
+                            if kept_fs.len() > 0u64 {
+                                cli_map.insert("flagSets", json_map_to_obj(kept_fs))
+                            } else {
+                                let _ = cli_map.remove("flagSets")
+                            }
+                        }
+                    }
+                    opts_map.insert("cli", json_map_to_obj(cli_map))
+                }
+                tm.insert("options", json_map_to_obj(opts_map))
+            }
+            out_targets.insert(target.clone(), json_map_to_obj(tm))
+        }
+    }
+
+    let doc: Map<str, std.json.Value> = Map.new()
+    if json_get(catalog, "acidcat") is .Some(v) { doc.insert("acidcat", move v) }
+    if json_get(catalog, "title") is .Some(v) { doc.insert("title", move v) }
+    if json_get(catalog, "description") is .Some(v) { doc.insert("description", move v) }
+    doc.insert("targets", json_map_to_obj(out_targets))
+    if json_get(catalog, "scopes") is .Some(v) { doc.insert("scopes", move v) }
+    if referenced.len() > 0u64 {
+        let kept_defs: Map<str, std.json.Value> = Map.new()
+        for name in sorted_map_keys<std.json.Value>(defs) {
+            if referenced.contains(name) {
+                if defs.get_view(name) is .Some(v) {
+                    kept_defs.insert(name.clone(), v.to_owned())
+                }
+            }
+        }
+        if kept_defs.len() > 0u64 {
+            doc.insert("$$defs", json_map_to_obj(kept_defs))
+        }
+    }
+    doc.insert("capabilities", json_map_to_obj(out_caps))
+    if out_events.len() > 0u64 {
+        doc.insert("events", json_map_to_obj(out_events))
+    }
+    json_map_to_obj(doc)
+}

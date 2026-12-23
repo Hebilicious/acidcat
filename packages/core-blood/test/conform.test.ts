@@ -1,0 +1,388 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(HERE, "..", "..", "..");
+const INTERRUPT_DEADLINE_MS = 10_000;
+
+let tempRoot = "";
+let fixtureBin = "";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "unknown error";
+}
+
+function parseJsonUnknown(text: string): unknown {
+  const parsed: unknown = JSON.parse(text);
+  return parsed;
+}
+
+function extractStdOutput(err: unknown): { readonly stdout: string; readonly stderr: string } {
+  if (!isRecord(err)) {
+    return { stdout: "", stderr: "" };
+  }
+  return {
+    stdout: typeof err["stdout"] === "string" ? err["stdout"] : "",
+    stderr: typeof err["stderr"] === "string" ? err["stderr"] : "",
+  };
+}
+
+before(() => {
+  tempRoot = mkdtempSync(join(tmpdir(), "acid-cat-core-blood-fixture-"));
+  fixtureBin = join(tempRoot, "fixture");
+  execFileSync("blood", ["--db", ".blood", "build", "acidcat.core.fixture.main", "-o", fixtureBin], {
+    cwd: REPO_ROOT,
+    stdio: "pipe",
+  });
+});
+
+after(() => {
+  if (tempRoot !== "") {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+function runJsonTool(
+  prefix: readonly string[],
+  label: string,
+  args: readonly string[],
+  minimum: number,
+): Record<string, unknown> {
+  const fullArgs = [...prefix, "--output", "json", ...args];
+  let stdout = "";
+  let stderr = "";
+  let exitErr: unknown = null;
+  try {
+    stdout = execFileSync("pnpm", fullArgs, {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch (err: unknown) {
+    exitErr = err;
+    const out = extractStdOutput(err);
+    stdout = out.stdout;
+    stderr = out.stderr;
+  }
+
+  let reportRaw: unknown;
+  try {
+    reportRaw = parseJsonUnknown(stdout);
+  } catch (parseErr: unknown) {
+    assert.fail(`${label} wrote no JSON report (${errorMessage(parseErr)}):\nstdout:\n${stdout}\nstderr:\n${stderr}`);
+  }
+  if (!isRecord(reportRaw)) {
+    assert.fail(`${label} report is not an object:\n${stdout}`);
+  }
+  const checks = Array.isArray(reportRaw["checks"]) ? reportRaw["checks"] : [];
+  const problems = checks.filter((c): boolean => {
+    if (!isRecord(c)) return true;
+    return c["passed"] !== true || c["warning"] === true;
+  });
+  if (problems.length > 0) {
+    assert.fail(`${label} reported ${String(problems.length)} problems:\n${JSON.stringify(problems, null, 2)}`);
+  }
+  if (exitErr !== null) {
+    assert.fail(`${label} exited non-zero (${errorMessage(exitErr)}):\nstdout:\n${stdout}\nstderr:\n${stderr}`);
+  }
+  const passed = reportRaw["passed"];
+  assert.ok(
+    typeof passed === "number" && passed >= minimum,
+    `${label}: ${String(passed)} checks passed, expected at least ${String(minimum)}`,
+  );
+  return reportRaw;
+}
+
+function markEntries(raw: unknown, schemas: readonly string[]): Record<string, unknown> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [id, item] of Object.entries(raw)) {
+    if (!isRecord(item)) continue;
+    const members: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(item)) {
+      if (schemas.includes(k)) {
+        members[k] = true;
+      } else if (k === "failures" && isRecord(v)) {
+        const marked: Record<string, boolean> = {};
+        for (const tag of Object.keys(v)) {
+          marked[tag] = true;
+        }
+        members[k] = marked;
+      } else {
+        members[k] = v;
+      }
+    }
+    out[id] = members;
+  }
+  return out;
+}
+
+function catalogShape(catalog: Record<string, unknown>): Record<string, unknown> {
+  return {
+    acidcat: catalog["acidcat"],
+    description: catalog["description"],
+    targets: catalog["targets"],
+    capabilities: markEntries(catalog["capabilities"], ["input", "output", "state"]),
+    events: markEntries(catalog["events"], ["input", "payload"]),
+  };
+}
+
+async function waitForFile(path: string, what: string): Promise<void> {
+  const deadline = Date.now() + INTERRUPT_DEADLINE_MS;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) {
+      return;
+    }
+    await new Promise<void>((r) => {
+      setTimeout(r, 10);
+    });
+  }
+  assert.fail(`timed out: ${what} (${path})`);
+}
+
+interface InterruptedResult {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly afterInterruptMs: number;
+}
+
+async function runInterruptedAfterMarker(
+  args: readonly string[],
+  env: Readonly<Record<string, string>>,
+  marker: string,
+): Promise<InterruptedResult> {
+  const child = spawn(fixtureBin, args, {
+    cwd: REPO_ROOT,
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString("utf8");
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+  });
+
+  const exitedPromise = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>(
+    (resolveExit) => {
+      child.once("exit", (code, signal) => {
+        resolveExit({ code, signal });
+      });
+    },
+  );
+
+  await waitForFile(marker, "process did not write marker");
+  const interruptedAt = Date.now();
+  child.kill("SIGINT");
+
+  const result = await Promise.race([
+    exitedPromise,
+    new Promise<never>((_, reject) => {
+      setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("process did not exit after interrupt"));
+      }, INTERRUPT_DEADLINE_MS);
+    }),
+  ]);
+  return {
+    code: result.code,
+    signal: result.signal,
+    stdout,
+    stderr,
+    afterInterruptMs: Date.now() - interruptedAt,
+  };
+}
+
+interface HostSignalResult {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stderr: string;
+}
+
+async function runHostSignalMode(mode: string): Promise<HostSignalResult> {
+  const child = spawn(fixtureBin, [mode, "fixture", "echo", "--text", "hi"], {
+    cwd: REPO_ROOT,
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  let stderr = "";
+  let lineBuffer = "";
+  const lines: string[] = [];
+  const waiters: {
+    readonly expected: string;
+    readonly resolve: (found: boolean) => void;
+    readonly timer: NodeJS.Timeout;
+  }[] = [];
+
+  const notify = (line: string): void => {
+    lines.push(line);
+    for (let i = waiters.length - 1; i >= 0; i--) {
+      const waiter = waiters[i];
+      if (waiter !== undefined && waiter.expected === line) {
+        waiters.splice(i, 1);
+        clearTimeout(waiter.timer);
+        waiter.resolve(true);
+      }
+    }
+  };
+
+  child.stderr.on("data", (chunk: Buffer) => {
+    const text = chunk.toString("utf8");
+    stderr += text;
+    lineBuffer += text;
+    let idx = lineBuffer.indexOf("\n");
+    while (idx !== -1) {
+      const line = lineBuffer.slice(0, idx).replace(/\r$/u, "");
+      lineBuffer = lineBuffer.slice(idx + 1);
+      notify(line);
+      idx = lineBuffer.indexOf("\n");
+    }
+  });
+
+  const waitLine = (expected: string): Promise<boolean> => {
+    if (lines.includes(expected)) {
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolveWait) => {
+      const timer = setTimeout(() => {
+        resolveWait(false);
+      }, INTERRUPT_DEADLINE_MS);
+      waiters.push({ expected, resolve: resolveWait, timer });
+    });
+  };
+
+  const exitPromise = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>(
+    (resolveExit) => {
+      child.once("exit", (code, signal) => {
+        resolveExit({ code, signal });
+      });
+    },
+  );
+
+  let ended = false;
+  if (await waitLine("returned")) {
+    child.kill("SIGINT");
+    if (mode === "cli-then-host-with-no-handler") {
+      await Promise.race([
+        exitPromise.then(() => {
+          ended = true;
+        }),
+        new Promise<void>((r) => {
+          setTimeout(r, INTERRUPT_DEADLINE_MS);
+        }),
+      ]);
+    } else if (await waitLine("interrupt 1")) {
+      child.kill("SIGINT");
+      if (await waitLine("interrupt 2")) {
+        child.stdin.end();
+        ended = await waitLine("still running");
+      }
+    }
+  }
+  if (!ended) {
+    child.kill("SIGKILL");
+  }
+  const { code, signal } = await exitPromise;
+  return { code, signal, stderr };
+}
+
+describe("core-blood conformance", () => {
+  test("catalog passes acid-cat check --strict and matches fixture.acidcat.json shape", () => {
+    const out = execFileSync(fixtureBin, ["catalog"], { cwd: REPO_ROOT, encoding: "utf8" });
+    const file = join(tempRoot, "fixture.acidcat.json");
+    writeFileSync(file, out, "utf8");
+    const checkOut = execFileSync("pnpm", ["exec", "acid-cat", "check", "--strict", "--output", "json", file], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    });
+    const report = parseJsonUnknown(checkOut);
+    assert.ok(isRecord(report) && report["conforms"] === true, checkOut);
+
+    const generated = parseJsonUnknown(out);
+    const canonical = parseJsonUnknown(
+      readFileSync(join(REPO_ROOT, "packages/cli/conformance/acidcatgen/fixture.acidcat.json"), "utf8"),
+    );
+    assert.ok(isRecord(generated) && isRecord(canonical));
+    assert.deepEqual(catalogShape(generated), catalogShape(canonical));
+    const caps = generated["capabilities"];
+    assert.ok(isRecord(caps));
+    const note = caps["fixture.note"];
+    assert.ok(isRecord(note));
+    const noteInput = note["input"];
+    assert.ok(isRecord(noteInput));
+    assert.equal(noteInput["$ref"], "#/$defs/Note");
+    assert.equal(noteInput["description"], "The note.");
+  });
+
+  test("CLI surface passes acid-cat conform --cli and core-suite --cli-blocking", () => {
+    runJsonTool(["exec", "acid-cat", "conform"], "conform --cli", ["--cli", `${fixtureBin} cli`], 20);
+    runJsonTool(["exec", "core-suite"], "core-suite --cli-blocking", ["--cli-blocking", `${fixtureBin} cli-blocking`], 2);
+  });
+
+  test("CLI generic targets pass acid-cat conform --cli-targets", () => {
+    runJsonTool(["exec", "acid-cat", "conform"], "conform --cli-targets", ["--cli-targets", `${fixtureBin} cli-target`], 4);
+  });
+
+  test("language surface passes core-suite --language", () => {
+    runJsonTool(["exec", "core-suite"], "core-suite --language", ["--language", `${fixtureBin} language`], 9);
+  });
+
+  test("CLI finish-after-cancel finishes cleanly and exits 130 after grace when stuck", async () => {
+    const cleanDir = mkdtempSync(join(tempRoot, "fin-clean-"));
+    const cleanMarker = join(cleanDir, "serving");
+    const clean = await runInterruptedAfterMarker(
+      ["cli-finishing", "fixture", "serve", "--marker", cleanMarker],
+      { FIXTURE_INTERRUPT_GRACE_MS: "60000" },
+      cleanMarker,
+    );
+    assert.equal(clean.code, 0, JSON.stringify(clean));
+    assert.equal(clean.signal, null);
+    assert.equal(clean.stdout, '{"closed":true}\n');
+    assert.equal(clean.stderr, "");
+    assert.equal(existsSync(`${cleanMarker}.closed`), true, "expected .closed marker file");
+
+    const stuckDir = mkdtempSync(join(tempRoot, "fin-stuck-"));
+    const stuckMarker = join(stuckDir, "serving");
+    const stuck = await runInterruptedAfterMarker(
+      ["cli-finishing", "fixture", "serve", "--marker", stuckMarker, "--stuck"],
+      { FIXTURE_INTERRUPT_GRACE_MS: "200" },
+      stuckMarker,
+    );
+    assert.equal(stuck.code, 130, JSON.stringify(stuck));
+    assert.equal(stuck.signal, null);
+    assert.equal(stuck.stdout, "");
+    assert.equal(stuck.stderr, "");
+    assert.ok(stuck.afterInterruptMs >= 180, `exited too fast (${String(stuck.afterInterruptMs)}ms)`);
+  });
+
+  test("CLI host signal restoration preserves and restores SIGINT handling", async () => {
+    const expected = "returned\ninterrupt 1\ninterrupt 2\nstill running\n";
+
+    const r1 = await runHostSignalMode("cli-then-host");
+    assert.equal(r1.code, 0, JSON.stringify(r1));
+    assert.equal(r1.signal, null);
+    assert.equal(r1.stderr, expected);
+
+    const r2 = await runHostSignalMode("host-then-cli");
+    assert.equal(r2.code, 0, JSON.stringify(r2));
+    assert.equal(r2.signal, null);
+    assert.equal(r2.stderr, expected);
+
+    const r3 = await runHostSignalMode("cli-then-host-with-no-handler");
+    assert.equal(r3.code, null, JSON.stringify(r3));
+    assert.equal(r3.signal, "SIGINT");
+    assert.equal(r3.stderr, "returned\n");
+  });
+});

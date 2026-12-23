@@ -1,0 +1,541 @@
+namespace acidcat.core
+
+priv const WAIT_SLICE_NS: u64 = 1_000_000_000u64
+
+pub linear struct Wake {
+    priv flag: std.sync.Shared<std.sync.WaitFlag>,
+}
+
+pub fn Wake.new() -> Wake {
+    Wake { flag: std.sync.Shared.new<std.sync.WaitFlag>(std.sync.WaitFlag.new()) }
+}
+
+pub fn Wake.share(w: Wake) -> Wake {
+    Wake { flag: w.flag.share() }
+}
+
+pub fn Wake.notify(w: Wake) {
+    w.flag.with { f => f.notify_all() }
+}
+
+pub fn Wake.is_set(w: Wake) -> bool {
+    w.flag.with { f => f.is_set() }
+}
+
+pub fn Wake.wait(w: Wake) {
+    loop {
+        if w.is_set() { return }
+        let _ = w.flag.with { f => f.wait_timeout(WAIT_SLICE_NS) }
+    }
+}
+
+pub fn Wake.wait_timeout(w: Wake, timeout_ns: u64) -> bool {
+    w.flag.with { f => f.wait_timeout(timeout_ns) }
+}
+
+pub fn Wake.release(move w: Wake) {
+    let Wake { flag } = move w
+    std.sync.Shared.release<std.sync.WaitFlag>(move flag)
+}
+
+priv linear struct CancelInner {
+    cancelled: bool,
+    waiters: Vec<Wake>,
+}
+
+priv fn drain_wakes(mut waiters: Vec<Wake>) {
+    loop {
+        let popped: Option<Wake> = try { .Some(waiters.pop_linear()?) } catch {
+            std.NotFound { .. } => .None,
+        }
+        match move popped {
+            .Some(w) => {
+                w.notify()
+                w.release()
+            },
+            .None => return,
+        }
+    }
+}
+
+priv fn drop_cancel_inner(move inner: CancelInner) {
+    let CancelInner { cancelled, waiters } = move inner
+    let _ = cancelled
+    let w = move waiters
+    drain_wakes(mut w)
+    std.Vec.drain_with<Wake>(move w) { move item => item.release() }
+}
+
+pub linear struct CancelToken {
+    priv state: std.sync.Shared<std.sync.Mutex<CancelInner>>,
+}
+
+pub fn CancelToken.new() -> CancelToken {
+    let inner = CancelInner {
+        cancelled: false,
+        waiters: Vec.new_linear<Wake>(),
+    }
+    CancelToken {
+        state: std.sync.Shared.new_mutex<CancelInner>(move inner),
+    }
+}
+
+pub fn CancelToken.share(t: CancelToken) -> CancelToken {
+    CancelToken { state: t.state.share() }
+}
+
+pub fn CancelToken.is_cancelled(t: CancelToken) -> bool {
+    std.sync.Shared.with_mutex<CancelInner, bool>(t.state) { mut inner =>
+        inner.cancelled
+    }
+}
+
+pub fn CancelToken.cancel(t: CancelToken) {
+    let wakes: Vec<Wake> = std.sync.Shared.with_mutex<CancelInner, Vec<Wake>>(t.state) { mut inner =>
+        inner.cancelled = true
+        std.mem.replace<Vec<Wake>>(mut inner.waiters, Vec.new_linear<Wake>())
+    }
+    let w = move wakes
+    drain_wakes(mut w)
+    std.Vec.drain_with<Wake>(move w) { move item => item.release() }
+}
+
+pub fn CancelToken.register_wake(t: CancelToken, move wake: Wake) {
+    let already = std.sync.Shared.with_mutex<CancelInner, Option<Wake>>(t.state) { mut inner =>
+        if inner.cancelled {
+            .Some(move wake)
+        } else {
+            inner.waiters.push_linear(move wake)
+            .None
+        }
+    }
+    match move already {
+        .Some(w) => {
+            w.notify()
+            w.release()
+        },
+        .None => {},
+    }
+}
+
+pub fn CancelToken.wait(t: CancelToken) {
+    if t.is_cancelled() { return }
+    let w = Wake.new()
+    t.register_wake(w.share())
+    w.wait()
+    w.release()
+}
+
+pub fn CancelToken.wait_timeout(t: CancelToken, timeout_ns: u64) -> bool {
+    if t.is_cancelled() { return true }
+    let w = Wake.new()
+    t.register_wake(w.share())
+    let woken = w.wait_timeout(timeout_ns)
+    w.release()
+    woken || t.is_cancelled()
+}
+
+pub fn CancelToken.release(move t: CancelToken) {
+    let CancelToken { state } = move t
+    std.sync.Shared.release_mutex_with<CancelInner>(move state) { move inner =>
+        drop_cancel_inner(move inner)
+    }
+}
+
+pub linear struct CallCancel {
+    priv caller: CancelToken,
+    priv session: CancelToken,
+}
+
+pub fn CallCancel.new(move caller: CancelToken, move session: CancelToken) -> CallCancel {
+    CallCancel { caller, session }
+}
+
+pub fn CallCancel.single(move tok: CancelToken) -> CallCancel {
+    let second = tok.share()
+    CallCancel { caller: tok, session: second }
+}
+
+pub fn CallCancel.share(c: CallCancel) -> CallCancel {
+    CallCancel {
+        caller: c.caller.share(),
+        session: c.session.share(),
+    }
+}
+
+pub fn CallCancel.is_cancelled(c: CallCancel) -> bool {
+    c.caller.is_cancelled() || c.session.is_cancelled()
+}
+
+pub fn CallCancel.register_wake(c: CallCancel, move wake: Wake) {
+    c.caller.register_wake(wake.share())
+    c.session.register_wake(move wake)
+}
+
+pub fn CallCancel.wait(c: CallCancel) {
+    if c.is_cancelled() { return }
+    let w = Wake.new()
+    c.register_wake(w.share())
+    w.wait()
+    w.release()
+}
+
+pub fn CallCancel.wait_timeout(c: CallCancel, timeout_ns: u64) -> bool {
+    if c.is_cancelled() { return true }
+    let w = Wake.new()
+    c.register_wake(w.share())
+    let woken = w.wait_timeout(timeout_ns)
+    w.release()
+    woken || c.is_cancelled()
+}
+
+pub fn CallCancel.release(move c: CallCancel) {
+    let CallCancel { caller, session } = move c
+    caller.release()
+    session.release()
+}
+
+priv linear struct WatchInner<T> {
+    value: T,
+    version: u64,
+    closed: bool,
+    waiters: Vec<Wake>,
+}
+
+priv fn drop_watch_inner<T>(move inner: WatchInner<T>) {
+    let WatchInner { value, version, closed, waiters } = move inner
+    let _ = value
+    let _ = version
+    let _ = closed
+    let w = move waiters
+    drain_wakes(mut w)
+    std.Vec.drain_with<Wake>(move w) { move item => item.release() }
+}
+
+priv enum WatchStep {
+    Changed { version: u64 },
+    Closed,
+    Waiting { wake: Wake },
+}
+
+pub linear struct AvailabilityWatch {
+    priv state: std.sync.Shared<std.sync.Mutex<WatchInner<Availability>>>,
+}
+
+pub fn AvailabilityWatch.new(initial: Availability) -> AvailabilityWatch {
+    let inner = WatchInner<Availability> {
+        value: initial.clone(),
+        version: 0u64,
+        closed: false,
+        waiters: Vec.new_linear<Wake>(),
+    }
+    AvailabilityWatch {
+        state: std.sync.Shared.new_mutex<WatchInner<Availability>>(move inner),
+    }
+}
+
+pub fn AvailabilityWatch.share(w: AvailabilityWatch) -> AvailabilityWatch {
+    AvailabilityWatch { state: w.state.share() }
+}
+
+pub fn AvailabilityWatch.get(w: AvailabilityWatch) -> Availability {
+    std.sync.Shared.with_mutex<WatchInner<Availability>, Availability>(w.state) { mut inner =>
+        inner.value.clone()
+    }
+}
+
+pub fn AvailabilityWatch.set(w: AvailabilityWatch, value: Availability) {
+    let wakes: Vec<Wake> = std.sync.Shared.with_mutex<WatchInner<Availability>, Vec<Wake>>(w.state) { mut inner =>
+        if inner.closed {
+            Vec.new_linear<Wake>()
+        } else {
+            inner.value = value.clone()
+            inner.version = inner.version + 1u64
+            std.mem.replace<Vec<Wake>>(mut inner.waiters, Vec.new_linear<Wake>())
+        }
+    }
+    let wk = move wakes
+    drain_wakes(mut wk)
+    std.Vec.drain_with<Wake>(move wk) { move item => item.release() }
+}
+
+pub fn AvailabilityWatch.close(w: AvailabilityWatch) {
+    let wakes: Vec<Wake> = std.sync.Shared.with_mutex<WatchInner<Availability>, Vec<Wake>>(w.state) { mut inner =>
+        inner.closed = true
+        std.mem.replace<Vec<Wake>>(mut inner.waiters, Vec.new_linear<Wake>())
+    }
+    let wk = move wakes
+    drain_wakes(mut wk)
+    std.Vec.drain_with<Wake>(move wk) { move item => item.release() }
+}
+
+pub fn AvailabilityWatch.subscribe(w: AvailabilityWatch) -> AvailabilitySubscription {
+    let ver = std.sync.Shared.with_mutex<WatchInner<Availability>, u64>(w.state) { mut inner =>
+        inner.version
+    }
+    AvailabilitySubscription {
+        state: w.state.share(),
+        seen: ver,
+    }
+}
+
+pub fn AvailabilityWatch.release(move w: AvailabilityWatch) {
+    let AvailabilityWatch { state } = move w
+    std.sync.Shared.release_mutex_with<WatchInner<Availability>>(move state) { move inner =>
+        drop_watch_inner<Availability>(move inner)
+    }
+}
+
+pub linear struct AvailabilitySubscription {
+    priv state: std.sync.Shared<std.sync.Mutex<WatchInner<Availability>>>,
+    priv seen: u64,
+}
+
+pub fn AvailabilitySubscription.share(r: AvailabilitySubscription) -> AvailabilitySubscription {
+    AvailabilitySubscription { state: r.state.share(), seen: r.seen }
+}
+
+pub fn AvailabilitySubscription.snapshot(mut r: AvailabilitySubscription) -> Availability {
+    let (val, ver) = std.sync.Shared.with_mutex<WatchInner<Availability>, (Availability, u64)>(r.state) { mut inner =>
+        (inner.value.clone(), inner.version)
+    }
+    r.seen = ver
+    val
+}
+
+pub fn AvailabilitySubscription.peek(r: AvailabilitySubscription) -> Availability {
+    std.sync.Shared.with_mutex<WatchInner<Availability>, Availability>(r.state) { mut inner =>
+        inner.value.clone()
+    }
+}
+
+pub fn AvailabilitySubscription.changed(mut r: AvailabilitySubscription, cancel: CallCancel) -> bool {
+    loop {
+        if cancel.is_cancelled() { return false }
+        let step: WatchStep = std.sync.Shared.with_mutex<WatchInner<Availability>, WatchStep>(r.state) { mut inner =>
+            if inner.version != r.seen {
+                WatchStep.Changed { version: inner.version }
+            } else if inner.closed {
+                WatchStep.Closed
+            } else {
+                let w = Wake.new()
+                inner.waiters.push_linear(w.share())
+                WatchStep.Waiting { wake: w }
+            }
+        }
+        match move step {
+            .Changed { version } => {
+                r.seen = version
+                return true
+            },
+            .Closed => return false,
+            .Waiting { wake } => {
+                cancel.register_wake(wake.share())
+                wake.wait()
+                wake.release()
+            },
+        }
+    }
+}
+
+pub fn AvailabilitySubscription.release(move r: AvailabilitySubscription) {
+    let AvailabilitySubscription { state, seen } = move r
+    let _ = seen
+    std.sync.Shared.release_mutex_with<WatchInner<Availability>>(move state) { move inner =>
+        drop_watch_inner<Availability>(move inner)
+    }
+}
+
+pub linear struct StateWatch {
+    priv state: std.sync.Shared<std.sync.Mutex<WatchInner<std.json.Value>>>,
+}
+
+pub fn StateWatch.new(initial: std.json.Value) -> StateWatch {
+    let inner = WatchInner<std.json.Value> {
+        value: initial.clone(),
+        version: 0u64,
+        closed: false,
+        waiters: Vec.new_linear<Wake>(),
+    }
+    StateWatch {
+        state: std.sync.Shared.new_mutex<WatchInner<std.json.Value>>(move inner),
+    }
+}
+
+pub fn StateWatch.share(w: StateWatch) -> StateWatch {
+    StateWatch { state: w.state.share() }
+}
+
+pub fn StateWatch.get(w: StateWatch) -> std.json.Value {
+    std.sync.Shared.with_mutex<WatchInner<std.json.Value>, std.json.Value>(w.state) { mut inner =>
+        inner.value.clone()
+    }
+}
+
+pub fn StateWatch.set(w: StateWatch, value: std.json.Value) {
+    let wakes: Vec<Wake> = std.sync.Shared.with_mutex<WatchInner<std.json.Value>, Vec<Wake>>(w.state) { mut inner =>
+        if inner.closed {
+            Vec.new_linear<Wake>()
+        } else {
+            inner.value = value.clone()
+            inner.version = inner.version + 1u64
+            std.mem.replace<Vec<Wake>>(mut inner.waiters, Vec.new_linear<Wake>())
+        }
+    }
+    let wk = move wakes
+    drain_wakes(mut wk)
+    std.Vec.drain_with<Wake>(move wk) { move item => item.release() }
+}
+
+pub fn StateWatch.close(w: StateWatch) {
+    let wakes: Vec<Wake> = std.sync.Shared.with_mutex<WatchInner<std.json.Value>, Vec<Wake>>(w.state) { mut inner =>
+        inner.closed = true
+        std.mem.replace<Vec<Wake>>(mut inner.waiters, Vec.new_linear<Wake>())
+    }
+    let wk = move wakes
+    drain_wakes(mut wk)
+    std.Vec.drain_with<Wake>(move wk) { move item => item.release() }
+}
+
+pub fn StateWatch.subscribe(w: StateWatch) -> StateSubscription {
+    let ver = std.sync.Shared.with_mutex<WatchInner<std.json.Value>, u64>(w.state) { mut inner =>
+        inner.version
+    }
+    StateSubscription {
+        state: w.state.share(),
+        seen: ver,
+    }
+}
+
+pub fn StateWatch.release(move w: StateWatch) {
+    let StateWatch { state } = move w
+    std.sync.Shared.release_mutex_with<WatchInner<std.json.Value>>(move state) { move inner =>
+        drop_watch_inner<std.json.Value>(move inner)
+    }
+}
+
+pub linear struct StateSubscription {
+    priv state: std.sync.Shared<std.sync.Mutex<WatchInner<std.json.Value>>>,
+    priv seen: u64,
+}
+
+pub fn StateSubscription.share(r: StateSubscription) -> StateSubscription {
+    StateSubscription { state: r.state.share(), seen: r.seen }
+}
+
+pub fn StateSubscription.snapshot(mut r: StateSubscription) -> std.json.Value {
+    let (val, ver) = std.sync.Shared.with_mutex<WatchInner<std.json.Value>, (std.json.Value, u64)>(r.state) { mut inner =>
+        (inner.value.clone(), inner.version)
+    }
+    r.seen = ver
+    val
+}
+
+pub fn StateSubscription.peek(r: StateSubscription) -> std.json.Value {
+    std.sync.Shared.with_mutex<WatchInner<std.json.Value>, std.json.Value>(r.state) { mut inner =>
+        inner.value.clone()
+    }
+}
+
+pub fn StateSubscription.changed(mut r: StateSubscription, cancel: CallCancel) -> bool {
+    loop {
+        if cancel.is_cancelled() { return false }
+        let step: WatchStep = std.sync.Shared.with_mutex<WatchInner<std.json.Value>, WatchStep>(r.state) { mut inner =>
+            if inner.version != r.seen {
+                WatchStep.Changed { version: inner.version }
+            } else if inner.closed {
+                WatchStep.Closed
+            } else {
+                let w = Wake.new()
+                inner.waiters.push_linear(w.share())
+                WatchStep.Waiting { wake: w }
+            }
+        }
+        match move step {
+            .Changed { version } => {
+                r.seen = version
+                return true
+            },
+            .Closed => return false,
+            .Waiting { wake } => {
+                cancel.register_wake(wake.share())
+                wake.wait()
+                wake.release()
+            },
+        }
+    }
+}
+
+pub fn StateSubscription.release(move r: StateSubscription) {
+    let StateSubscription { state, seen } = move r
+    let _ = seen
+    std.sync.Shared.release_mutex_with<WatchInner<std.json.Value>>(move state) { move inner =>
+        drop_watch_inner<std.json.Value>(move inner)
+    }
+}
+
+pub linear struct AvailabilityWatcher {
+    priv watchers: Vec<AvailabilitySubscription>,
+    priv session_closing: CancelToken,
+}
+
+pub fn AvailabilityWatcher.new(
+    move watchers: Vec<AvailabilitySubscription>,
+    move session_closing: CancelToken,
+) -> AvailabilityWatcher {
+    AvailabilityWatcher { watchers, session_closing }
+}
+
+pub fn AvailabilityWatcher.changed(mut aw: AvailabilityWatcher, cancel: CancelToken) -> bool {
+    if aw.watchers.len() == 0u64 {
+        return false
+    }
+    loop {
+        if cancel.is_cancelled() || aw.session_closing.is_cancelled() {
+            return false
+        }
+        let wake = Wake.new()
+        let any_changed = false
+        let any_open = false
+        let n = aw.watchers.len()
+        for i in 0..n {
+            let (changed, closed, new_ver) = std.sync.Shared.with_mutex<WatchInner<Availability>, (bool, bool, u64)>(aw.watchers[i].state) { mut inner =>
+                if inner.version != aw.watchers[i].seen {
+                    (true, inner.closed, inner.version)
+                } else if inner.closed {
+                    (false, true, inner.version)
+                } else {
+                    inner.waiters.push_linear(wake.share())
+                    (false, false, inner.version)
+                }
+            }
+            if changed {
+                aw.watchers[i].seen = new_ver
+                any_changed = true
+            }
+            if !closed {
+                any_open = true
+            }
+        }
+        if any_changed {
+            wake.notify()
+            wake.release()
+            return true
+        }
+        if !any_open {
+            wake.notify()
+            wake.release()
+            return false
+        }
+        cancel.register_wake(wake.share())
+        aw.session_closing.register_wake(wake.share())
+        wake.wait()
+        wake.release()
+    }
+}
+
+pub fn AvailabilityWatcher.release(move aw: AvailabilityWatcher) {
+    let AvailabilityWatcher { watchers, session_closing } = move aw
+    std.Vec.drain_with<AvailabilitySubscription>(move watchers) { move item => item.release() }
+    session_closing.release()
+}

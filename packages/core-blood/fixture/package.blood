@@ -1,0 +1,9 @@
+Package {
+    name: "acidcat.core.fixture"
+    version: "0.1.0"
+    entry: "acidcat.core.fixture.main"
+    deps: [
+        Dep { name: "acidcat.catalog", source: .Path { path: "../../catalog/blood" } }
+        Dep { name: "acidcat.core", source: .Path { path: ".." } }
+    ]
+}

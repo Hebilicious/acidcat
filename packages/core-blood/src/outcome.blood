@@ -1,0 +1,218 @@
+namespace acidcat.core
+
+@derive(std.Eq, std.Copy)
+pub enum CallFailureKind {
+    Cancelled,
+    UnknownCapability,
+    Unavailable,
+    InvalidInput,
+    Unauthenticated,
+    Forbidden,
+    RateLimited,
+    Internal,
+}
+
+pub fn CallFailureKind.as_str(k: CallFailureKind) -> str {
+    match k {
+        .Cancelled => "cancelled",
+        .UnknownCapability => "unknown-capability",
+        .Unavailable => "unavailable",
+        .InvalidInput => "invalid-input",
+        .Unauthenticated => "unauthenticated",
+        .Forbidden => "forbidden",
+        .RateLimited => "rate-limited",
+        .Internal => "internal",
+    }
+}
+
+pub fn CallFailureKind.from_str(name: str) -> Option<CallFailureKind> {
+    if name == "cancelled" { return .Some(CallFailureKind.Cancelled) }
+    if name == "unknown-capability" { return .Some(CallFailureKind.UnknownCapability) }
+    if name == "unavailable" { return .Some(CallFailureKind.Unavailable) }
+    if name == "invalid-input" { return .Some(CallFailureKind.InvalidInput) }
+    if name == "unauthenticated" { return .Some(CallFailureKind.Unauthenticated) }
+    if name == "forbidden" { return .Some(CallFailureKind.Forbidden) }
+    if name == "rate-limited" { return .Some(CallFailureKind.RateLimited) }
+    if name == "internal" { return .Some(CallFailureKind.Internal) }
+    .None
+}
+
+pub fn CallFailureKind.http_status(k: CallFailureKind) -> u16 {
+    http_status_for_kind(k.as_str())
+}
+
+pub fn CallFailureKind.supports_retry_after(k: CallFailureKind) -> bool {
+    k == CallFailureKind.RateLimited || k == CallFailureKind.Unavailable
+}
+
+pub fn CallFailureKind.cli_exit_code(k: CallFailureKind) -> i32 {
+    match k {
+        .UnknownCapability => EXIT_UNKNOWN_CAPABILITY,
+        .InvalidInput => EXIT_INVALID_INPUT,
+        .Unavailable => EXIT_UNAVAILABLE,
+        .Internal => EXIT_INTERNAL,
+        .Unauthenticated => EXIT_UNAUTHENTICATED,
+        .Forbidden => EXIT_FORBIDDEN,
+        .RateLimited => EXIT_RATE_LIMITED,
+        .Cancelled => EXIT_CANCELLED,
+    }
+}
+
+@derive(std.Eq)
+pub struct CallFailure {
+    pub kind: CallFailureKind,
+    pub message: str,
+    pub retry_after_seconds: Option<u64>,
+}
+
+pub fn CallFailure.new(kind: CallFailureKind, message: str) -> CallFailure {
+    CallFailure {
+        kind,
+        message: message.clone(),
+        retry_after_seconds: .None,
+    }
+}
+
+pub fn CallFailure.with_retry_after(f: CallFailure, seconds: u64) -> CallFailure {
+    let retry: Option<u64> = if f.kind.supports_retry_after() {
+        .Some(seconds)
+    } else {
+        .None
+    }
+    CallFailure {
+        kind: f.kind,
+        message: f.message.clone(),
+        retry_after_seconds: retry,
+    }
+}
+
+pub fn CallFailure.effective_retry_after(f: CallFailure) -> Option<u64> {
+    if f.kind.supports_retry_after() {
+        f.retry_after_seconds
+    } else {
+        .None
+    }
+}
+
+pub fn CallFailure.cancelled() -> CallFailure {
+    CallFailure.new(CallFailureKind.Cancelled, "The call was cancelled.")
+}
+
+pub fn CallFailure.to_json(f: CallFailure) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("kind", json_str(f.kind.as_str())),
+        ("message", json_str(f.message)),
+    ]
+    if f.effective_retry_after() is .Some(sec) {
+        entries.push(("retryAfterSeconds", json_uint(sec)))
+    }
+    json_object(move entries)
+}
+
+pub enum Outcome {
+    Value { value: std.json.Value, negative: bool },
+    Failure { error: std.json.Value },
+    CallFailure { failure: CallFailure },
+}
+
+pub fn Outcome.value(move value: std.json.Value) -> Outcome {
+    Outcome.Value { value, negative: false }
+}
+
+pub fn Outcome.negative_value(move value: std.json.Value) -> Outcome {
+    Outcome.Value { value, negative: true }
+}
+
+pub fn Outcome.failure(move error: std.json.Value) -> Outcome {
+    Outcome.Failure { error }
+}
+
+pub fn Outcome.call_failure(move failure: CallFailure) -> Outcome {
+    Outcome.CallFailure { failure }
+}
+
+pub fn Outcome.to_json(o: Outcome) -> std.json.Value {
+    match o {
+        .Value { value, negative } => {
+            let entries: Vec<(str, std.json.Value)> = [
+                ("ok", json_bool(true)),
+                ("value", value.clone()),
+            ]
+            if negative {
+                entries.push(("verdict", json_str("negative")))
+            }
+            json_object(move entries)
+        },
+        .Failure { error } => json_object([
+            ("ok", json_bool(false)),
+            ("error", error.clone()),
+        ]),
+        .CallFailure { failure } => failure.to_json(),
+    }
+}
+
+pub enum HandlerOutcome {
+    Value { value: std.json.Value, negative: bool },
+    Failure { error: std.json.Value },
+    CallFailure { failure: CallFailure },
+    Defect { message: str },
+}
+
+pub fn HandlerOutcome.value(move value: std.json.Value) -> HandlerOutcome {
+    HandlerOutcome.Value { value, negative: false }
+}
+
+pub fn HandlerOutcome.negative_value(move value: std.json.Value) -> HandlerOutcome {
+    HandlerOutcome.Value { value, negative: true }
+}
+
+pub fn HandlerOutcome.failure(move error: std.json.Value) -> HandlerOutcome {
+    HandlerOutcome.Failure { error }
+}
+
+pub fn HandlerOutcome.call_failure(move failure: CallFailure) -> HandlerOutcome {
+    HandlerOutcome.CallFailure { failure }
+}
+
+pub fn HandlerOutcome.defect(message: str) -> HandlerOutcome {
+    HandlerOutcome.Defect { message: message.clone() }
+}
+
+@derive(std.Eq)
+pub struct Availability {
+    pub available: bool,
+    pub reason: str,
+}
+
+pub fn Availability.available() -> Availability {
+    Availability { available: true, reason: "" }
+}
+
+pub fn Availability.unavailable(reason: str) -> Availability {
+    Availability { available: false, reason: reason.clone() }
+}
+
+pub fn Availability.to_json(a: Availability) -> std.json.Value {
+    if a.available {
+        json_object([("available", json_bool(true))])
+    } else {
+        json_object([
+            ("available", json_bool(false)),
+            ("reason", json_str(a.reason)),
+        ])
+    }
+}
+
+@derive(std.Eq)
+pub struct CapabilityAvailability {
+    pub id: str,
+    pub availability: Availability,
+}
+
+pub fn verdict_cli_exit_code(negative: bool) -> i32 {
+    if negative { EXIT_FAILURE } else { EXIT_VALUE }
+}
+
+pub fn verdict_mcp_is_error(negative: bool) -> bool {
+    negative
+}

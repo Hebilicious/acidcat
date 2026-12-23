@@ -37,7 +37,7 @@ const TYPESCRIPT_HANDLES = "spec/surfaces/typescript.md#handles";
 const EVENTS_SLOW = "spec/events.md#slow-clients";
 const CONFORMANCE_LANGUAGE = "spec/conformance.md#language-surfaces";
 
-type SupportedLanguage = "typescript" | "rust" | "go";
+type SupportedLanguage = "typescript" | "rust" | "go" | "blood";
 
 interface LanguageCapabilities {
   readonly hasExternalHandle: boolean;
@@ -65,10 +65,16 @@ const LANGUAGE_CAPABILITIES: Readonly<Record<SupportedLanguage, LanguageCapabili
     errorNames: false,
     watchEndOnClose: true,
   },
+  blood: {
+    hasExternalHandle: false,
+    iteratorReturn: false,
+    errorNames: false,
+    watchEndOnClose: true,
+  },
 };
 
 function isSupportedLanguage(value: unknown): value is SupportedLanguage {
-  return value === "typescript" || value === "rust" || value === "go";
+  return value === "typescript" || value === "rust" || value === "go" || value === "blood";
 }
 
 type LanguageOutcome = Outcome<unknown, unknown> | { readonly kind: "no-handle" };
@@ -355,7 +361,7 @@ class LanguageAdapter {
   async hello(signal: AbortSignal): Promise<SupportedLanguage> {
     const reply = await this.send({ op: "hello" }, signal);
     const language = reply.language;
-    expect(isSupportedLanguage(language), `hello must return language "typescript", "rust", or "go", got ${JSON.stringify(reply)}`);
+    expect(isSupportedLanguage(language), `hello must return language "typescript", "rust", "go", or "blood", got ${JSON.stringify(reply)}`);
     return language;
   }
 

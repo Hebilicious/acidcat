@@ -53,6 +53,8 @@ tasks:
       - "/packages/core-rust/src/facts_generated.rs"
       - "/packages/core-go/internal/facts/cli_output_generated.go"
       - "/packages/core-go/internal/facts/facts_generated.go"
+      - "/packages/core-blood/src/cli_output_generated.blood"
+      - "/packages/core-blood/src/facts_generated.blood"
       - "/packages/shared-ts/test/fixtures/access-cases.json"
       - "/test-support/http-refresh.json"
       - "/packages/shared-ts/test/fixtures/cli-output-cases.json"

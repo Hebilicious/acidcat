@@ -62,7 +62,7 @@ tasks:
       && unformatted="$(gofmt -l benchmarks/src/cores packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
       && test -z "$unformatted"
       && blood --db .blood/lint check
-      && blood_lint="$(blood --db .blood/lint lint)"
+      && blood_lint="$(blood --db .blood/lint lint acidcat.catalog acidcat.core acidcat.core.fixture aircon.catalog)"
       && { test "$blood_lint" = "ok: 0 lint findings" || { printf '%s\n' "$blood_lint" >&2; false; }; }
     inputs:
       - "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"
@@ -99,6 +99,7 @@ tasks:
       - "packages/catalog/pkl/version.txt"
       - "packages/catalog/pkl/README.md"
       - "packages/catalog/blood/package.blood"
+      - "packages/core-blood/package.blood"
       - "examples/aircon/**/Cargo.lock"
       - "packages/core-suite/test/rust-harness/Cargo.lock"
       - "explore/Cargo.lock"
@@ -159,4 +160,4 @@ tasks:
   verify:
     description: "Every check: the catalogs, the lint, the conflict markers, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "benchmarks:typecheck", "benchmarks:cores", "conflict-markers", "kazix", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "ci-verify", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "capnp-ts:test", "capnp-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "toolkit:test", "toolkit:typecheck", "cli:check-generated", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "catalog-blood:test", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:test-browsers", "site:gpu-parity", "site:typecheck"]
+    deps: ["check", "lint", "benchmarks:typecheck", "benchmarks:cores", "conflict-markers", "kazix", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "ci-verify", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "capnp-ts:test", "capnp-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "toolkit:test", "toolkit:typecheck", "cli:check-generated", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "catalog-blood:test", "core-blood:test", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:test-browsers", "site:gpu-parity", "site:typecheck"]
