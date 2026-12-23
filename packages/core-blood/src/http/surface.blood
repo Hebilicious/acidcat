@@ -1,7 +1,8 @@
 namespace acidcat.core
 
-priv const HTTP_CONN_WORKERS: u64 = 24u64
-priv const HTTP_SUB_WORKERS: u64 = 24u64
+priv const HTTP_CONN_WORKERS: u64 = 16u64
+priv const HTTP_SUB_WORKERS: u64 = 16u64
+priv const HTTP_WEBHOOK_WORKERS: u64 = 8u64
 priv const SSE_POLL_SLICE_NS: u64 = 20_000_000u64
 
 pub struct HttpSurfaceOptions {
@@ -29,11 +30,9 @@ pub linear enum HttpRoute {
         options: HttpSurfaceOptions,
         store: Option<AttachmentStore>,
     },
-    McpPreflightStub {
+    Mcp {
         prefix: str,
-        route_id: u64,
-        allowed_origins: Vec<str>,
-        cors: CorsOptions,
+        surface: McpSurface,
     },
 }
 
@@ -51,24 +50,20 @@ pub fn HttpRoute.surface(
     }
 }
 
-pub fn HttpRoute.mcp_preflight_stub(
+pub fn HttpRoute.mcp(
     prefix: str,
-    route_id: u64,
-    allowed_origins: Vec<str>,
-    cors: CorsOptions,
+    move surface: McpSurface,
 ) -> HttpRoute {
-    HttpRoute.McpPreflightStub {
+    HttpRoute.Mcp {
         prefix: prefix.clone(),
-        route_id,
-        allowed_origins: allowed_origins.clone(),
-        cors: cors.clone(),
+        surface,
     }
 }
 
 pub fn HttpRoute.prefix(r: HttpRoute) -> str {
     match r {
         .Surface { prefix, .. } => prefix.clone(),
-        .McpPreflightStub { prefix, .. } => prefix.clone(),
+        .Mcp { prefix, .. } => prefix.clone(),
     }
 }
 
@@ -86,11 +81,9 @@ pub fn HttpRoute.share(r: HttpRoute) -> HttpRoute {
                 store: shared_store,
             }
         },
-        .McpPreflightStub { prefix, route_id, allowed_origins, cors } => HttpRoute.McpPreflightStub {
+        .Mcp { prefix, surface } => HttpRoute.Mcp {
             prefix: prefix.clone(),
-            route_id,
-            allowed_origins: allowed_origins.clone(),
-            cors: cors.clone(),
+            surface: surface.share(),
         },
     }
 }
@@ -103,11 +96,9 @@ pub fn HttpRoute.release(move r: HttpRoute) {
             let _ = options
             if move store is .Some(s) { s.release() }
         },
-        .McpPreflightStub { prefix, route_id, allowed_origins, cors } => {
+        .Mcp { prefix, surface } => {
             let _ = prefix
-            let _ = route_id
-            let _ = allowed_origins
-            let _ = cors
+            surface.release()
         },
     }
 }
@@ -159,7 +150,7 @@ pub fn serve_http_until_cancelled(
     move routes: Vec<HttpRoute>,
     stop: CancelToken,
     ready_ch: std.sync.Channel<str>,
-) -> Result<(), str> needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Unix, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+) -> Result<(), str> needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let sorted = sort_routes_desc(move routes)
     let table = HttpRouteTable { routes: sorted }
 
@@ -221,8 +212,9 @@ pub fn serve_http_until_cancelled(
 
     let conn_ch: std.sync.Channel<ConnJob> = std.sync.Channel.new(256u64)
     let sub_ch: std.sync.Channel<ServerWorkJob> = std.sync.Channel.new(256u64)
-    let init_ch: std.sync.Channel<WorkerInit> = std.sync.Channel.new(HTTP_CONN_WORKERS)
-    for _ in 0..HTTP_CONN_WORKERS {
+    let pump_ch: std.sync.Channel<WebhookPumpJob> = std.sync.Channel.new(128u64)
+    let init_ch: std.sync.Channel<WorkerInit> = std.sync.Channel.new(HTTP_CONN_WORKERS + 1u64)
+    for _ in 0..(HTTP_CONN_WORKERS + 1u64) {
         let wi = WorkerInit { routes: table.share(), server_closing: stop.share() }
         match init_ch.try_send(move wi) {
             .Ok(_) => {},
@@ -248,6 +240,7 @@ pub fn serve_http_until_cancelled(
             std.sys.Net.close_quiet(move listener_fd)
             std.sync.Channel.close_drain<ConnJob>(move conn_ch) { move j => drop_conn_job(move j) }
             std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+            std.sync.Channel.close_drain<WebhookPumpJob>(move pump_ch) { move j => j.release() }
             std.sync.Channel.close_drain<WorkerInit>(move init_ch) { move w => drop_worker_init(move w) }
             table.release()
             return .Err("Failed to open poller for HTTP listener.")
@@ -257,18 +250,46 @@ pub fn serve_http_until_cancelled(
     scope {
         let conn_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         let sub_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let webhook_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..HTTP_SUB_WORKERS {
             let t = fork {
-                run_sub_runner_worker(sub_ch)
+                run_sub_runner_worker_pub(sub_ch)
             }
             sub_tasks.push_linear(move t)
+        }
+        for _ in 0..HTTP_WEBHOOK_WORKERS {
+            let t = fork {
+                run_webhook_pump_worker(pump_ch)
+            }
+            webhook_tasks.push_linear(move t)
+        }
+        let reaper_task = fork {
+            match init_ch.try_recv() {
+                .Ok(wi) => {
+                    let WorkerInit { routes: wr, server_closing: wc } = move wi
+                    while !wc.is_cancelled() {
+                        for i in 0..wr.routes.len() {
+                            if wr.routes[i] is .Mcp { surface, .. } {
+                                let closed_ctx = surface.tick_leases()
+                                for pair in closed_ctx {
+                                    HttpRequestContext.close(pair.0, pair.1)
+                                }
+                            }
+                        }
+                        let _ = wc.wait_timeout(SSE_POLL_SLICE_NS)
+                    }
+                    wr.release()
+                    wc.release()
+                },
+                .Err(_) => {},
+            }
         }
         for _ in 0..HTTP_CONN_WORKERS {
             let t = fork {
                 match init_ch.try_recv() {
                     .Ok(wi) => {
                         let WorkerInit { routes: wr, server_closing: wc } = move wi
-                        run_conn_worker(conn_ch, sub_ch, wr, wc)
+                        run_conn_worker(conn_ch, sub_ch, pump_ch, wr, wc)
                         wr.release()
                         wc.release()
                     },
@@ -327,10 +348,23 @@ pub fn serve_http_until_cancelled(
         std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move conn_tasks) { move task =>
             std.tasks.Task.join_ok<()>(move task)
         }
+        for i in 0..table.routes.len() {
+            if table.routes[i] is .Mcp { surface, .. } {
+                let closed_ctx = surface.close()
+                for pair in closed_ctx {
+                    HttpRequestContext.close(pair.0, pair.1)
+                }
+            }
+        }
+        pump_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move webhook_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
         sub_ch.close()
         std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move sub_tasks) { move task =>
             std.tasks.Task.join_ok<()>(move task)
         }
+        std.tasks.Task.join_ok<()>(move reaper_task)
     }
 
     let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
@@ -340,6 +374,7 @@ pub fn serve_http_until_cancelled(
     }
     std.sync.Channel.close_drain<ConnJob>(move conn_ch) { move j => drop_conn_job(move j) }
     std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+    std.sync.Channel.close_drain<WebhookPumpJob>(move pump_ch) { move j => j.release() }
     std.sync.Channel.close_drain<WorkerInit>(move init_ch) { move w => drop_worker_init(move w) }
     table.release()
     .Ok(())
@@ -374,7 +409,7 @@ priv fn sort_routes_desc(move routes: Vec<HttpRoute>) -> Vec<HttpRoute> {
     out
 }
 
-priv fn run_sub_runner_worker(sub_ch: std.sync.Channel<ServerWorkJob>) needs { AppBackend } {
+pub fn run_sub_runner_worker_pub(sub_ch: std.sync.Channel<ServerWorkJob>) needs { AppBackend } {
     loop {
         let job_opt: Option<ServerWorkJob> = try {
             .Some(sub_ch.recv()?)
@@ -405,9 +440,10 @@ priv fn run_sub_runner_worker(sub_ch: std.sync.Channel<ServerWorkJob>) needs { A
 priv fn run_conn_worker(
     conn_ch: std.sync.Channel<ConnJob>,
     sub_ch: std.sync.Channel<ServerWorkJob>,
+    pump_ch: std.sync.Channel<WebhookPumpJob>,
     routes: HttpRouteTable,
     server_closing: CancelToken,
-) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     loop {
         let job_opt: Option<ConnJob> = try {
             .Some(conn_ch.recv()?)
@@ -416,7 +452,7 @@ priv fn run_conn_worker(
         }
         let .Some(job) = move job_opt else { break }
         let ConnJob { fd } = move job
-        handle_http_connection(fd, routes, server_closing, sub_ch)
+        handle_http_connection(fd, routes, server_closing, sub_ch, pump_ch)
         std.sys.Net.close_quiet(move fd)
     }
 }
@@ -426,7 +462,8 @@ priv fn handle_http_connection(
     routes: HttpRouteTable,
     server_closing: CancelToken,
     sub_ch: std.sync.Channel<ServerWorkJob>,
-) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    pump_ch: std.sync.Channel<WebhookPumpJob>,
+) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let read_buf = std.bytes.Bytes.with_capacity(4096u64)
     loop {
         if server_closing.is_cancelled() { return }
@@ -472,80 +509,14 @@ priv fn handle_http_connection(
                 let _ = prefix
                 handle_surface_request(fd, mut read_buf, head, keep_alive, app, options, move store, server_closing, sub_ch)
             },
-            .McpPreflightStub { prefix, route_id, allowed_origins, cors } => {
+            .Mcp { prefix, surface } => {
                 let _ = prefix
-                handle_mcp_stub_request(fd, mut read_buf, head, keep_alive, route_id, allowed_origins, cors, server_closing)
+                handle_mcp_http_request(fd, mut read_buf, head, keep_alive, move surface, server_closing, sub_ch, pump_ch)
             },
         }
         if !continue_conn {
             return
         }
-    }
-}
-
-priv fn handle_mcp_stub_request(
-    fd: std.os.Fd,
-    mut read_buf: std.bytes.Bytes,
-    req: HttpRequestHead,
-    keep_alive: bool,
-    route_id: u64,
-    allowed_origins: Vec<str>,
-    cors: CorsOptions,
-    server_closing: CancelToken,
-) -> bool needs { HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let pre = handle_cors_preflight(
-        req.method,
-        req.headers,
-        allowed_origins,
-        MCP_CORS_ALLOW_METHODS,
-        MCP_CORS_DEFAULT_ALLOW_HEADERS,
-        cors,
-    )
-    if pre.handled {
-        return write_http_response(fd, WriteResponseOptions {
-            status: pre.status,
-            headers: pre.headers,
-            keep_alive,
-        }, []) && keep_alive
-    }
-    let resp_headers: Vec<HttpHeader> = []
-    apply_cors_headers(mut resp_headers, req.headers, allowed_origins, cors)
-    let rules = HttpScreenRules {
-        methods: ["POST"],
-        allowed_origins: allowed_origins.clone(),
-        maximum_bytes: DEFAULT_HTTP_MAX_BYTES,
-    }
-    let rej = screen_request_head(req.method, req.headers, rules, ["application/json"])
-    if rej != HttpRejection.None {
-        return write_rejected_response(fd, rej, mut resp_headers, MCP_CORS_ALLOW_METHODS)
-    }
-    match read_http_request_body(fd, mut read_buf, req.headers, DEFAULT_HTTP_MAX_BYTES, server_closing) {
-        .Body { .. } => {},
-        .TooLarge => return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, MCP_CORS_ALLOW_METHODS),
-        .BadRequest | .Error => return write_rejected_response(fd, HttpRejection.NotUtf8, mut resp_headers, MCP_CORS_ALLOW_METHODS),
-    }
-    match HttpRequestContext.open(route_id, req) {
-        .Refused { refusal } => {
-            apply_refusal_headers(mut resp_headers, refusal)
-            let body_str = json_encode_compact(json_object([("message", json_str(refusal.message))]))
-            let body_bytes = std.bytes.of_str(body_str)
-            headers_set(mut resp_headers, "Content-Type", "application/json")
-            let _ = write_http_response(fd, WriteResponseOptions {
-                status: refusal.status,
-                headers: resp_headers.clone(),
-                keep_alive: false,
-            }, body_bytes.view_of())
-            false
-        },
-        .Allowed { context_id, .. } => {
-            HttpRequestContext.close(route_id, context_id)
-            let _ = write_http_response(fd, WriteResponseOptions {
-                status: 404u16,
-                headers: resp_headers.clone(),
-                keep_alive: false,
-            }, [])
-            false
-        },
     }
 }
 
@@ -1245,7 +1216,7 @@ priv fn dispatch_session_request(
     false
 }
 
-priv fn invoke_monitoring_disconnect(
+pub fn invoke_monitoring_disconnect(
     fd: std.os.Fd,
     session: Session,
     req_cancel: CancelToken,

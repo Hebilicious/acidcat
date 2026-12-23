@@ -358,6 +358,52 @@ async function startFixtureServer(extraArgs: readonly string[] = []): Promise<Fi
   return { url, stop };
 }
 
+function generateTestCert(dir: string): { readonly certPath: string; readonly keyPath: string } {
+  const certPath = join(dir, "cert.pem");
+  const keyPath = join(dir, "key.pem");
+  const cfgPath = join(dir, "openssl.cnf");
+  writeFileSync(
+    cfgPath,
+    [
+      "[req]",
+      "distinguished_name = dn",
+      "x509_extensions = ext",
+      "prompt = no",
+      "[dn]",
+      "CN = localhost",
+      "[ext]",
+      "basicConstraints = CA:FALSE",
+      "keyUsage = digitalSignature, keyEncipherment",
+      "extendedKeyUsage = serverAuth",
+      "subjectAltName = DNS:localhost,IP:127.0.0.1",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-nodes",
+      "-keyout",
+      keyPath,
+      "-out",
+      certPath,
+      "-days",
+      "1",
+      "-config",
+      cfgPath,
+    ],
+    { cwd: dir, stdio: "pipe" },
+  );
+  return { certPath, keyPath };
+}
+
 describe("core-blood conformance", () => {
   test("catalog passes acid-cat check --strict and matches fixture.acidcat.json shape", () => {
     const out = execFileSync(fixtureBin, ["catalog"], { cwd: REPO_ROOT, encoding: "utf8" });
@@ -446,7 +492,7 @@ describe("core-blood conformance", () => {
     assert.equal(r3.stderr, "returned\n");
   });
 
-  test("HTTP surface passes acid-cat conform --cors-credentials, --http, and core-suite --context-http", async () => {
+  test("HTTP surface passes acid-cat conform --cors-credentials, --http, and core-suite --context-http --context-mcp", async () => {
     const server = await startFixtureServer(["--allowed-origin", ALLOWED_ORIGIN]);
     try {
       runJsonTool(
@@ -463,16 +509,18 @@ describe("core-blood conformance", () => {
       );
       runJsonTool(
         ["exec", "core-suite"],
-        "core-suite --context-http",
+        "core-suite --context-http --context-mcp",
         [
           "--context-http",
           `${server.url}/context-api`,
+          "--context-mcp",
+          `${server.url}/context-mcp`,
           "--context-token",
           "conform-token",
           "--context-caller",
           "conform-caller",
         ],
-        3,
+        5,
       );
       const decorated = await fetch(`${server.url}/context-api/capabilities/fixture.context`, {
         method: "POST",
@@ -487,9 +535,96 @@ describe("core-blood conformance", () => {
       assert.match(decorated.headers.get("X-Request-Id") ?? "", /^req-\d+$/u);
       assert.equal(decorated.headers.get("Access-Control-Allow-Credentials"), "true");
       await decorated.body?.cancel();
+
+      const decoratedMcp = await fetch(`${server.url}/context-mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer conform-token",
+          Origin: ALLOWED_ORIGIN,
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "tools/list",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+        }),
+      });
+      assert.equal(decoratedMcp.status, 200);
+      assert.match(decoratedMcp.headers.get("X-Request-Id") ?? "", /^req-\d+$/u);
+      assert.equal(decoratedMcp.headers.get("Access-Control-Allow-Credentials"), "true");
+      assert.equal(decoratedMcp.headers.get("Access-Control-Expose-Headers"), "WWW-Authenticate, X-Request-Id");
+      await decoratedMcp.body?.cancel();
     } finally {
       await server.stop();
     }
+  });
+
+  test("MCP over HTTP passes acid-cat conform with handshake, poll, webhooks, OAuth, skills, attachments, and Server Card", async () => {
+    const certDir = mkdtempSync(join(tempRoot, "webhook-tls-"));
+    const { certPath, keyPath } = generateTestCert(certDir);
+    const server = await startFixtureServer(["--webhook-ca", certPath, "--allowed-origin", ALLOWED_ORIGIN]);
+    try {
+      const report = runJsonTool(
+        ["exec", "acid-cat", "conform"],
+        "conform --mcp",
+        [
+          "--mcp",
+          `${server.url}/mcp`,
+          "--mcp-handshake",
+          "--allowed-origin",
+          ALLOWED_ORIGIN,
+          "--mcp-text-only",
+          `${server.url}/mcp-text-only`,
+          "--mcp-oauth",
+          `${server.url}/oauth-mcp`,
+          "--poll-buffer",
+          "5",
+          "--poll-lease-mcp",
+          `${server.url}/mcp-lease`,
+          "--poll-lease-ms",
+          "1000",
+          "--webhook-principal",
+          "conform",
+          "--webhook-other-principal",
+          "conform-other",
+          "--webhook-cert",
+          certPath,
+          "--webhook-key",
+          keyPath,
+          "--webhook-min-ttl-ms",
+          "1000",
+          "--webhook-max-subscriptions",
+          "3",
+        ],
+        60,
+      );
+      const checks = Array.isArray(report["checks"]) ? report["checks"] : [];
+      const foundCard = checks.some(
+        (raw) => isRecord(raw) && raw["rule"] === "spec/surfaces/mcp.md#server-card",
+      );
+      assert.equal(foundCard, true, "default Server Card was not checked");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("MCP over stdio passes acid-cat conform --mcp-stdio", () => {
+    runJsonTool(
+      ["exec", "acid-cat", "conform"],
+      "conform --mcp-stdio",
+      [
+        "--mcp-stdio",
+        `${fixtureBin} mcp-stdio`,
+        "--mcp-stdio-text-only",
+        `${fixtureBin} mcp-stdio --text-only`,
+        "--poll-buffer",
+        "5",
+      ],
+      50,
+    );
   });
 
   test("forwarded CLI passes acid-cat conform --cli and core-suite --forwarded-cli", async () => {

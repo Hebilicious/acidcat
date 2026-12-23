@@ -4,6 +4,6 @@ Package {
     entry: "acidcat.core.fixture.main"
     deps: [
         Dep { name: "acidcat.catalog", source: .Path { path: "../../catalog/blood" } }
-        Dep { name: "acidcat.core", source: .Path { path: ".." } }
+        Dep { name: "acidcat.core", source: .Path { path: ".." }, caps: [.Fs, .Net] }
     ]
 }

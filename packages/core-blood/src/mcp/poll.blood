@@ -1,0 +1,657 @@
+namespace acidcat.core
+
+@derive(Copy)
+pub struct McpPollOptions {
+    pub lease_ms: u64 = 300_000u64,
+    pub buffer_limit: u64 = 1000u64,
+    pub max_events: u64 = 100u64,
+    pub next_poll_ms: u64 = 2000u64,
+    pub disabled: bool = false,
+}
+
+pub fn normalize_mcp_poll_options(opts: McpPollOptions) -> McpPollOptions {
+    McpPollOptions {
+        lease_ms: if opts.lease_ms == 0u64 { 300_000u64 } else { opts.lease_ms },
+        buffer_limit: if opts.buffer_limit == 0u64 { 1000u64 } else { opts.buffer_limit },
+        max_events: if opts.max_events == 0u64 { 100u64 } else { opts.max_events },
+        next_poll_ms: if opts.next_poll_ms == 0u64 { 2000u64 } else { opts.next_poll_ms },
+        disabled: opts.disabled,
+    }
+}
+
+priv struct PollEntry {
+    position: u64,
+    occurrence: Occurrence,
+    provider: Option<str>,
+}
+
+priv linear struct PollLeaseRecord {
+    id: str,
+    key: str,
+    start_provider: Option<str>,
+    entries: Vec<PollEntry>,
+    newest: u64,
+    last_provider: Option<str>,
+    failure: Option<str>,
+    deadline_ns: u64,
+    ended: bool,
+    cancel: CancelToken,
+    occurrences: Occurrences,
+    session: Session,
+    route_id: u64,
+    context_id: u64,
+    has_context: bool,
+}
+
+priv fn teardown_poll_lease(move lease: PollLeaseRecord) -> Option<(u64, u64)> {
+    let PollLeaseRecord {
+        id,
+        key,
+        start_provider,
+        entries,
+        newest,
+        last_provider,
+        failure,
+        deadline_ns,
+        ended,
+        cancel,
+        occurrences,
+        session,
+        route_id,
+        context_id,
+        has_context,
+    } = move lease
+    let _ = id
+    let _ = key
+    let _ = start_provider
+    let _ = entries
+    let _ = newest
+    let _ = last_provider
+    let _ = failure
+    let _ = deadline_ns
+    let _ = ended
+    cancel.cancel()
+    occurrences.cancel()
+    session.close()
+    occurrences.release()
+    session.release()
+    cancel.release()
+    if has_context {
+        .Some((route_id, context_id))
+    } else {
+        .None
+    }
+}
+
+priv fn lease_drain_occurrences(mut lease: PollLeaseRecord, buffer_limit: u64) {
+    if lease.ended { return }
+    let limit = if buffer_limit < 1u64 { 1u64 } else { buffer_limit }
+    loop {
+        match lease.occurrences.try_next(lease.cancel) {
+            .TimedOut => break,
+            .Ready { item } => match item {
+                .Value { occurrence } => {
+                    if occurrence.cursor is .Some(c) {
+                        if c.len() > 0u64 {
+                            lease.last_provider = .Some(c.clone())
+                        }
+                    }
+                    lease.newest = lease.newest + 1u64
+                    lease.entries.push(PollEntry {
+                        position: lease.newest,
+                        occurrence: occurrence.clone(),
+                        provider: lease.last_provider.clone(),
+                    })
+                    if lease.entries.len() > limit {
+                        let next_entries: Vec<PollEntry> = Vec.with_capacity(limit)
+                        let start = lease.entries.len() - limit
+                        for i in start..lease.entries.len() {
+                            if lease.entries.get_view(i) is .Some(v) {
+                                next_entries.push(v.to_owned())
+                            }
+                        }
+                        lease.entries = next_entries
+                    }
+                },
+                .Done => {
+                    lease.ended = true
+                    break
+                },
+                .Error { failure } => {
+                    lease.failure = .Some(failure.message)
+                    lease.ended = true
+                    break
+                },
+            },
+        }
+    }
+}
+
+priv fn lease_cursor_of(lease: PollLeaseRecord, position: u64) -> str {
+    let provider: Option<str> = if position == 0u64 {
+        lease.start_provider.clone()
+    } else if position >= lease.newest {
+        lease.last_provider.clone()
+    } else {
+        let found: Option<str> = .None
+        for i in 0..lease.entries.len() {
+            if lease.entries.get_view(i) is .Some(entry) {
+                if entry.position == position {
+                    found = entry.provider.clone()
+                    break
+                }
+            }
+        }
+        found
+    }
+    encode_poll_cursor(lease.id, position, provider)
+}
+
+priv linear struct PollLeasesInner {
+    options: McpPollOptions,
+    leases: Vec<PollLeaseRecord>,
+    starting_keys: Set<str>,
+    closed: bool,
+}
+
+priv fn drop_poll_leases_inner(move inner: PollLeasesInner) {
+    let PollLeasesInner { options, leases, starting_keys, closed } = move inner
+    let _ = options
+    let _ = starting_keys
+    let _ = closed
+    std.Vec.drain_with<PollLeaseRecord>(move leases) { move l =>
+        let _ = teardown_poll_lease(move l)
+    }
+}
+
+pub linear struct McpPollLeases {
+    priv state: std.sync.Shared<std.sync.Mutex<PollLeasesInner>>,
+}
+
+pub fn McpPollLeases.new(opts: McpPollOptions) -> McpPollLeases {
+    let inner = PollLeasesInner {
+        options: normalize_mcp_poll_options(opts),
+        leases: Vec.new_linear<PollLeaseRecord>(),
+        starting_keys: Set.new(),
+        closed: false,
+    }
+    McpPollLeases {
+        state: std.sync.Shared.new_mutex<PollLeasesInner>(move inner),
+    }
+}
+
+pub fn McpPollLeases.share(p: McpPollLeases) -> McpPollLeases {
+    McpPollLeases { state: p.state.share() }
+}
+
+pub fn McpPollLeases.is_disabled(p: McpPollLeases) -> bool {
+    std.sync.Shared.with_mutex<PollLeasesInner, bool>(p.state) { mut inner =>
+        inner.options.disabled
+    }
+}
+
+pub fn McpPollLeases.tick(p: McpPollLeases) -> Vec<(u64, u64)> needs { std.sys.Clock } {
+    let now_ns = std.sys.Clock.now()
+    let expired = std.sync.Shared.with_mutex<PollLeasesInner, Vec<PollLeaseRecord>>(p.state) { mut inner =>
+        let limit = inner.options.buffer_limit
+        let out_expired = Vec.new_linear<PollLeaseRecord>()
+        let old = std.mem.replace<Vec<PollLeaseRecord>>(mut inner.leases, Vec.new_linear<PollLeaseRecord>())
+        std.Vec.drain_with<PollLeaseRecord>(move old) { move lease =>
+            lease_drain_occurrences(mut lease, limit)
+            if now_ns >= lease.deadline_ns {
+                out_expired.push_linear(move lease)
+            } else {
+                inner.leases.push_linear(move lease)
+            }
+        }
+        out_expired
+    }
+    let closed_contexts: Vec<(u64, u64)> = []
+    std.Vec.drain_with<PollLeaseRecord>(move expired) { move lease =>
+        if teardown_poll_lease(move lease) is .Some(pair) {
+            closed_contexts.push(pair)
+        }
+    }
+    closed_contexts
+}
+
+pub fn McpPollLeases.close(p: McpPollLeases) -> Vec<(u64, u64)> {
+    let all = std.sync.Shared.with_mutex<PollLeasesInner, Vec<PollLeaseRecord>>(p.state) { mut inner =>
+        inner.closed = true
+        std.mem.replace<Vec<PollLeaseRecord>>(mut inner.leases, Vec.new_linear<PollLeaseRecord>())
+    }
+    let closed_contexts: Vec<(u64, u64)> = []
+    std.Vec.drain_with<PollLeaseRecord>(move all) { move lease =>
+        if teardown_poll_lease(move lease) is .Some(pair) {
+            closed_contexts.push(pair)
+        }
+    }
+    closed_contexts
+}
+
+pub fn McpPollLeases.release(move p: McpPollLeases) {
+    let McpPollLeases { state } = move p
+    std.sync.Shared.release_mutex_with<PollLeasesInner>(move state) { move inner =>
+        drop_poll_leases_inner(move inner)
+    }
+}
+
+priv struct DecodedPollCursor {
+    lease_id: str,
+    position: u64,
+    provider: Option<str>,
+}
+
+pub fn encode_poll_cursor(lease_id: str, position: u64, provider: Option<str>) -> str {
+    let items: Vec<std.json.Value> = [json_str(lease_id), json_uint(position)]
+    if provider is .Some(p) {
+        items.push(json_str(p))
+    }
+    let raw = json_encode_compact(json_array(move items))
+    let raw_bytes = std.bytes.of_str(raw)
+    let encoded = std.enc.base64_str(raw_bytes.view_of(), std.enc.Base64.UrlNoPad)
+    "p1.${encoded}"
+}
+
+priv fn decode_poll_cursor(cursor: str) -> Option<DecodedPollCursor> {
+    if !cursor.starts_with("p1.") {
+        return .None
+    }
+    let encoded = cursor[3..cursor.len()].clone()
+    let enc_bytes = std.bytes.of_str(encoded)
+    let raw_opt: Option<Vec<u8>> = try {
+        .Some(std.enc.base64_decode_vec(enc_bytes.view_of(), std.enc.Base64.UrlNoPad)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(raw) = raw_opt else { return .None }
+    let text_opt: Option<str> = try {
+        .Some(std.text.from_utf8_slice(raw.view_of())?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(text) = text_opt else { return .None }
+    let .Some(val) = json_parse(text) else { return .None }
+    let .List { items } = val else { return .None }
+    if items.len() < 2u64 || items.len() > 3u64 {
+        return .None
+    }
+    let lease_id = match items.get(0u64) {
+        .Str { value } => value.clone(),
+        .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => return .None,
+    }
+    let .Some(position) = json_as_u64(items.get(1u64).clone()) else { return .None }
+    let provider: Option<str> = if items.len() == 3u64 {
+        match items.get(2u64) {
+            .Str { value } => .Some(value.clone()),
+            .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => return .None,
+        }
+    } else {
+        .None
+    }
+    .Some(DecodedPollCursor { lease_id, position, provider })
+}
+
+priv fn poll_result_json(
+    move events: Vec<std.json.Value>,
+    cursor: str,
+    truncated: bool,
+    has_more: bool,
+    next_poll_ms: u64,
+) -> std.json.Value {
+    json_object([
+        ("events", json_array(move events)),
+        ("cursor", json_str(cursor)),
+        ("truncated", json_bool(truncated)),
+        ("hasMore", json_bool(has_more)),
+        ("nextPollMs", json_uint(next_poll_ms)),
+    ])
+}
+
+pub struct PollOpenInfo {
+    pub app: App,
+    pub target: str,
+    pub backend_id: u64,
+    pub buffer_limit: u64,
+    pub attachment_owner: str,
+    pub route_id: u64,
+    pub context_id: u64,
+    pub has_context: bool,
+}
+
+pub struct PollCallResult {
+    pub outcome: Result<std.json.Value, RpcError>,
+    pub context_transferred: bool,
+    pub closed_contexts: Vec<(u64, u64)>,
+}
+
+priv fn poll_acquire_key_lock(p: McpPollLeases, key: str) needs { std.sys.Clock } {
+    loop {
+        let acquired = std.sync.Shared.with_mutex<PollLeasesInner, bool>(p.state) { mut inner =>
+            if inner.starting_keys.contains(key) {
+                false
+            } else {
+                let _ = inner.starting_keys.insert(key.clone())
+                true
+            }
+        }
+        if acquired { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000i64 })
+    }
+}
+
+priv fn poll_release_key_lock(p: McpPollLeases, key: str) {
+    std.sync.Shared.with_mutex<PollLeasesInner, ()>(p.state) { mut inner =>
+        let _ = inner.starting_keys.remove(key)
+    }
+}
+
+priv linear enum ExistingLeaseAction {
+    NotFound,
+    Failed { message: str, lease: PollLeaseRecord },
+    InvalidMaxAge,
+    Answered { result: std.json.Value },
+}
+
+priv fn drop_existing_lease_action(move a: ExistingLeaseAction) {
+    match move a {
+        .NotFound | .InvalidMaxAge => {},
+        .Answered { result } => { let _ = result },
+        .Failed { message, lease } => {
+            let _ = message
+            let _ = teardown_poll_lease(move lease)
+        },
+    }
+}
+
+pub fn McpPollLeases.poll(
+    p: McpPollLeases,
+    principal: Option<str>,
+    params: std.json.Value,
+    open_info: PollOpenInfo,
+    move store_opt: Option<AttachmentStore>,
+    req_cancel: CancelToken,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) -> PollCallResult needs { AppBackend, std.sys.Clock, std.sys.Random } {
+    let closed_contexts = p.tick()
+    let opts = std.sync.Shared.with_mutex<PollLeasesInner, McpPollOptions>(p.state) { mut inner =>
+        inner.options
+    }
+    if opts.disabled {
+        if move store_opt is .Some(s) { s.release() }
+        return PollCallResult {
+            outcome: .Err(mcp_unsupported_delivery_error("poll")),
+            context_transferred: false,
+            closed_contexts,
+        }
+    }
+
+    let read = match mcp_parse_subscription_params(params) {
+        .Ok(r) => r,
+        .Err(e) => {
+            if move store_opt is .Some(s) { s.release() }
+            return PollCallResult { outcome: .Err(e), context_transferred: false, closed_contexts }
+        },
+    }
+    let max_events = opts.max_events
+    if json_get(params, "maxEvents") is .Some(raw_max) {
+        let .Some(f) = json_as_f64(raw_max) else {
+            if move store_opt is .Some(s) { s.release() }
+            return PollCallResult {
+                outcome: .Err(mcp_invalid_params_error("maxEvents must be a positive integer.")),
+                context_transferred: false,
+                closed_contexts,
+            }
+        }
+        if !std.f64.is_finite(f) || f < 1.0 || f.trunc() != f || f > MCP_MAX_SAFE_INT_F64 {
+            if move store_opt is .Some(s) { s.release() }
+            return PollCallResult {
+                outcome: .Err(mcp_invalid_params_error("maxEvents must be a positive integer.")),
+                context_transferred: false,
+                closed_contexts,
+            }
+        }
+        max_events = f.to_u64()
+    }
+
+    let principal_val = match principal {
+        .Some(pr) => json_str(pr),
+        .None => json_null(),
+    }
+    let key = mcp_canonical_json(json_array([principal_val, json_str(read.name), read.input.clone()]))
+    let decoded_opt: Option<DecodedPollCursor> = match read.cursor {
+        .Some(c) => decode_poll_cursor(c),
+        .None => .None,
+    }
+
+    poll_acquire_key_lock(p, key)
+
+    let now_ns = std.sys.Clock.now()
+    let lease_ns = opts.lease_ms * 1_000_000u64
+
+    let existing_action = std.sync.Shared.with_mutex<PollLeasesInner, ExistingLeaseAction>(p.state) { mut inner =>
+        let limit = inner.options.buffer_limit
+        let next_poll_ms = inner.options.next_poll_ms
+        let old = std.mem.replace<Vec<PollLeaseRecord>>(mut inner.leases, Vec.new_linear<PollLeaseRecord>())
+        let action = ExistingLeaseAction.NotFound
+        std.Vec.drain_with<PollLeaseRecord>(move old) { move lease =>
+            if lease.key != key || !(action is .NotFound) {
+                inner.leases.push_linear(move lease)
+            } else {
+                lease_drain_occurrences(mut lease, limit)
+                if lease.failure is .Some(fmsg) {
+                    let prev = std.mem.replace<ExistingLeaseAction>(mut action, ExistingLeaseAction.Failed {
+                        message: fmsg.clone(),
+                        lease,
+                    })
+                    drop_existing_lease_action(move prev)
+                } else if read.max_age.kind == McpMaxAgeKind.Invalid {
+                    inner.leases.push_linear(move lease)
+                    let prev = std.mem.replace<ExistingLeaseAction>(mut action, ExistingLeaseAction.InvalidMaxAge)
+                    drop_existing_lease_action(move prev)
+                } else {
+                    lease.deadline_ns = now_ns + lease_ns
+                    let res_json = match read.cursor {
+                        .None => {
+                            let cur = lease_cursor_of(lease, lease.newest)
+                            poll_result_json([], cur, false, false, next_poll_ms)
+                        },
+                        .Some(req_cursor) => match decoded_opt {
+                            .Some(dec) => if dec.lease_id == lease.id {
+                                let oldest = if lease.entries.len() > 0u64 {
+                                    match lease.entries.get_view(0u64) {
+                                        .Some(e) => e.position,
+                                        .None => lease.newest + 1u64,
+                                    }
+                                } else {
+                                    lease.newest + 1u64
+                                }
+                                let oldest_minus_one = if oldest > 0u64 { oldest - 1u64 } else { 0u64 }
+                                let older = dec.position < oldest_minus_one
+                                let available: Vec<PollEntry> = []
+                                for i in 0..lease.entries.len() {
+                                    if lease.entries.get_view(i) is .Some(entry) {
+                                        if entry.position > dec.position {
+                                            available.push(entry.to_owned())
+                                        }
+                                    }
+                                }
+                                let has_more = available.len() > max_events
+                                let take_count = if has_more { max_events } else { available.len() }
+                                let truncated = older
+                                let events: Vec<std.json.Value> = Vec.with_capacity(take_count)
+                                let last_pos: Option<u64> = .None
+                                for i in 0..take_count {
+                                    if available.get_view(i) is .Some(entry) {
+                                        if entry.occurrence.truncated {
+                                            truncated = true
+                                        }
+                                        events.push(mcp_occurrence_without_truncated(entry.occurrence.clone()))
+                                        last_pos = .Some(entry.position)
+                                    }
+                                }
+                                let cursor = match last_pos {
+                                    .Some(pos) => lease_cursor_of(lease, pos),
+                                    .None => req_cursor.clone(),
+                                }
+                                poll_result_json(move events, cursor, truncated, has_more, next_poll_ms)
+                            } else {
+                                let cur = lease_cursor_of(lease, lease.newest)
+                                poll_result_json([], cur, true, false, next_poll_ms)
+                            },
+                            .None => {
+                                let cur = lease_cursor_of(lease, lease.newest)
+                                poll_result_json([], cur, true, false, next_poll_ms)
+                            },
+                        },
+                    }
+                    inner.leases.push_linear(move lease)
+                    let prev = std.mem.replace<ExistingLeaseAction>(mut action, ExistingLeaseAction.Answered { result: res_json })
+                    drop_existing_lease_action(move prev)
+                }
+            }
+        }
+        action
+    }
+
+    match move existing_action {
+        .Failed { message, lease } => {
+            if teardown_poll_lease(move lease) is .Some(pair) {
+                closed_contexts.push(pair)
+            }
+            poll_release_key_lock(p, key)
+            if move store_opt is .Some(s) { s.release() }
+            return PollCallResult {
+                outcome: .Err(RpcError.new(MCP_EVENT_ERR_INTERNAL, message)),
+                context_transferred: false,
+                closed_contexts,
+            }
+        },
+        .InvalidMaxAge => {
+            poll_release_key_lock(p, key)
+            if move store_opt is .Some(s) { s.release() }
+            return PollCallResult {
+                outcome: .Err(mcp_invalid_params_error("maxAgeMs must be an integer that is 0 or more.")),
+                context_transferred: false,
+                closed_contexts,
+            }
+        },
+        .Answered { result } => {
+            poll_release_key_lock(p, key)
+            if move store_opt is .Some(s) { s.release() }
+            return PollCallResult {
+                outcome: .Ok(result),
+                context_transferred: false,
+                closed_contexts,
+            }
+        },
+        .NotFound => {},
+    }
+
+    let provider: Option<str> = match decoded_opt {
+        .Some(dec) => dec.provider.clone(),
+        .None => .None,
+    }
+    let max_age_opt: Option<f64> = if provider is .Some(_) || read.max_age.kind == McpMaxAgeKind.Invalid {
+        read.max_age.subscribe_option()
+    } else {
+        .None
+    }
+
+    let sess_opts = SessionOptions {
+        backend_id: open_info.backend_id,
+        buffer_limit: open_info.buffer_limit,
+        attachment_owner: .Some(open_info.attachment_owner.clone()),
+        release_attachments_on_close: false,
+    }
+    let session = match move store_opt {
+        .Some(store) => Session.open_with_store(open_info.app, open_info.target, move store, sess_opts),
+        .None => Session.open(open_info.app, open_info.target, sess_opts),
+    }
+
+    let opened_res = session.subscribe(
+        req_cancel,
+        read.name,
+        read.input,
+        SubscribeOptions { cursor: provider.clone(), max_age_ms: max_age_opt },
+    )
+    let opened = match move opened_res {
+        .Ok(o) => o,
+        .Err(cf) => {
+            session.close()
+            session.release()
+            poll_release_key_lock(p, key)
+            return PollCallResult {
+                outcome: .Err(mcp_subscribe_error(cf)),
+                context_transferred: false,
+                closed_contexts,
+            }
+        },
+    }
+
+    let (occurrences, runner_opt) = opened.into_parts()
+    if move runner_opt is .Some(runner) {
+        match sub_ch.try_send(ServerWorkJob.Sub { session: session.share(), runner }) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => {
+                item.release()
+                occurrences.cancel()
+                occurrences.release()
+                session.close()
+                session.release()
+                poll_release_key_lock(p, key)
+                return PollCallResult {
+                    outcome: .Err(RpcError.new(MCP_EVENT_ERR_INTERNAL, "The server is closing.")),
+                    context_transferred: false,
+                    closed_contexts,
+                }
+            },
+        }
+    }
+
+    let lease_id = new_uuid_v4()
+    let initial_cursor = encode_poll_cursor(lease_id, 0u64, provider)
+    let truncated = read.cursor is .Some(_) && provider is .None
+    let new_lease = PollLeaseRecord {
+        id: lease_id,
+        key: key.clone(),
+        start_provider: provider.clone(),
+        entries: [],
+        newest: 0u64,
+        last_provider: provider,
+        failure: .None,
+        deadline_ns: std.sys.Clock.now() + lease_ns,
+        ended: false,
+        cancel: CancelToken.new(),
+        occurrences,
+        session,
+        route_id: open_info.route_id,
+        context_id: open_info.context_id,
+        has_context: open_info.has_context,
+    }
+
+    let rejected: Option<PollLeaseRecord> = std.sync.Shared.with_mutex<PollLeasesInner, Option<PollLeaseRecord>>(p.state) { mut inner =>
+        if inner.closed {
+            .Some(move new_lease)
+        } else {
+            inner.leases.push_linear(move new_lease)
+            .None
+        }
+    }
+    poll_release_key_lock(p, key)
+
+    if move rejected is .Some(rej_lease) {
+        let _ = teardown_poll_lease(move rej_lease)
+        return PollCallResult {
+            outcome: .Err(RpcError.new(MCP_EVENT_ERR_INTERNAL, "The server is closing.")),
+            context_transferred: false,
+            closed_contexts,
+        }
+    }
+
+    PollCallResult {
+        outcome: .Ok(poll_result_json([], initial_cursor, truncated, false, opts.next_poll_ms)),
+        context_transferred: true,
+        closed_contexts,
+    }
+}

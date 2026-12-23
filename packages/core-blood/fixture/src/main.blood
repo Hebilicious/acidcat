@@ -97,14 +97,50 @@ priv fn run_host_signal_mode(app: acidcat.core.App, mode: str, cli_args: Vec<str
     0u8
 }
 
+priv fn load_fixture_skills() -> Result<Vec<acidcat.core.Skill>, str> needs { std.sys.Fs } {
+    let base = if std.sys.Fs.exists("packages/cli/conformance/mcp-skills/fixture-guide") ?? false {
+        "packages/cli/conformance/mcp-skills"
+    } else {
+        "../../packages/cli/conformance/mcp-skills"
+    }
+    let guide = match acidcat.core.Skill.from_dir("fixture-guide", "${base}/fixture-guide") {
+        .Ok(s) => s,
+        .Err(e) => return .Err("fixture-guide skill: ${e}"),
+    }
+    let other = match acidcat.core.Skill.from_dir("fixture-other", "${base}/fixture-other") {
+        .Ok(s) => s,
+        .Err(e) => return .Err("fixture-other skill: ${e}"),
+    }
+    .Ok([guide, other])
+}
+
+priv fn make_signing_key_jwk(kid: str) -> std.json.Value needs { std.sys.Random } {
+    let seed: Vec<u8> = try { std.sys.Random.bytes(32u64)? } catch {
+        std.os.Errno { .. } => {
+            let fb: Vec<u8> = Vec.with_capacity(32u64)
+            let uid = std.sync.next_unique_id()
+            for i in 0..32u64 { fb.push(((uid + i * 29u64) & 0xffu64).to_u8()) }
+            fb
+        },
+    }
+    let d = std.enc.base64_str(seed.view_of(), std.enc.Base64.UrlNoPad)
+    j_obj([
+        ("kty", j_str("OKP")),
+        ("crv", j_str("Ed25519")),
+        ("kid", j_str(kid)),
+        ("d", j_str(d)),
+    ])
+}
+
 priv linear struct ServeSigItem {
     watcher: std.sys.SignalWatcher,
     stop: acidcat.core.CancelToken,
     done: acidcat.core.CancelToken,
 }
 
-priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } {
+priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.TlsRoots, std.tasks.Tasks } {
     let allowed_origins: Vec<str> = []
+    let webhook_ca_path: Option<str> = .None
     let i: u64 = 1u64
     while i < args.len() {
         let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
@@ -113,9 +149,49 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
                 allowed_origins.push(v.to_owned())
             }
             i = i + 2u64
+        } else if arg == "--webhook-ca" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) {
+                webhook_ca_path = .Some(v.to_owned())
+            }
+            i = i + 2u64
         } else {
             i = i + 1u64
         }
+    }
+
+    let skills = match load_fixture_skills() {
+        .Ok(s) => s,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("skills load failed: ${msg}")
+            return 1u8
+        },
+    }
+
+    let webhooks_opt: Option<acidcat.core.McpWebhookOptions> = match webhook_ca_path {
+        .Some(ca_path) => {
+            let pem_res: Result<str, str> = try {
+                .Ok(std.sys.Fs.read_text(ca_path)?)
+            } catch {
+                std.sys.IoError { .. } => .Err("failed to read CA file"),
+                std.Malformed { .. } => .Err("CA file is not UTF-8"),
+            }
+            match pem_res {
+                .Ok(pem) => .Some(acidcat.core.McpWebhookOptions {
+                    allow_private_networks: true,
+                    trusted_certificates: [pem],
+                    min_ttl_ms: 1000u64,
+                    max_subscriptions: 3u64,
+                    fixed_retry_delay_ms: .Some(50u64),
+                    signing_keys: [make_signing_key_jwk("fixture-1"), make_signing_key_jwk("fixture-2")],
+                    egress_ip_ranges: ["203.0.113.0/24", "2001:db8::/32"],
+                }),
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("read webhook-ca failed: ${e}")
+                    return 1u8
+                },
+            }
+        },
+        .None => .None,
     }
 
     let state = new_fixture_state(false)
@@ -131,6 +207,24 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
             },
             .None,
         ))
+        match acidcat.core.McpSurface.new(
+            app,
+            acidcat.core.McpHttpOptions {
+                name: "fixture",
+                version: "0.0.0",
+                poll: acidcat.core.McpPollOptions { buffer_limit: 5u64 },
+            },
+            skills,
+            .None,
+        ) {
+            .Ok(mcp_surf) => routes.push_linear(acidcat.core.HttpRoute.mcp("/mcp", move mcp_surf)),
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("mcp surface failed: ${msg}")
+                release_fixture_state(move state)
+                std.Vec.drain_with<acidcat.core.HttpRoute>(move routes) { move r => r.release() }
+                return 1u8
+            },
+        }
     } else {
         let context_app = match build_context_fixture_app() {
             .Ok(a) => a,
@@ -143,6 +237,7 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
         }
         let api_store = acidcat.core.AttachmentStore.new_memory()
         let cli_store = acidcat.core.AttachmentStore.new_memory()
+        let mcp_store = acidcat.core.AttachmentStore.new_memory()
         routes.push_linear(acidcat.core.HttpRoute.surface(
             "/api",
             app,
@@ -179,15 +274,114 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
             },
             .None,
         ))
-        routes.push_linear(acidcat.core.HttpRoute.mcp_preflight_stub(
-            "/context-mcp",
-            ROUTE_CONTEXT_MCP,
-            allowed_origins,
-            acidcat.core.CorsOptions {
-                credentials: true,
-                expose_headers: ["WWW-Authenticate", "X-Request-Id"],
+        match acidcat.core.McpSurface.new(
+            context_app,
+            acidcat.core.McpHttpOptions {
+                name: "fixture",
+                version: "0.0.0",
+                route_id: ROUTE_CONTEXT_MCP,
+                allowed_origins: allowed_origins.clone(),
+                cors: acidcat.core.CorsOptions {
+                    credentials: true,
+                    expose_headers: ["WWW-Authenticate", "X-Request-Id"],
+                },
             },
-        ))
+            [],
+            .None,
+        ) {
+            .Ok(ctx_mcp) => routes.push_linear(acidcat.core.HttpRoute.mcp("/context-mcp", move ctx_mcp)),
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("context-mcp failed: ${msg}")
+                mcp_store.release()
+                release_fixture_state(move state)
+                std.Vec.drain_with<acidcat.core.HttpRoute>(move routes) { move r => r.release() }
+                return 1u8
+            },
+        }
+        match acidcat.core.McpSurface.new(
+            context_app,
+            acidcat.core.McpHttpOptions {
+                name: "fixture",
+                version: "0.0.0",
+                route_id: ROUTE_OAUTH_MCP,
+                oauth: .Some(acidcat.core.McpOAuthOptions {
+                    resource: "https://mcp.example.org/oauth-mcp",
+                    authorization_servers: ["https://auth.example.org"],
+                }),
+            },
+            [],
+            .None,
+        ) {
+            .Ok(oauth_surf) => {
+                let wk_surf = oauth_surf.share()
+                routes.push_linear(acidcat.core.HttpRoute.mcp("/oauth-mcp", move oauth_surf))
+                routes.push_linear(acidcat.core.HttpRoute.mcp("/.well-known/oauth-protected-resource", move wk_surf))
+            },
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("oauth-mcp failed: ${msg}")
+                mcp_store.release()
+                release_fixture_state(move state)
+                std.Vec.drain_with<acidcat.core.HttpRoute>(move routes) { move r => r.release() }
+                return 1u8
+            },
+        }
+        match acidcat.core.McpSurface.new(
+            app,
+            acidcat.core.McpHttpOptions {
+                name: "fixture",
+                version: "0.0.0",
+                allowed_origins: allowed_origins.clone(),
+                poll: acidcat.core.McpPollOptions { buffer_limit: 5u64 },
+                principal_mode: acidcat.core.McpPrincipalMode.BearerToken,
+                webhooks: webhooks_opt,
+            },
+            skills,
+            .Some(move mcp_store),
+        ) {
+            .Ok(mcp_surf) => routes.push_linear(acidcat.core.HttpRoute.mcp("/mcp", move mcp_surf)),
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("mcp surface failed: ${msg}")
+                release_fixture_state(move state)
+                std.Vec.drain_with<acidcat.core.HttpRoute>(move routes) { move r => r.release() }
+                return 1u8
+            },
+        }
+        match acidcat.core.McpSurface.new(
+            app,
+            acidcat.core.McpHttpOptions {
+                name: "fixture",
+                version: "0.0.0",
+                poll: acidcat.core.McpPollOptions { lease_ms: 1000u64 },
+            },
+            skills,
+            .None,
+        ) {
+            .Ok(lease_surf) => routes.push_linear(acidcat.core.HttpRoute.mcp("/mcp-lease", move lease_surf)),
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("mcp-lease failed: ${msg}")
+                release_fixture_state(move state)
+                std.Vec.drain_with<acidcat.core.HttpRoute>(move routes) { move r => r.release() }
+                return 1u8
+            },
+        }
+        match acidcat.core.McpSurface.new(
+            app,
+            acidcat.core.McpHttpOptions {
+                name: "fixture",
+                version: "0.0.0",
+                text_only: true,
+            },
+            skills,
+            .None,
+        ) {
+            .Ok(text_surf) => routes.push_linear(acidcat.core.HttpRoute.mcp("/mcp-text-only", move text_surf)),
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("mcp-text-only failed: ${msg}")
+                release_fixture_state(move state)
+                std.Vec.drain_with<acidcat.core.HttpRoute>(move routes) { move r => r.release() }
+                return 1u8
+            },
+        }
     }
 
     let stop = acidcat.core.CancelToken.new()
@@ -217,7 +411,10 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
             let url_opt: Option<str> = try { .Some(ready_ch.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
             if url_opt is .Some(url) {
                 if stop_mode {
-                    let payload = acidcat.core.json_encode_compact(j_obj([("http", j_str("${url}/api"))]))
+                    let payload = acidcat.core.json_encode_compact(j_obj([
+                        ("http", j_str("${url}/api")),
+                        ("mcp", j_str("${url}/mcp")),
+                    ]))
                     write_stdout_line_raw("${payload}\n")
                 } else {
                     write_stdout_line_raw("${url}\n")
@@ -313,6 +510,47 @@ pub fn main() -> u8 {
 
         if cmd == "serve-stop" {
             return run_serve_cmd(app, args, true)
+        }
+
+        if cmd == "mcp-stdio" {
+            let skills = match load_fixture_skills() {
+                .Ok(s) => s,
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("skills load failed: ${msg}")
+                    return 1u8
+                },
+            }
+            let text_only = false
+            for i in 1..args.len() {
+                if args.get_view(i) is .Some(v) {
+                    if v.to_owned() == "--text-only" {
+                        text_only = true
+                    }
+                }
+            }
+            let state = new_fixture_state(false)
+            let store = acidcat.core.AttachmentStore.new_memory()
+            let res = provide { FixtureBackend(state) } {
+                acidcat.core.run_mcp_stdio(
+                    app,
+                    acidcat.core.McpStdioOptions {
+                        name: "fixture",
+                        version: "0.0.0",
+                        text_only,
+                        poll: acidcat.core.McpPollOptions { buffer_limit: 5u64 },
+                    },
+                    skills,
+                    .Some(move store),
+                )
+            }
+            release_fixture_state(move state)
+            return match res {
+                .Ok(_) => 0u8,
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("mcp-stdio failed: ${msg}")
+                    1u8
+                },
+            }
         }
 
         if cmd == "cli-forwarded" {

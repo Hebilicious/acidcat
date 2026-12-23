@@ -37,14 +37,38 @@ pub fn resolve_schema(schema: std.json.Value, defs: Map<str, std.json.Value>) ->
 
 pub fn cli_input_schema(raw_input: std.json.Value, defs: Map<str, std.json.Value>) -> std.json.Value {
     let resolved = resolve_schema(raw_input, defs)
-    if defs.len() == 0u64 || !resolved.is_object() {
-        return resolved
+    bundle_schema(resolved, defs)
+}
+
+pub fn bundle_schema(schema: std.json.Value, defs: Map<str, std.json.Value>) -> std.json.Value {
+    let base = match schema {
+        .Object { keys, .. } => if keys.len() == 1u64 {
+            resolve_schema(schema, defs)
+        } else {
+            schema.clone()
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => schema.clone(),
     }
-    if resolved.get_view("$$defs") is .Some(_) {
-        return resolved
+    if !base.is_object() || defs.len() == 0u64 {
+        return base
     }
-    let defs_obj = json_map_to_obj(defs)
-    json_obj_set(resolved, "$$defs", move defs_obj)
+    let used: Set<str> = Set.new()
+    collect_refs(base, mut used, defs, 0u64)
+    if used.len() == 0u64 {
+        return base
+    }
+    let kept: Map<str, std.json.Value> = Map.new()
+    for name in sorted_map_keys<std.json.Value>(defs) {
+        if used.contains(name) {
+            if defs.get_view(name) is .Some(v) {
+                kept.insert(name.clone(), v.to_owned())
+            }
+        }
+    }
+    if kept.len() == 0u64 {
+        return base
+    }
+    json_obj_set(base, "$$defs", json_map_to_obj(kept))
 }
 
 pub fn without_properties(schema: std.json.Value, names: Vec<str>) -> std.json.Value {

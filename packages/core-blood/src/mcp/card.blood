@@ -1,0 +1,431 @@
+namespace acidcat.core
+
+priv const MCP_CARD_FALLBACK_NAMESPACE: str = "local"
+
+pub struct McpServerCardOptions {
+    pub name: str = "",
+    pub description: str = "",
+    pub url: str = "",
+    pub disabled: bool = false,
+}
+
+pub struct McpCardServerInfo {
+    pub name: str,
+    pub version: str,
+    pub descriptions: Vec<str>,
+    pub handshake: bool,
+}
+
+pub struct McpCard {
+    pub name: str,
+    pub server_name: str,
+    pub version: str,
+    pub description: str,
+    pub fixed_url: Option<str>,
+    pub fixed_host: Option<str>,
+    pub versions: Vec<str>,
+    pub webhooks_info: Option<std.json.Value>,
+}
+
+priv fn count_code_points(s: str) -> u64 {
+    let n: u64 = 0u64
+    for _ in s.chars() {
+        n = n + 1u64
+    }
+    n
+}
+
+priv fn is_ascii_ns_char(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 48u8 && b <= 57u8)
+        || b == 46u8 || b == 45u8
+}
+
+priv fn is_ascii_short_char(b: u8) -> bool {
+    is_ascii_ns_char(b) || b == 95u8
+}
+
+pub fn mcp_is_card_name(name: str) -> bool {
+    let slash_opt: Option<u64> = try { .Some(name.find("/")?) } catch { std.NotFound { .. } => .None }
+    let .Some(slash) = slash_opt else { return false }
+    let ns = name[0..slash].clone()
+    let short = name[(slash + 1u64)..name.len()].clone()
+    let cp_count = count_code_points(name)
+    if cp_count < MCP_SERVER_CARD_NAME_MIN_LENGTH || cp_count > MCP_SERVER_CARD_NAME_MAX_LENGTH {
+        return false
+    }
+    if ns.len() == 0u64 || short.len() == 0u64 {
+        return false
+    }
+    for i in 0..ns.len() {
+        if !is_ascii_ns_char(ns.byte(i)) { return false }
+    }
+    for i in 0..short.len() {
+        if !is_ascii_short_char(short.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn is_ws_char(c: u32) -> bool {
+    c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32 || c == 11u32 || c == 12u32
+}
+
+pub fn mcp_is_version_range(version: str) -> bool {
+    let text = version.trim()
+    if text.len() == 0u64 { return false }
+    let b0 = text.byte(0u64)
+    if b0 == 94u8 || b0 == 126u8 || b0 == 60u8 || b0 == 62u8 || b0 == 61u8 {
+        return true
+    }
+    if text.contains("||") {
+        return true
+    }
+    let prev_space = false
+    for ch in text.chars() {
+        if prev_space && ch == 45u32 {
+            return true
+        }
+        prev_space = is_ws_char(ch)
+    }
+    let release = text.clone()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 45u8 || b == 43u8 {
+            release = text[0..i].clone()
+            break
+        }
+    }
+    for part in release.split(".") {
+        if part == "x" || part == "X" || part == "*" {
+            return true
+        }
+    }
+    false
+}
+
+pub fn mcp_card_namespace(host: str) -> str {
+    if host.starts_with("[") {
+        return MCP_CARD_FALLBACK_NAMESPACE
+    }
+    let without_port = host.clone()
+    let last_colon: Option<u64> = .None
+    for i in 0..host.len() {
+        if host.byte(i) == 58u8 {
+            last_colon = .Some(i)
+        }
+    }
+    if last_colon is .Some(idx) {
+        let port = host[(idx + 1u64)..host.len()].clone()
+        if port.len() > 0u64 && all_ascii_digits(port) {
+            without_port = host[0..idx].clone()
+        }
+    }
+    let trimmed = if without_port.ends_with(".") {
+        without_port[0..(without_port.len() - 1u64)].clone()
+    } else {
+        without_port
+    }
+    let hostname = ascii_lower(trimmed)
+    if hostname.len() == 0u64 {
+        return MCP_CARD_FALLBACK_NAMESPACE
+    }
+    let parts = hostname.split(".")
+    let last = match parts.get_view(parts.len() - 1u64) {
+        .Some(v) => v.to_owned(),
+        .None => "",
+    }
+    if last.len() > 0u64 && all_ascii_digits(last) {
+        return MCP_CARD_FALLBACK_NAMESPACE
+    }
+    let rev: Vec<str> = Vec.with_capacity(parts.len())
+    let idx = parts.len()
+    while idx > 0u64 {
+        idx = idx - 1u64
+        if parts.get_view(idx) is .Some(v) {
+            rev.push(v.to_owned())
+        }
+    }
+    let reversed = std.text.join(rev, ".")
+    let out = ""
+    let i: u64 = 0u64
+    while i < reversed.len() {
+        let dec = std.text.decode_char(reversed, i)
+        let ch = dec.c
+        let next_i = i + dec.len
+        let ok = (ch >= 97u32 && ch <= 122u32)
+            || (ch >= 65u32 && ch <= 90u32)
+            || (ch >= 48u32 && ch <= 57u32)
+            || ch == 46u32 || ch == 45u32
+        if ok {
+            out.push(reversed[i..next_i])
+        } else {
+            out.push("-")
+        }
+        i = next_i
+    }
+    if out.len() >= MCP_SERVER_CARD_NAME_PART_MAX_LENGTH {
+        return MCP_CARD_FALLBACK_NAMESPACE
+    }
+    out
+}
+
+pub fn mcp_default_card_name(host: str, server_name: str) -> str {
+    let out = ""
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < server_name.len() && count < MCP_SERVER_CARD_NAME_PART_MAX_LENGTH {
+        let dec = std.text.decode_char(server_name, i)
+        let ch = dec.c
+        let next_i = i + dec.len
+        let ok = (ch >= 97u32 && ch <= 122u32)
+            || (ch >= 65u32 && ch <= 90u32)
+            || (ch >= 48u32 && ch <= 57u32)
+            || ch == 46u32 || ch == 95u32 || ch == 45u32
+        if ok {
+            out.push(server_name[i..next_i])
+        } else {
+            out.push("-")
+        }
+        count = count + 1u64
+        i = next_i
+    }
+    let server = if out.len() == 0u64 { "mcp" } else { out }
+    let ns = mcp_card_namespace(host)
+    "${ns}/${server}"
+}
+
+pub fn mcp_default_card_description(candidates: Vec<str>) -> str {
+    let text = "MCP server"
+    for cand in candidates {
+        if cand.len() > 0u64 {
+            text = cand.clone()
+            break
+        }
+    }
+    if count_code_points(text) <= MCP_SERVER_CARD_DESCRIPTION_MAX_LENGTH {
+        return text
+    }
+    let out = ""
+    let count: u64 = 0u64
+    let limit = MCP_SERVER_CARD_DESCRIPTION_MAX_LENGTH - 1u64
+    let i: u64 = 0u64
+    while i < text.len() && count < limit {
+        let dec = std.text.decode_char(text, i)
+        let next_i = i + dec.len
+        out.push(text[i..next_i])
+        count = count + 1u64
+        i = next_i
+    }
+    out.push("…")
+    out
+}
+
+pub fn mcp_ascii_host(host: str) -> Option<str> {
+    if host.len() == 0u64 { return .None }
+    if host.contains("/") || host.contains("\\") || host.contains(" ") || host.contains("%") {
+        return .None
+    }
+    let u_opt: Option<std.url.Url> = try {
+        .Some(std.url.parse("http://${host}/")?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(u) = u_opt else { return .None }
+    if u.host.len() == 0u64 { return .None }
+    .Some(u.host.clone())
+}
+
+pub fn mcp_http_host(raw_url: str) -> Option<str> {
+    for ch in raw_url.chars() {
+        if is_ws_char(ch) { return .None }
+    }
+    let u_opt: Option<std.url.Url> = try {
+        .Some(std.url.parse(raw_url)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(u) = u_opt else { return .None }
+    if u.scheme != "http" && u.scheme != "https" {
+        return .None
+    }
+    if u.host.len() == 0u64 {
+        return .None
+    }
+    .Some(u.host.clone())
+}
+
+pub fn McpCard.new(
+    cfg: McpServerCardOptions,
+    srv: McpCardServerInfo,
+    webhooks_info: Option<std.json.Value>,
+) -> Result<McpCard, str> {
+    if cfg.name.len() > 0u64 && !mcp_is_card_name(cfg.name) {
+        let min_s = u64_to_str(MCP_SERVER_CARD_NAME_MIN_LENGTH)
+        let max_s = u64_to_str(MCP_SERVER_CARD_NAME_MAX_LENGTH)
+        return .Err("the name of the Server Card \"${cfg.name}\" must have ${min_s} to ${max_s} characters and the form namespace/name, with the characters a-z, A-Z, 0-9, . and - in the namespace, and a-z, A-Z, 0-9, ., _ and - in the name")
+    }
+    if cfg.description.len() > 0u64 && count_code_points(cfg.description) > MCP_SERVER_CARD_DESCRIPTION_MAX_LENGTH {
+        let max_s = u64_to_str(MCP_SERVER_CARD_DESCRIPTION_MAX_LENGTH)
+        return .Err("the description of the Server Card must have 1 to ${max_s} characters")
+    }
+    if count_code_points(srv.version) > MCP_SERVER_CARD_VERSION_MAX_LENGTH {
+        let max_s = u64_to_str(MCP_SERVER_CARD_VERSION_MAX_LENGTH)
+        return .Err("the version of a server with a Server Card must have ${max_s} characters or fewer")
+    }
+    if mcp_is_version_range(srv.version) {
+        return .Err("the version of a server with a Server Card \"${srv.version}\" must be one version, not a range such as ^1.2.3, >=1.2.3 or 1.x")
+    }
+    let (fixed_url, fixed_host): (Option<str>, Option<str>) = if cfg.url.len() > 0u64 {
+        let .Some(h) = mcp_http_host(cfg.url) else {
+            return .Err("the URL of the Server Card \"${cfg.url}\" must be an absolute http or https URL with a host")
+        }
+        (.Some(cfg.url.clone()), .Some(h))
+    } else {
+        (.None, .None)
+    }
+    let versions: Vec<str> = [MCP_PROTOCOL_VERSION]
+    if srv.handshake {
+        for v in mcp_handshake_versions() {
+            versions.push(v.clone())
+        }
+    }
+    let desc = if cfg.description.len() > 0u64 {
+        cfg.description.clone()
+    } else {
+        mcp_default_card_description(srv.descriptions)
+    }
+    .Ok(McpCard {
+        name: cfg.name.clone(),
+        server_name: srv.name.clone(),
+        version: srv.version.clone(),
+        description: desc,
+        fixed_url,
+        fixed_host,
+        versions,
+        webhooks_info: webhooks_info.clone(),
+    })
+}
+
+pub fn mcp_is_card_request(raw_path: str) -> bool {
+    raw_path.ends_with(MCP_SERVER_CARD_PATH)
+}
+
+priv fn split_host_header(raw_host: str) -> (str, str) {
+    if raw_host.starts_with("[") {
+        let close_opt: Option<u64> = try { .Some(raw_host.find("]")?) } catch { std.NotFound { .. } => .None }
+        if close_opt is .Some(end) {
+            let h = raw_host[0..(end + 1u64)].clone()
+            let port = if end + 1u64 < raw_host.len() && raw_host.byte(end + 1u64) == 58u8 {
+                raw_host[(end + 2u64)..raw_host.len()].clone()
+            } else {
+                ""
+            }
+            return (h, port)
+        }
+        return (raw_host.clone(), "")
+    }
+    let last_colon: Option<u64> = .None
+    for i in 0..raw_host.len() {
+        if raw_host.byte(i) == 58u8 {
+            last_colon = .Some(i)
+        }
+    }
+    if last_colon is .Some(idx) {
+        let port = raw_host[(idx + 1u64)..raw_host.len()].clone()
+        if port.len() > 0u64 && all_ascii_digits(port) {
+            return (raw_host[0..idx].clone(), port)
+        }
+    }
+    (raw_host.clone(), "")
+}
+
+pub fn McpCard.url_and_host(c: McpCard, req: HttpRequestHead) -> (str, str) {
+    if c.fixed_url is .Some(u) {
+        let fh = match c.fixed_host {
+            .Some(h) => h.clone(),
+            .None => "",
+        }
+        return (u.clone(), fh)
+    }
+    let path = if req.raw_path.ends_with(MCP_SERVER_CARD_PATH) {
+        req.raw_path[0..(req.raw_path.len() - MCP_SERVER_CARD_PATH.len())].clone()
+    } else {
+        req.raw_path.clone()
+    }
+    if path.len() == 0u64 {
+        path = "/"
+    }
+    let scheme = "http"
+    let raw_host = headers_get(req.headers, "Host") ?? ""
+    if raw_host.len() == 0u64 {
+        return ("${scheme}://${path}", "")
+    }
+    let (host_only, port) = split_host_header(raw_host)
+    let .Some(ascii) = mcp_ascii_host(host_only) else {
+        return ("${scheme}://${path}", "")
+    }
+    let authority = if port.len() > 0u64 && !((scheme == "http" && port == "80") || (scheme == "https" && port == "443")) {
+        "${ascii}:${port}"
+    } else {
+        ascii.clone()
+    }
+    ("${scheme}://${authority}${path}", ascii)
+}
+
+pub fn McpCard.render_body(c: McpCard, req: HttpRequestHead) -> str {
+    let (server_url, host) = c.url_and_host(req)
+    let name = if c.name.len() > 0u64 {
+        c.name.clone()
+    } else {
+        mcp_default_card_name(host, c.server_name)
+    }
+    let remote_entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("streamable-http")),
+        ("url", json_str(server_url)),
+        ("supportedProtocolVersions", json_strings(c.versions)),
+    ]
+    if c.webhooks_info is .Some(wh) {
+        remote_entries.push(("extensionsInfo", json_object([
+            (MCP_EVENTS_EXTENSION, json_object([
+                ("webhooks", wh.clone()),
+            ])),
+        ])))
+    }
+    let doc = json_object([
+        ("$$schema", json_str(MCP_SERVER_CARD_SCHEMA)),
+        ("name", json_str(name)),
+        ("version", json_str(c.version)),
+        ("description", json_str(c.description)),
+        ("remotes", json_array([json_object(move remote_entries)])),
+    ])
+    json_encode_compact(doc)
+}
+
+pub fn mcp_card_cors_headers_list() -> Vec<HttpHeader> {
+    let out: Vec<HttpHeader> = []
+    for pair in mcp_server_card_cors_headers() {
+        headers_set(mut out, pair.0, pair.1)
+    }
+    headers_set(mut out, "Cache-Control", MCP_SERVER_CARD_CACHE_CONTROL)
+    out
+}
+
+pub fn mcp_card_etag(body: str) -> str {
+    let bytes = std.bytes.of_str(body)
+    let sum: [u8; 32] = std.crypto.sha256(bytes.view_of())
+    let h = hex_encode(sum[0..16])
+    "\"${h}\""
+}
+
+pub fn mcp_if_none_match_matches(req_headers: Vec<HttpHeader>, etag: str) -> bool {
+    for raw in headers_get_all(req_headers, "If-None-Match") {
+        for tag in raw.split(",") {
+            let trimmed = tag.trim()
+            if trimmed == etag || trimmed == "*" {
+                return true
+            }
+        }
+    }
+    false
+}

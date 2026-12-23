@@ -5,5 +5,8 @@ Package {
         Dep { name: "acidcat.catalog", source: .Path { path: "../catalog/blood" } }
         Dep { name: "acidcat.jsonschema", source: .Path { path: "../jsonschema-blood" } }
         Dep { name: "acidcat.capnp", source: .Path { path: "../capnp-blood" } }
+        Dep { name: "yaml", source: .Blood }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
     ]
 }

@@ -1483,3 +1483,69 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
         let _ = try { tmp_dir.close()?; true } catch { std.sys.IoError { .. } => false }
     }
 }
+
+test "model cases: server-card-names.json default card names, card validation, CIDR, routability, and skills" {
+    provide { std.sys.Host } {
+        let cases_raw = try { load_fixture_json("test-support/server-card-names.json")? } catch { _ => { assert false; json_null() } }
+        let cases = json_items(cases_raw)
+        check(cases.len() >= 10u64, "expected server-card-names cases")
+        for c in cases {
+            let host = json_get_str(c, "host") ?? ""
+            let name = json_get_str(c, "name") ?? ""
+            let expected = json_get_str(c, "expected") ?? ""
+            eq_str(mcp_default_card_name(host, name), expected)
+        }
+
+        check(mcp_is_card_name("com.example/aircon"), "valid card name")
+        check(!mcp_is_card_name("no-slash"), "missing slash")
+        check(!mcp_is_card_name("a/"), "empty server name")
+        check(!mcp_is_card_name("/b"), "empty namespace")
+        check(mcp_is_version_range("^1.2.3"), "caret is range")
+        check(mcp_is_version_range("1.x"), "1.x is range")
+        check(mcp_is_version_range("1.0.0 - 2.0.0"), "hyphen range")
+        check(!mcp_is_version_range("1.2.3-beta.1"), "prerelease is not range")
+        eq_str(mcp_default_card_description(["", "", ""]), "MCP server")
+        let long_desc = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let clipped = mcp_default_card_description([long_desc])
+        check(clipped.ends_with("…"), "long description truncated with ellipsis")
+        match mcp_ascii_host("bücher.example") {
+            .Some(h) => eq_str(h, "xn--bcher-kva.example"),
+            .None => check(false, "punycode host failed"),
+        }
+
+        check(mcp_is_valid_cidr("203.0.113.0/24"), "valid IPv4 CIDR")
+        check(mcp_is_valid_cidr("2001:db8::/32"), "valid IPv6 CIDR")
+        check(!mcp_is_valid_cidr("203.0.113.0/33"), "IPv4 prefix > 32 invalid")
+        check(!mcp_is_valid_cidr("203.0.113.0/08"), "leading zero invalid")
+        let lo_addr = try { std.sys.SocketAddr.parse_ip("127.0.0.1", 443u16)? } catch { std.Malformed { .. } => { assert false; std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0u32 }, port: 0u16 } } }
+        let pub_addr = try { std.sys.SocketAddr.parse_ip("93.184.216.34", 443u16)? } catch { std.Malformed { .. } => { assert false; std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0u32 }, port: 0u16 } } }
+        check(!mcp_is_globally_routable(lo_addr), "127.0.0.1 must not be globally routable")
+        check(mcp_is_globally_routable(pub_addr), "93.184.216.34 must be globally routable")
+
+        check(is_skill_name("fixture-guide"), "valid skill name")
+        check(!is_skill_name("Bad-Name"), "uppercase rejected")
+        check(!is_skill_name("bad--name"), "double hyphen rejected")
+        let sk_dir = if std.sys.Fs.exists("packages/cli/conformance/mcp-skills/fixture-guide") ?? false {
+            "packages/cli/conformance/mcp-skills/fixture-guide"
+        } else {
+            "../../packages/cli/conformance/mcp-skills/fixture-guide"
+        }
+        match Skill.from_dir("fixture-guide", sk_dir) {
+            .Ok(sk) => match build_served_skill("fixture-guide", .Some(sk)) {
+                .Ok(served) => {
+                    eq_str(served.uri, "skill://fixture-guide/SKILL.md")
+                    eq_str(served.name, "fixture-guide")
+                    check(served.files.len() == 3u64, "expected 3 files in fixture-guide")
+                },
+                .Err(_) => check(false, "build_served_skill failed"),
+            },
+            .Err(_) => check(false, "Skill.from_dir failed"),
+        }
+        let defined = Skill.define("demo", json_object([("name", json_str("demo")), ("description", json_str("Demo skill"))]))
+            .with_file("SKILL.md", std.bytes.of_str("# Demo"))
+        match build_served_skill("demo", .Some(defined)) {
+            .Ok(served) => eq_str(served.description(), "Demo skill"),
+            .Err(_) => check(false, "Skill.define failed"),
+        }
+    }
+}

@@ -39,11 +39,13 @@ tasks:
       - "/packages/capnp-ts/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/cli/conformance/acidcatgen/*.acidcat.json"
+      - "/packages/cli/conformance/mcp-skills/**/*"
       - "/model/lifecycle/*.tla"
       - "/test-support/input-property-audience.json"
       - "/test-support/verdict.json"
       - "/test-support/output-views.json"
       - "/test-support/http-refresh.json"
+      - "/test-support/server-card-names.json"
     toolchains: ["system"]
     options:
       runFromWorkspaceRoot: true
