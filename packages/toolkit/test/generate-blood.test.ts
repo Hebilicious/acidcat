@@ -159,3 +159,26 @@ test("generateBlood rejects invalid namespaces and keyword type names", () => {
   };
   assert.throws(() => generateBlood(badType), GenerateError);
 });
+
+test("generateBlood disambiguates colliding scope, capability, and event constants", () => {
+  const catalog: Catalog = {
+    acidcat: "0.1",
+    scopes: ["read:x", "read-x"],
+    targets: { api: { surfaces: ["http"] } },
+    capabilities: {
+      "foo.a-b": { description: "First.", audience: ["api"] },
+      "foo.a_b": { description: "Second.", audience: ["api"] },
+    },
+    events: {
+      "ev.x-y": { description: "First event.", audience: ["api"], payload: { type: "object" } },
+      "ev.x_y": { description: "Second event.", audience: ["api"], payload: { type: "object" } },
+    },
+  };
+  const out = generateBlood(catalog);
+  assert.match(out, /pub const SCOPE_READ_X: str = "read:x"/u);
+  assert.match(out, /pub const SCOPE_READ_X_2: str = "read-x"/u);
+  assert.match(out, /pub const CAP_FOO_A_B: str = "foo\.a-b"/u);
+  assert.match(out, /pub const CAP_FOO_A_B_2: str = "foo\.a_b"/u);
+  assert.match(out, /pub const EVENT_EV_X_Y: str = "ev\.x-y"/u);
+  assert.match(out, /pub const EVENT_EV_X_Y_2: str = "ev\.x_y"/u);
+});

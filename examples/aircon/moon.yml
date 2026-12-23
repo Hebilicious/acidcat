@@ -227,7 +227,7 @@ tasks:
   test-blood:
     deps: ["acid-cat:blood-fetch"]
     description: "Build the program of the air conditioner on the Blood core, and run its unit tests."
-    script: "mkdir -p examples/aircon/core-blood/.out && blood --db .blood build aircon.core.main -o examples/aircon/core-blood/.out/aircon && blood --db .blood test aircon.core"
+    script: "mkdir -p examples/aircon/core-blood/.out && blood --db examples/aircon/core-blood/.blood build aircon.core.main -o examples/aircon/core-blood/.out/aircon && blood --db examples/aircon/core-blood/.blood test aircon.core -k aircon.core."
     inputs:
       - "core-blood/**/*.blood"
       - "core-blood/package.blood"

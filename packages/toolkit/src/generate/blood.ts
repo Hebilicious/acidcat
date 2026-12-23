@@ -845,14 +845,25 @@ export function generateBlood(catalog: CatalogDocument, options?: GenerateBloodO
   const blocks: string[] = [];
 
   const constLines: string[] = [];
+  const usedConsts = new Set<string>();
+  const uniqueConst = (base: string): string => {
+    let candidate = base;
+    let index = 2;
+    while (usedConsts.has(candidate)) {
+      candidate = `${base}_${index}`;
+      index += 1;
+    }
+    usedConsts.add(candidate);
+    return candidate;
+  };
   if (scoped.scopes !== undefined) {
     for (const scope of scoped.scopes) {
-      constLines.push(`pub const SCOPE_${upperSnakeCase(scope)}: str = ${bloodString(scope)}`);
+      constLines.push(`pub const ${uniqueConst(`SCOPE_${upperSnakeCase(scope)}`)}: str = ${bloodString(scope)}`);
     }
   }
   for (const declaration of declarations) {
     const prefix = declaration.member === "capability" ? "CAP" : "EVENT";
-    constLines.push(`pub const ${prefix}_${upperSnakeCase(declaration.id)}: str = ${bloodString(declaration.id)}`);
+    constLines.push(`pub const ${uniqueConst(`${prefix}_${upperSnakeCase(declaration.id)}`)}: str = ${bloodString(declaration.id)}`);
   }
   if (constLines.length > 0) {
     blocks.push(constLines.join("\n"));

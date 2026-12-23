@@ -193,7 +193,7 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
   }
 }
 
-test("cross-language Cap'n Proto interop matrix: TS, Go, Rust, and Blood clients against all five cores over TCP, Unix, and WebSocket", { timeout: 180_000 }, async () => {
+test("cross-language Cap'n Proto interop matrix: TS, Go, Rust, and Blood clients against all five cores over TCP, Unix, and WebSocket", { timeout: 120_000 }, async () => {
   const workDir = mkdtempSync(join(tmpdir(), "acidcat-capnp-interop-"));
   const goBin = join(ROOT, "packages/core-suite/.out/go-fixture");
   const bloodBin = join(ROOT, "packages/core-suite/.out/blood-fixture");
@@ -460,7 +460,7 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, Rust, and Blood clients
   }
 });
 
-test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, partial bindings, and cross-language client interop across all five cores", { timeout: 180_000 }, async () => {
+test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, partial bindings, and cross-language client interop across all five cores", { timeout: 120_000 }, async () => {
   const workDir = mkdtempSync(join(tmpdir(), "acidcat-http-capnp-interop-"));
   const goBin = join(ROOT, "packages/core-suite/.out/go-fixture");
   const rustBin = join(ROOT, "packages/core-rust/target/debug/examples/fixture");
