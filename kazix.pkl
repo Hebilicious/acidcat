@@ -115,21 +115,6 @@ packages {
     }
   }
 
-  ["core-blood"] {
-    displayName = "acidcat.core (Blood)"
-    paths { "packages/core-blood/**" }
-    tag = "packages/core-blood/v{version}"
-    changelog = "packages/core-blood/CHANGELOG.md"
-    version {
-      bump = "release"
-      files {
-        new PatternVersionFile {
-          path = "packages/core-blood/package.blood"
-          pattern = #"version:\s*"(?<version>[^"]+)""#
-        }
-      }
-    }
-  }
   ["tooling"] = module.toolingPackage(new Listing {
     ".agents/**"
     ".claude/**"
@@ -140,6 +125,7 @@ packages {
     "explore/**"
     "model/**"
     "packages/README.md"
+    "packages/core-blood/**"
     "packages/core-suite/**"
     "proto/**"
     "schemas/**"
