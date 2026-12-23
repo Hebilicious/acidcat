@@ -80,6 +80,7 @@ Each command of the command line of a core comes from the catalog. A server, or 
 | Package | Directory | Registry name | Use |
 | --- | --- | --- | --- |
 | JSON Schema for Blood | [`jsonschema-blood/`](jsonschema-blood) | Blood `acidcat.jsonschema` (Git tag `packages/jsonschema-blood/v0.1.0`) | Compile and validate JSON Schema Draft 2020-12 documents in pure Blood |
+| Cap'n Proto for Blood | [`capnp-blood/`](capnp-blood) | Blood `acidcat.capnp` (Git tag `packages/capnp-blood/v0.1.0`) | Cap'n Proto wire format, packed and Zstandard framing, compact timestamps, and Level 1 two-party RPC runtime in pure Blood |
 
 ## Publishing
 
@@ -125,6 +126,7 @@ Each registry has its own release workflow. A tag pushed by hand on `main` also 
 | Go | `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/v0.1.0` | None. The Go module proxy reads the tag |
 | Blood | `acidcat.catalog` | `packages/catalog/blood/v0.1.0` | None. Blood fetches the Git tag and path |
 | Blood | `acidcat.jsonschema` | `packages/jsonschema-blood/v0.1.0` | None. Blood fetches the Git tag and path |
+| Blood | `acidcat.capnp` | `packages/capnp-blood/v0.1.0` | None. Blood fetches the Git tag and path |
 
 ### npm
 
