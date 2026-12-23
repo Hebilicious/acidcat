@@ -10,7 +10,7 @@ tasks:
     deps: ["acid-cat:blood-fetch"]
     description: "Run the JSON Schema 2020-12 test suite and catalog schema smoke tests."
     command: "blood"
-    args: ["--db", ".blood", "test", "acidcat.jsonschema"]
+    args: ["--db", "packages/jsonschema-blood/.blood", "test", "acidcat.jsonschema", "-k", "acidcat.jsonschema."]
     inputs:
       - "src/**/*.blood"
       - "package.blood"
@@ -20,3 +20,5 @@ tasks:
       - "/examples/aircon/acidcatgen/aircon.acidcat.json"
       - "/packages/cli/conformance/acidcatgen/fixture.acidcat.json"
     toolchains: ["system"]
+    options:
+      runFromWorkspaceRoot: true
