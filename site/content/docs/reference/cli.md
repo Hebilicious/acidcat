@@ -12,7 +12,7 @@ The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks cat
 acid-cat check [--strict] [--output human|json | --json] <catalog.json ...>
 acid-cat format <catalog.json ...>
 acid-cat format write <catalog.json ...>
-acid-cat generate <effect|ts|rust|go> <catalog.json> --out <file> [--target <name> ...] [--check]
+acid-cat generate <effect|ts|rust|go|blood> <catalog.json> --out <file> [--namespace <name>] [--target <name> ...] [--check]
 acid-cat generate capnp <catalog.json> [--out <file>] [--lock <file>] [--messages-only] [--bindings <file> | --acidcat-import <path>] [--target <name> ...] [--check]
 acid-cat generate proto <catalog.json> [--out <file>] [--lock <file>] [--proto-package <name>] [--nanopb] [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
@@ -71,7 +71,7 @@ acid-cat format write greenhouse.acidcat.json
 
 ## generate
 
-Writes the declarations and the types of an emitted catalog IR (`acidcatgen/*.acidcat.json`) for a core, as one TypeScript, Rust or Go module. Always author the catalog in an expressive source (Pkl, a catalog library, or a core's code) and emit `acidcatgen/*.acidcat.json`; avoid authoring or editing JSON directly unless unavoidable. Use `generate` when the catalog file is the input of the build of a program: with a Pkl source, or when programs in more than one language share the catalog. The author of the program writes only the handlers. The program does not read the catalog file when it runs.
+Writes the declarations and the types of an emitted catalog IR (`acidcatgen/*.acidcat.json`) for a core, as one TypeScript, Rust, Go or Blood module. Always author the catalog in an expressive source (Pkl, a catalog library, or a core's code) and emit `acidcatgen/*.acidcat.json`; avoid authoring or editing JSON directly unless unavoidable. Use `generate` when the catalog file is the input of the build of a program: with a Pkl source, or when programs in more than one language share the catalog. The author of the program writes only the handlers. The program does not read the catalog file when it runs.
 
 ```sh
 acid-cat generate ts acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts
@@ -83,6 +83,8 @@ acid-cat generate ts acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts
 | `generate ts` | Write the module for `@acid-cat/core-ts`. The module holds the check of each schema as code |
 | `generate rust` | Write the module for `acid-cat-core` (conventionally `src/acidcatgen/mod.rs`). Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
 | `generate go` | Write the Go package for `core-go` (conventionally `acidcatgen/catalog.go` as `package acidcatgen`, defaulting to `package catalog`). Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
+| `generate blood` | Write the Blood source file for `core-blood` (conventionally `acidcatgen/catalog.blood`). Emits structs, string enums, filter enums, failure enums, `to_json`/`from_json` codecs, id constants, `build_catalog()`, `build_app(opts)` and `catalog_json()` |
+| `--namespace <name>` | Set the Blood `namespace` declaration for `generate blood` (defaults to `acidcatgen`) |
 | `generate capnp` | Write a typed Layer 2 schema for single calls, call handles and batches of [compact occurrences](/spec/surfaces/capnp/#typed-occurrences). Generates a Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
 | `--messages-only` | Emit only pure data structs, unions and enums with no RPC `interface` blocks. Use with `generate capnp` (and optional `--target`, `--lock` and `--bindings`, without `--acidcat-import`) for `#![no_std]` or non-RPC consumers |
 | `--bindings <file>` | Run `capnp compile` to write the codec bindings. Use with `generate capnp` and embedded protocol types (including `--messages-only` for capability message bindings). Use `--check` to check the bindings too. |
@@ -94,11 +96,11 @@ acid-cat generate ts acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts
 | `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |
 
-The four generators share repeated schemas. Each declaration keeps its name. Go decodes each embedded schema on first use.
+The core generators share repeated schemas. Each declaration keeps its name. Go decodes each embedded schema on first use.
 
 Each schema in the module carries the JSON Schema of the catalog (with only the `$defs` that it transitively references in TypeScript and Effect), so the catalog that the program writes equals the catalog file. Put generated files in `acidcatgen/` (`*.acidcat.json` emitted from a source, generated core bindings, Cap'n Proto or Protobuf schemas and lockfiles), add `**/acidcatgen/** linguist-generated=true` to `.gitattributes`, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
 
-In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `generateCapnp(catalog, options?)`, `parseCapnpLockfile(text, source?)`, `generateProto(catalog, options?)`, `parseProtoLockfile(text, source?)`, `GenerateError`, `GenerateCore`, `GenerateOptions`, `CapnpLockfile`, `GenerateCapnpResult`, `ProtoLockfile`, `GenerateProtoOptions`, and `GenerateProtoResult` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source (or `{ schema, lockfile, lockfileText, ... }` for `generateCapnp` and `generateProto`, with `optionsText` when `nanopb: true`).
+In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `generateBlood(catalog, options?)`, `isBloodNamespace(name)`, `generateCapnp(catalog, options?)`, `parseCapnpLockfile(text, source?)`, `generateProto(catalog, options?)`, `parseProtoLockfile(text, source?)`, `GenerateError`, `GenerateCore`, `GenerateOptions`, `GenerateBloodOptions`, `CapnpLockfile`, `GenerateCapnpResult`, `ProtoLockfile`, `GenerateProtoOptions`, and `GenerateProtoResult` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source (or `{ schema, lockfile, lockfileText, ... }` for `generateCapnp` and `generateProto`, with `optionsText` when `nanopb: true`).
 
 ## target
 

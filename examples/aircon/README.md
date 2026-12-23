@@ -2,16 +2,17 @@
 
 A simulated air conditioner, described once in a catalog and served to every surface: a command line, MCP servers, HTTP and Cap'n Proto APIs, a web page with WebMCP tools, and four hand-written APIs. The unit lives in memory, so everything runs without hardware.
 
-The same application exists on all four cores, so you can compare them:
+The same application exists on all five cores, so you can compare them:
 
 | Directory | Contents |
 | --- | --- |
-| [`catalog/`](catalog) | Hand-written catalog sources in Pkl, TypeScript, Python, Go and Rust. Each language writes the same canonical JSON IR. |
+| [`catalog/`](catalog) | Hand-written catalog sources in Pkl, TypeScript, Python, Go, Rust and Blood. Each language writes the same canonical JSON IR. |
 | [`acidcatgen/`](acidcatgen) | AcidCat-generated catalog IR (`aircon.acidcat.json`), Cap'n Proto schema (`aircon.capnp`), ordinal lockfile (`aircon.capnp.lock.json`) and RPC codec bindings (`aircon.bindings.json`). |
 | [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with declarations generated from the catalog: the unit, its capabilities and its event (`unit.ts`), the capabilities that need Node.js (`aircon.ts`), the program `aircon` (`cli.ts`), whose commands all come from the catalog, and a web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
 | [`core-effect/`](core-effect) | The same files on [`@acid-cat/core-effect`](../../packages/core-effect), written entirely in Effect. |
 | [`core-rust/`](core-rust) | The application on [`acid-cat-core`](../../packages/core-rust), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
 | [`core-go/`](core-go) | The application on [`core-go`](../../packages/core-go), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
+| [`core-blood/`](core-blood) | The application on [`acidcat.core`](../../packages/core-blood), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
 | [`mcp-skills/`](mcp-skills) | The skill `aircon`, which the MCP servers of the `mcp` target serve: a `SKILL.md` and one reference file. |
 | [`web/`](web) | The page markup and controls that both TypeScript cores use. |
 | [`apis/`](apis) | Hand-written APIs: GraphQL, Cap'n Web, Elysia and an MCP server. |
@@ -21,7 +22,7 @@ The example imports the packages by name. The packages never import the example.
 
 The [Examples](https://acidcat.hebilicious.workers.dev/examples/) pages of the site show these files in a code explorer. The site reads them from this directory when it is built, so a new file appears there without a change to the site.
 
-Run the commands below from `examples/aircon` unless a section says otherwise. Build the Rust program once with `cargo build --manifest-path core-rust/Cargo.toml` before you use `core-rust/target/debug/aircon`, and build the Go program once with `(cd core-go && go build -o .out/aircon .)` before you use `core-go/.out/aircon`.
+Run the commands below from `examples/aircon` unless a section says otherwise. Build the Rust program once with `cargo build --manifest-path core-rust/Cargo.toml` before you use `core-rust/target/debug/aircon`, build the Go program once with `(cd core-go && go build -o .out/aircon .)` before you use `core-go/.out/aircon`, and build the Blood program once from the repository root with `blood --db .blood build aircon.core.main -o examples/aircon/core-blood/.out/aircon` before you use `core-blood/.out/aircon`.
 
 ## HTTP client credential refresh
 
@@ -47,7 +48,7 @@ With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` 
 
 [`catalog/aircon.pkl`](catalog/aircon.pkl) is the expressive source. `moon run examples` emits the canonical JSON intermediate representation (IR) to [`acidcatgen/aircon.acidcat.json`](acidcatgen/aircon.acidcat.json). Never edit `acidcatgen/aircon.acidcat.json` directly: change the source and regenerate it.
 
-[`typescript.ts`](catalog/typescript.ts), [`python.py`](catalog/python.py), [`go/main.go`](catalog/go/main.go) and [`rust/src/main.rs`](catalog/rust/src/main.rs) write the same catalog with each catalog library. The tests compare each catalog library's output with the Pkl catalog byte for byte.
+[`typescript.ts`](catalog/typescript.ts), [`python.py`](catalog/python.py), [`go/main.go`](catalog/go/main.go), [`rust/src/main.rs`](catalog/rust/src/main.rs) and [`blood/src/main.blood`](catalog/blood/src/main.blood) write the same catalog with each catalog library. The tests compare each catalog library's output with the Pkl catalog byte for byte.
 
 The program of each core gets its declarations, types and CLI aliases from an `acidcatgen/` directory. The diagnostics upload input and capture output share one schema in TypeScript and Effect. No program reads the catalog file when it runs:
 
@@ -55,20 +56,22 @@ The program of each core gets its declarations, types and CLI aliases from an `a
 - The core-ts program uses [core-ts/acidcatgen/catalog.ts](core-ts/acidcatgen/catalog.ts). Its schemas check each value with code in that file, so the program has no schema library. It adds its handlers, state and availability in [core-ts/unit.ts](core-ts/unit.ts), which a web page can load, and the capabilities that need Node.js in [core-ts/aircon.ts](core-ts/aircon.ts).
 - The Rust program uses [core-rust/src/acidcatgen/mod.rs](core-rust/src/acidcatgen/mod.rs). Each schema is a Rust type with `serde`, and the core checks each value against the JSON Schema of the catalog. The program adds its handlers, state, availability and human output in [core-rust/src/main.rs](core-rust/src/main.rs). It adds each capability and event to `catalog::application()` in the order of its command list.
 - The Go program uses [core-go/acidcatgen/catalog.go](core-go/acidcatgen/catalog.go). Each schema is a Go type with `encoding/json` tags, and the core checks each value against the JSON Schema of the catalog. The program adds its handlers, state, availability and human output in [core-go/main.go](core-go/main.go). It adds each capability and event to `catalog.Application[*Unit]()` in the order of its command list.
+- The Blood program uses [core-blood/acidcatgen/catalog.blood](core-blood/acidcatgen/catalog.blood). Each schema is a Blood type with `to_json`/`from_json` codecs, and the core checks each value against the JSON Schema of the catalog. The program provides its `AppBackend` layer, state, availability and human output in [core-blood/src/unit.blood](core-blood/src/unit.blood) and runs the CLI from [core-blood/src/main.blood](core-blood/src/main.blood).
 
-The test of each program compares its catalog (`App.render(aircon)`, `renderCatalog(aircon)`, `aircon().0.render_catalog()` in the Rust crate, and `app.RenderCatalog()` in the Go module) with the Pkl catalog byte for byte.
+The test of each program compares its catalog (`App.render(aircon)`, `renderCatalog(aircon)`, `aircon().0.render_catalog()` in the Rust crate, `app.RenderCatalog()` in the Go module, and `app.render_catalog()` in the Blood package) with the Pkl catalog byte for byte.
 
 ```sh
 pnpm exec acid-cat generate effect acidcatgen/aircon.acidcat.json --out core-effect/acidcatgen/catalog.ts
 pnpm exec acid-cat generate ts acidcatgen/aircon.acidcat.json --out core-ts/acidcatgen/catalog.ts
 pnpm exec acid-cat generate rust acidcatgen/aircon.acidcat.json --out core-rust/src/acidcatgen/mod.rs
 pnpm exec acid-cat generate go acidcatgen/aircon.acidcat.json --out core-go/acidcatgen/catalog.go
+pnpm exec acid-cat generate blood acidcatgen/aircon.acidcat.json --out core-blood/acidcatgen/catalog.blood --namespace aircon.core.acidcatgen
 pnpm exec acid-cat generate capnp acidcatgen/aircon.acidcat.json --out acidcatgen/aircon.capnp --bindings acidcatgen/aircon.bindings.json
 ```
 
-Install the Cap'n Proto compiler for the last command. The four programs use the same [bindings](acidcatgen/aircon.bindings.json) in their tests. The [TypeScript test](test/core-ts.test.ts) passes the bearer to Gate. Calls and events on `ApiService` share the resulting session. The [Go test](core-go/main_test.go) reads the full status into `catalog.Status` with `InvokeInto`. It reads status events with `capnpapi.SubscribeAs[catalog.Status]`. On a trusted connection, both peers can also use direct mode. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. A typed sink can receive up to 128 queued occurrences in order. The [typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences) gets its name from the subscription to `aircon.status.changed`.
+Install the Cap'n Proto compiler for the last command. The five programs use the same [bindings](acidcatgen/aircon.bindings.json) in their tests. The [TypeScript test](test/core-ts.test.ts) passes the bearer to Gate. Calls and events on `ApiService` share the resulting session. The [Go test](core-go/main_test.go) reads the full status into `catalog.Status` with `InvokeInto`. It reads status events with `capnpapi.SubscribeAs[catalog.Status]`. On a trusted connection, both peers can also use direct mode. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. A typed sink can receive up to 128 queued occurrences in order. The [typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences) gets its name from the subscription to `aircon.status.changed`.
 
-The four cores test both [Zstandard modes](../../spec/surfaces/capnp.md#zstandard-framing) on TCP and single-port TLS 1.3 ALPN multiplexing (`acidcat-capnp` alongside HTTP/2 and HTTP/1.1). Stateless compression uses word prediction for large messages. Streaming compression keeps a 64 KiB window in each direction. The example command uses unpacked framing by default.
+The five cores test both [Zstandard modes](../../spec/surfaces/capnp.md#zstandard-framing) on TCP and single-port TLS 1.3 ALPN multiplexing (`acidcat-capnp` alongside HTTP/2 and HTTP/1.1). Stateless compression uses word prediction for large messages. Streaming compression keeps a 64 KiB window in each direction. The example command uses unpacked framing by default.
 
 ```ts
 import bindings from "./acidcatgen/aircon.bindings.json" with { type: "json" };
@@ -104,11 +107,13 @@ cargo run --manifest-path core-rust/Cargo.toml -- status --view power
 go -C core-go run . -- report --json
 cargo run --manifest-path core-rust/Cargo.toml -- aircon fan set --speed high
 go -C core-go run . -- aircon fan set --speed high
+core-blood/.out/aircon aircon fan set --speed high
 node core-ts/cli.ts aircon power set --help
 node core-effect/cli.ts aircon status --help
 node core-ts/cli.ts readings --limit 13
 cargo run --manifest-path core-rust/Cargo.toml -- readings --cursor 20
 go -C core-go run . -- readings --cursor 20
+core-blood/.out/aircon readings --cursor 20
 node core-effect/cli.ts readings --where mode=cool --where fan!=auto
 ```
 
@@ -187,6 +192,7 @@ node core-effect/cli.ts export status.json
 node core-effect/cli.ts report
 cargo run --manifest-path core-rust/Cargo.toml -- --off
 go -C core-go run . -- --off
+core-blood/.out/aircon --off
 ```
 
 ### Serve the unit
@@ -202,19 +208,21 @@ Each command of the program comes from the catalog. A server and an MCP server a
 
 Use `aircon serve --capnp 0` to add the [Cap'n Proto surface](../../spec/surfaces/capnp.md) for the same `api` target. The server writes the HTTP URL first and the Cap'n Proto address second on standard error. For example, `--capnp 7000` listens on `capnp://127.0.0.1:7000`. The port `0` lets the system choose a free port. Connect in Gate mode. If `--admin` or `AIRCON_ADMIN_TOKEN` is set, pass the token as the bearer token to change the power. Both surfaces share the unit and the power change limit. Ctrl+C closes both listeners.
 
-`aircon serve --help` writes the usage and the description, and `listCatalog` has both capabilities, as for each other command. Both [finish after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, each closes its server and ends the call with its value. The HTTP listener uses `serveUntilCancelled` in core-ts, `NodeServer.serveUntilCancelled` in core-effect, `remote::serve_until_cancelled` in core-rust, and `remote.ServeUntilCancelled` in core-go. The server ends each open subscription as complete, so a client that follows the event, such as `follow` with `AIRCON_URL`, exits with 0. The server answers each call in progress before it closes. The program gives these calls a grace period of five seconds, because the default grace period of one second of the command line can end a call that a provider answers slowly. Each of the two capabilities gives the application of its session to the surface: `httpHandler(application, …)` and `runMcpStdio(application, …)` in core-ts, `yield* Session.Application` in core-effect, `call.application()` in core-rust, and `call.Application()` in core-go. So the same two capabilities serve the application that runs the unit and the application that forwards to a server.
+`aircon serve --help` writes the usage and the description, and `listCatalog` has both capabilities, as for each other command. Both [finish after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, each closes its server and ends the call with its value. The HTTP listener uses `serveUntilCancelled` in core-ts, `NodeServer.serveUntilCancelled` in core-effect, `remote::serve_until_cancelled` in core-rust, `remote.ServeUntilCancelled` in core-go, and `serve_http_until_cancelled` in core-blood. The server ends each open subscription as complete, so a client that follows the event, such as `follow` with `AIRCON_URL`, exits with 0. The server answers each call in progress before it closes. The program gives these calls a grace period of five seconds, because the default grace period of one second of the command line can end a call that a provider answers slowly. Each of the two capabilities gives the application of its session to the surface: `httpHandler(application, …)` and `runMcpStdio(application, …)` in core-ts, `yield* Session.Application` in core-effect, `call.application()` in core-rust, `call.Application()` in core-go, and the shared `App` and `AppBackend` in core-blood. So the same two capabilities serve the application that runs the unit and the application that forwards to a server.
 
-With `AIRCON_URL` set, the program [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server, which is a provider. It gives a handler only to what it runs itself, and forwards each other generated declaration (`declarations` in `acidcatgen/catalog.ts` or `acidcatgen/mod.rs`, `catalog.Declarations` in Go) with one call: `forwardRest` in core-ts, `App.forwardRest` in core-effect, `App::forward_rest` in core-rust, and `app.ForwardRest` in core-go. In core-ts and core-effect, a session opened on `forwardedTo(client)` accepts the generated declarations in `acidcatgen/catalog.ts` directly in `session.handle`, `session.call`, `session.eventHandle`, `Session.execute`, `Session.outcome`, `Session.follow` and `Handles.open`, validating and decoding remote values, failures and event payloads with the schemas of the declarations. The README of each core tells the model in its section "Forward to a provider". The client goes through a lazy provider (`lazyProvider` in core-ts, `Provider.lazy` in core-effect, `lazy_provider` in core-rust, `acidcat.LazyProvider` in core-go): the first forwarded call asks the server for its capabilities, and `--help` sends no request. `listCatalog` then shows the availability that the server gives. `aircon.server.run` and `aircon.mcp.serve` still run in the program, so `AIRCON_URL=… aircon mcp` is an MCP server for the unit of the server, and `AIRCON_URL=… aircon serve` serves it again. Start each server in its own terminal:
+With `AIRCON_URL` set, the program [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server, which is a provider. It gives a handler only to what it runs itself, and forwards each other generated declaration (`declarations` in `acidcatgen/catalog.ts` or `acidcatgen/mod.rs`, `catalog.Declarations` in Go) with one call: `forwardRest` in core-ts, `App.forwardRest` in core-effect, `App::forward_rest` in core-rust, `app.ForwardRest` in core-go, and `new_http_provider_state` in `AirconBackend` in core-blood. In core-ts and core-effect, a session opened on `forwardedTo(client)` accepts the generated declarations in `acidcatgen/catalog.ts` directly in `session.handle`, `session.call`, `session.eventHandle`, `Session.execute`, `Session.outcome`, `Session.follow` and `Handles.open`, validating and decoding remote values, failures and event payloads with the schemas of the declarations. The README of each core tells the model in its section "Forward to a provider". The client goes through a lazy provider (`lazyProvider` in core-ts, `Provider.lazy` in core-effect, `lazy_provider` in core-rust, `acidcat.LazyProvider` in core-go): the first forwarded call asks the server for its capabilities, and `--help` sends no request. `listCatalog` then shows the availability that the server gives. `aircon.server.run` and `aircon.mcp.serve` still run in the program, so `AIRCON_URL=… aircon mcp` is an MCP server for the unit of the server, and `AIRCON_URL=… aircon serve` serves it again. Start each server in its own terminal:
 
 ```sh
 node core-ts/cli.ts serve --port 8080
 node core-effect/cli.ts serve --port 8081
 core-rust/target/debug/aircon serve --port 8082
 core-go/.out/aircon serve --port 8083
+core-blood/.out/aircon serve --port 8084
 AIRCON_URL=http://localhost:8080/api node core-ts/cli.ts aircon power set --on
 AIRCON_URL=http://localhost:8081/api node core-effect/cli.ts aircon power set --on
 AIRCON_URL=http://localhost:8082/api core-rust/target/debug/aircon aircon power set --on
 AIRCON_URL=http://localhost:8083/api core-go/.out/aircon aircon power set --on
+AIRCON_URL=http://localhost:8084/api core-blood/.out/aircon aircon power set --on
 ```
 
 The server serves the `api` target, which does not have `aircon.server.run` or `aircon.mcp.serve`. Thus a client of the server cannot start a server on the server: the call fails with `unknown-capability`. Each capability of the `cli` target that the server serves is forwarded. The other capabilities of the `cli` target run in the program.
@@ -230,6 +238,8 @@ AIRCON_SOCKET=aircon-rust.sock core-rust/target/debug/aircon serve
 AIRCON_SOCKET=aircon-rust.sock AIRCON_URL=http://localhost/api core-rust/target/debug/aircon aircon power set --on
 AIRCON_SOCKET=aircon-go.sock core-go/.out/aircon serve
 AIRCON_SOCKET=aircon-go.sock AIRCON_URL=http://localhost/api core-go/.out/aircon aircon power set --on
+AIRCON_SOCKET=aircon-blood.sock core-blood/.out/aircon serve
+AIRCON_SOCKET=aircon-blood.sock AIRCON_URL=http://localhost/api core-blood/.out/aircon aircon power set --on
 ```
 
 ### Attachments
@@ -264,11 +274,12 @@ node examples/aircon/core-ts/cli.ts mcp
 node examples/aircon/core-effect/cli.ts mcp
 examples/aircon/core-rust/target/debug/aircon mcp
 examples/aircon/core-go/.out/aircon mcp
+examples/aircon/core-blood/.out/aircon mcp
 ```
 
-The process is one session with one simulated unit, or with the unit of a server when `AIRCON_URL` is set. It exits with 0 when standard input ends, and after Ctrl+C. For Ctrl+C, each program gives the cancellation of its call to the server: `signal` of `runMcpStdio` in core-ts, `McpStdioOptions::cancel` in core-rust, and `mcp.StdioOptions.Ctx` in core-go. In core-effect, `Mcp.serveStdio` waits for `Session.cancelled` itself.
+The process is one session with one simulated unit, or with the unit of a server when `AIRCON_URL` is set. It exits with 0 when standard input ends, and after Ctrl+C. For Ctrl+C, each program gives the cancellation of its call to the server: `signal` of `runMcpStdio` in core-ts, `McpStdioOptions::cancel` in core-rust, `mcp.StdioOptions.Ctx` in core-go, and `external_stop` of `run_mcp_stdio_until_cancelled` in core-blood. In core-effect, `Mcp.serveStdio` waits for `Session.cancelled` itself.
 
-With `--textOnly`, as in `node examples/aircon/core-ts/cli.ts mcp --textOnly`, the server serves the tools as [text only](../../spec/surfaces/mcp.md#tools): `aircon_status_get` has no `outputSchema`, and its result gives the status once, as JSON text, with no `structuredContent`. Each program gives the flag to the option of its core: `textOnly` of `runMcpStdio` in core-ts and of `Mcp.serveStdio` in core-effect, `McpStdioOptions::text_only` in core-rust, and `mcp.StdioOptions.TextOnly` in core-go.
+With `--textOnly`, as in `node examples/aircon/core-ts/cli.ts mcp --textOnly`, the server serves the tools as [text only](../../spec/surfaces/mcp.md#tools): `aircon_status_get` has no `outputSchema`, and its result gives the status once, as JSON text, with no `structuredContent`. Each program gives the flag to the option of its core: `textOnly` of `runMcpStdio` in core-ts and of `Mcp.serveStdio` in core-effect, `McpStdioOptions::text_only` in core-rust, `mcp.StdioOptions.TextOnly` in core-go, and `McpStdioOptions.text_only` in core-blood.
 
 The `mcp` target names the [skill](../../spec/surfaces/mcp.md#skills) `aircon` in `options.mcp.skills`. Its files are in [`mcp-skills/aircon/`](mcp-skills/aircon): a short playbook for the tools in `SKILL.md`, and the values of each tool in `references/tools.md`. Each core reads the directory and gives the skill to the application, so each MCP server serves `skills/list`, `skills/get`, `resources/list` and `resources/read` for the skill. The package imports `#mcp-skills/*` of [`package.json`](package.json) find the directory, also from a bundled program. The test of each core runs `checkMcpSkills` of `@acid-cat/cli` against its MCP server through HTTP.
 
@@ -300,7 +311,7 @@ What to look at:
 - The controls and the tools share one session, so a person and an agent see each other's changes.
 - The page shows the surface status. It is the installation's `status` in core-ts and its `status` ref in core-effect.
 
-The Rust and Go cores have no WebMCP, because they run as processes, not in a page. Their catalogs still have the WebMCP surface on `app`, so the catalog is the same in every language. Rust code uses the `app` target through the [Rust surface](../../spec/surfaces/rust.md), and Go code uses the `app` target through the [Go surface](../../spec/surfaces/go.md): the tests in [`core-rust/src/main.rs`](core-rust/src/main.rs) and [`core-go/main_test.go`](core-go/main_test.go) open a session on `app`, then call invoke, subscribe and state.
+The Rust, Go and Blood cores have no WebMCP, because they run as processes, not in a page. Their catalogs still have the WebMCP surface on `app`, so the catalog is the same in every language. Rust code uses the `app` target through the [Rust surface](../../spec/surfaces/rust.md), Go code uses the `app` target through the [Go surface](../../spec/surfaces/go.md), and Blood code uses the `app` target through the [Blood surface](../../spec/surfaces/blood.md): the tests in [`core-rust/src/main.rs`](core-rust/src/main.rs), [`core-go/main_test.go`](core-go/main_test.go) and [`core-blood/src/aircon_tests.blood`](core-blood/src/aircon_tests.blood) open a session on `app`, then call invoke, subscribe and state.
 
 [`test/webmcp-page.test.ts`](test/webmcp-page.test.ts) opens each page in Chromium with `--enable-features=WebMCP` through Playwright, drives native `document.modelContext`, and tests values, failures, call failures, availability and bundled `outputSchema` on both cores.
 
@@ -388,4 +399,4 @@ moon run example-aircon:test
 
 The tests start each TypeScript program of the example as a process from its bundle. The task `example-aircon:test-programs` writes the bundles into `.out/programs/` before the tests, because a bundle starts in less time than its source modules.
 
-The tests run the Python, Go and Rust catalog programs, so they need `python`, `go` and `cargo`; proto installs them from [`.prototools`](../../.prototools). The tasks `example-aircon:test-rust` and `example-aircon:test-go` build the Rust and Go programs first. The page tests need Chromium, which the task `cli:browser` installs.
+The tests run the Python, Go, Rust and Blood catalog programs, so they need `python`, `go`, `cargo` and `blood`; proto installs them from [`.prototools`](../../.prototools). The tasks `example-aircon:test-rust`, `example-aircon:test-go` and `example-aircon:test-blood` build the Rust, Go and Blood programs first. The page tests need Chromium, which the task `cli:browser` installs.

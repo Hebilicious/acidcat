@@ -43,7 +43,7 @@ The catalog declares the capability one time. Write it in the source that you pr
 
 - The **catalog** is the contract. It is a JSON document that you check at build time. A program does not read it at run time.
 - A **target** is a group of clients and what they can use, for example `cli` or `mcp`. Each target sees only its part of the catalog, the **catalog of the target**.
-- A **surface** is one way for clients to reach a target: MCP, WebMCP, the CLI, HTTP, Cap'n Proto, or a language such as TypeScript, Rust or Go. AcidCat serves one catalog through many surfaces, and the specification defines each one.
+- A **surface** is one way for clients to reach a target: MCP, WebMCP, the CLI, HTTP, Cap'n Proto, or a language such as TypeScript, Rust, Go or Blood. AcidCat serves one catalog through many surfaces, and the specification defines each one.
 - A **provider** is your code that does the operation. A **core** is a library that runs your providers and serves the surfaces.
 - `acid-cat conform` tests a running program from the outside, through each surface.
 

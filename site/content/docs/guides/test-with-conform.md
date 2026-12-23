@@ -2,7 +2,7 @@
 title: Test an implementation with acid-cat conform
 description: Serve the conformance fixture with your core, then run acid-cat conform against each surface, from the shell or from your tests.
 sidebar:
-  order: 26
+  order: 27
   label: Test with acid-cat conform
 ---
 
@@ -43,7 +43,7 @@ Use `--cors-credentials <base> --allowed-origin <origin>`. Enable credentials on
    | `fixture.finish` | Returns its key even if the client cancels the call |
    | `fixture.toggle` | Available only while the switch is on |
 
-   Then serve each surface that your core has. The fixture of each core in the repository is a working example, for example [`packages/core-ts/test/fixture.ts`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/test/fixture.ts), [`packages/core-rust/examples/fixture/main.rs`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/examples/fixture/main.rs) and [`packages/core-go/cmd/fixture/main.go`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/cmd/fixture/main.go).
+   Then serve each surface that your core has. The fixture of each core in the repository is a working example, for example [`packages/core-ts/test/fixture.ts`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/test/fixture.ts), [`packages/core-rust/examples/fixture/main.rs`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/examples/fixture/main.rs), [`packages/core-go/cmd/fixture/main.go`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/cmd/fixture/main.go) and [`packages/core-blood/fixture/src/main.blood`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-blood/fixture/src/main.blood).
 
 3. **Run conform against each surface.**
 

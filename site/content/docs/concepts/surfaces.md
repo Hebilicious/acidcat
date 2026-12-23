@@ -5,7 +5,7 @@ sidebar:
   order: 15
 ---
 
-AcidCat serves one catalog through many **surfaces**: MCP, WebMCP, the command line (CLI), HTTP, Cap'n Proto, and languages such as TypeScript, Rust or Go. The clients of the CLI use commands, the clients of MCP use tools, and code uses handles. A core serves each surface by the rules of the [specification](/spec/surfaces/). A new capability or a new event needs no change to a surface.
+AcidCat serves one catalog through many **surfaces**: MCP, WebMCP, the command line (CLI), HTTP, Cap'n Proto, and languages such as TypeScript, Rust, Go or Blood. The clients of the CLI use commands, the clients of MCP use tools, and code uses handles. A core serves each surface by the rules of the [specification](/spec/surfaces/). A new capability or a new event needs no change to a surface.
 
 MCP, WebMCP, the CLI, HTTP and Cap'n Proto are **protocol surfaces**: any language can implement them. Each language surface maps the **programmatic surface** to its language for code in the same process.
 
@@ -21,10 +21,11 @@ The specification defines these surfaces:
 | `typescript` | Language | Handles in TypeScript and JavaScript | Async iterables |
 | `rust` | Language | The functions of a session in Rust | `Occurrences`, read with `next` |
 | `go` | Language | The methods of a session in Go | `*Occurrences`, read with `Next` |
+| `blood` | Language | The functions of a linear `Session` with `AppBackend` in Blood | `Occurrences`, read with `next` |
 
 ## HTTP client credential refresh
 
-Pair dynamic request headers with `onUnauthorized` in TypeScript and Effect, `OnUnauthorized` in Go or `on_unauthorized` in Rust. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.
+Pair dynamic request headers with `onUnauthorized` in TypeScript and Effect, `OnUnauthorized` in Go, `on_unauthorized` in Rust, or `HttpClientHooks.on_unauthorized` in Blood. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.
 
 ## Browser credentials
 
@@ -113,6 +114,7 @@ The [programmatic surface](/spec/surfaces/programmatic/) is the contract of ever
 - The [TypeScript surface](/spec/surfaces/typescript/) uses objects, promises, `AbortSignal` and async iterables.
 - The [Rust surface](/spec/surfaces/rust/) uses an `Outcome` enum, cancellation tokens and an async `next`.
 - The [Go surface](/spec/surfaces/go/) uses an `Outcome` struct, `context.Context` and `Next`.
+- The [Blood surface](/spec/surfaces/blood/) uses an `Outcome` enum, `AppBackend` shareable service, linear `Session`, `CancelToken` and `Occurrences.next`.
 
 ## Your own surfaces and APIs
 

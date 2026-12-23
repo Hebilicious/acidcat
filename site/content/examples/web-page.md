@@ -2,7 +2,7 @@
 title: The web page with WebMCP
 description: A web page that serves the app target as WebMCP tools, with controls that share one session with the agent.
 sidebar:
-  order: 6
+  order: 7
   label: Web page with WebMCP
 tableOfContents: false
 ---

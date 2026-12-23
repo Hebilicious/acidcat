@@ -7,7 +7,7 @@ AcidCat (Application Capability Identification Catalog) is an open specification
 - Cap'n Proto RPC with authenticated typed calls, batches of up to 128 events, TLS 1.3 ALPN multiplexing (`acidcat-capnp` alongside HTTP/2 and HTTP/1.1), and optional stateless or streaming Zstandard on TCP and Unix sockets;
 - typed calls from code.
 
-A **core** runs the capabilities and serves the surfaces. The official cores are in TypeScript (`@acid-cat/core-ts`), in Effect (`@acid-cat/core-effect`), in Rust (`acid-cat-core`) and in Go (`github.com/Hebilicious/acidcat/packages/core-go`). A catalog library writes the catalog in TypeScript, Python, Go, Rust or Pkl. `acid-cat check` checks a catalog, and `acid-cat conform` tests a core from outside.
+A **core** runs the capabilities and serves the surfaces. The official cores are in TypeScript (`@acid-cat/core-ts`), in Effect (`@acid-cat/core-effect`), in Rust (`acid-cat-core`), in Go (`github.com/Hebilicious/acidcat/packages/core-go`) and in Blood (`acidcat.core`, pre-alpha on Blood `0.0.20`). A catalog library writes the catalog in TypeScript, Python, Go, Rust, Blood or Pkl. `acid-cat check` checks a catalog, and `acid-cat conform` tests a core from outside.
 
 ## Read more
 
