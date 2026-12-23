@@ -61,13 +61,13 @@ priv fn canonical_catalog(catalog: std.json.Value) -> std.json.Value {
         let .Some(v) = by_key.get_view(key) else { continue }
         let val = v.to_owned()
         let next = if key == "targets" {
-            canonical_targets(val)
+            canonical_entries(val, target_order())
         } else if key == "$$defs" {
             sort_object_members(val)
         } else if key == "capabilities" {
-            canonical_capabilities(val)
+            canonical_entries(val, capability_order())
         } else if key == "events" {
-            canonical_events(val)
+            canonical_entries(val, event_order())
         } else {
             sort_value(val)
         }
@@ -77,7 +77,7 @@ priv fn canonical_catalog(catalog: std.json.Value) -> std.json.Value {
     std.json.Value.Object { keys: out_keys.items, values: out_values.items }
 }
 
-priv fn canonical_targets(value: std.json.Value) -> std.json.Value {
+priv fn canonical_entries(value: std.json.Value, order: Vec<str>) -> std.json.Value {
     let .Some(entries) = obj_entries(value) else { return value.clone() }
     let by_key: Map<str, std.json.Value> = Map.new()
     for entry in move entries {
@@ -89,41 +89,7 @@ priv fn canonical_targets(value: std.json.Value) -> std.json.Value {
     for key in keys {
         let .Some(v) = by_key.get_view(key) else { continue }
         out_keys.push(key.clone())
-        out_values.push(order_and_sort_object(v.to_owned(), target_order()))
-    }
-    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
-}
-
-priv fn canonical_capabilities(value: std.json.Value) -> std.json.Value {
-    let .Some(entries) = obj_entries(value) else { return value.clone() }
-    let by_key: Map<str, std.json.Value> = Map.new()
-    for entry in move entries {
-        by_key.insert(move entry.0, move entry.1)
-    }
-    let keys = sorted_map_keys(by_key)
-    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
-    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
-    for key in keys {
-        let .Some(v) = by_key.get_view(key) else { continue }
-        out_keys.push(key.clone())
-        out_values.push(order_and_sort_object(v.to_owned(), capability_order()))
-    }
-    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
-}
-
-priv fn canonical_events(value: std.json.Value) -> std.json.Value {
-    let .Some(entries) = obj_entries(value) else { return value.clone() }
-    let by_key: Map<str, std.json.Value> = Map.new()
-    for entry in move entries {
-        by_key.insert(move entry.0, move entry.1)
-    }
-    let keys = sorted_map_keys(by_key)
-    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
-    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
-    for key in keys {
-        let .Some(v) = by_key.get_view(key) else { continue }
-        out_keys.push(key.clone())
-        out_values.push(order_and_sort_object(v.to_owned(), event_order()))
+        out_values.push(order_and_sort_object(v.to_owned(), order))
     }
     std.json.Value.Object { keys: out_keys.items, values: out_values.items }
 }

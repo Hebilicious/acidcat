@@ -5,10 +5,6 @@ pub struct Scope {
     pub name: str,
 }
 
-pub fn Scope.new(name: str) -> Scope {
-    Scope { name: name.clone() }
-}
-
 @derive(std.Eq)
 pub enum Access {
     Public,
