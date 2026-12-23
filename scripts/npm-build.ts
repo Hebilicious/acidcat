@@ -4,14 +4,16 @@ import type { Rolldown, UserConfig } from "tsdown";
 
 import { bundledWorkspacePackages, dependencies, manifestPaths, parseObject, publishedDependencies, root } from "./npm-packages.ts";
 
-export function npmPackageConfig(): UserConfig {
+export function npmPackageConfig({ mainEntryInOneFile = false } = {}): UserConfig {
   const manifest = parseObject(readFileSync("package.json", "utf8"), "package.json");
   const sources = (member: "exports" | "bin") => Object.values(manifestPaths(manifest, member, "package.json")).filter((path) => path.startsWith("./src/"));
+  const main = manifestPaths(manifest, "exports", "package.json")["."];
   return {
     entry: [...sources("exports"), ...sources("bin")],
     format: "esm",
     platform: "node",
     dts: true,
+    ...(mainEntryInOneFile && main !== undefined ? { outputOptions: { codeSplitting: { groups: [mainEntryGroup(path.resolve(main))] } } } : {}),
     fixedExtension: false,
     deps: {
       neverBundle: true,
@@ -19,6 +21,25 @@ export function npmPackageConfig(): UserConfig {
       onlyImport: publishedDependencies.flatMap((member) => Object.keys(dependencies(manifest, member, "package.json"))),
     },
     plugins: [bundleOnlyOwnCode(process.cwd())],
+  };
+}
+
+/**
+ * Node resolves each import of each file again, so an entry that is split over many chunks starts slowly. This group
+ * puts the modules of the main entry in one chunk. Modules that only another entry imports stay out of it, with the
+ * optional peer dependencies that they import. Do not use it for a package with small entries for browsers: an entry
+ * that shares one module with the main entry then loads all of it.
+ */
+function mainEntryGroup(main: string): Rolldown.CodeSplittingGroup {
+  let modules: Set<string> | undefined;
+  return {
+    name(id, context) {
+      if (modules === undefined) {
+        modules = new Set([main]);
+        for (const module of modules) for (const imported of context.getModuleInfo(module)?.importedIds ?? []) modules.add(imported);
+      }
+      return modules.has(id) ? "main" : null;
+    },
   };
 }
 

@@ -349,24 +349,26 @@ export function memoryAttachmentStore(): AttachmentStore {
 }
 
 export interface SessionAttachmentRegistry {
-  readonly owner: string;
   readonly client: ClientAttachments;
   readonly call: CallAttachments;
   readonly hasPendingReleases: () => boolean;
   readonly close: () => Promise<void>;
 }
 
+/** `owner` can be a function: it runs one time, at the first operation. */
 export function createSessionAttachmentRegistry(
   store: AttachmentStore,
-  owner: string,
+  owner: string | (() => string),
   options?: { readonly releaseOnClose?: boolean | undefined },
 ): SessionAttachmentRegistry {
+  let known: string | undefined;
+  const ownerId = () => (known ??= typeof owner === "string" ? owner : owner());
   const tracked = new Set<string>();
   const releaseOnClose = options?.releaseOnClose !== false;
 
   const putWith = async (input: AttachmentPutInput, retained: boolean): Promise<AttachmentMeta> => {
     const meta = await store.put({
-      owner,
+      owner: ownerId(),
       retained,
       name: sanitizeAttachmentName(input.name ?? ATTACHMENT_DEFAULT_NAME),
       mediaType: normalizeAttachmentMediaType(input.mediaType ?? ATTACHMENT_DEFAULT_MEDIA_TYPE),
@@ -382,26 +384,26 @@ export function createSessionAttachmentRegistry(
 
   const client: ClientAttachments = {
     put: (input) => putWith(input, false),
-    get: (handle, getOptions) => store.get(handle, owner, getOptions),
-    head: (handle, headOptions) => store.head(handle, owner, headOptions),
+    get: (handle, getOptions) => store.get(handle, ownerId(), getOptions),
+    head: (handle, headOptions) => store.head(handle, ownerId(), headOptions),
     release: async (handle) => {
       tracked.delete(handle);
-      await store.delete(handle, owner, { force: false });
+      await store.delete(handle, ownerId(), { force: false });
     },
   };
 
   const call: CallAttachments = {
     put: (input) => putWith(input, true),
-    get: (handle, getOptions) => store.get(handle, owner, getOptions),
-    head: (handle, headOptions) => store.head(handle, owner, headOptions),
+    get: (handle, getOptions) => store.get(handle, ownerId(), getOptions),
+    head: (handle, headOptions) => store.head(handle, ownerId(), headOptions),
     keep: async (handle) => {
-      const kept = await store.keep(handle, owner);
+      const kept = await store.keep(handle, ownerId());
       if (kept) tracked.delete(handle);
       return kept;
     },
     release: async (handle) => {
       tracked.delete(handle);
-      await store.delete(handle, owner, { force: true });
+      await store.delete(handle, ownerId(), { force: true });
     },
   };
 
@@ -411,8 +413,8 @@ export function createSessionAttachmentRegistry(
     if (!releaseOnClose || tracked.size === 0) return;
     const handles = [...tracked];
     tracked.clear();
-    await Promise.allSettled(handles.map((handle) => store.delete(handle, owner, { force: false })));
+    await Promise.allSettled(handles.map((handle) => store.delete(handle, ownerId(), { force: false })));
   };
 
-  return { owner, client, call, hasPendingReleases, close };
+  return { client, call, hasPendingReleases, close };
 }

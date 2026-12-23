@@ -329,7 +329,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     const authorize = authorization(app, context);
     const attachmentRegistry = createSessionAttachmentRegistry(
       options.attachments ?? memoryAttachmentStore(),
-      options.attachmentOwner ?? newEventId(),
+      options.attachmentOwner ?? newEventId,
       { releaseOnClose: options.releaseAttachmentsOnClose },
     );
     let services: Context.Context<R> | undefined;

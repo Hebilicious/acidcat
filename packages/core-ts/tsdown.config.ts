@@ -1,3 +1,3 @@
 import { npmPackageConfig } from "../../scripts/npm-build.ts";
 
-export default npmPackageConfig();
+export default npmPackageConfig({ mainEntryInOneFile: true });
