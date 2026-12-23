@@ -75,6 +75,12 @@ Each command of the command line of a core comes from the catalog. A server, or 
 
 `core-go` does not use the TypeScript packages. It follows the specification, and its tests run `acid-cat conform` against the conformance fixture, which [`cmd/fixture/main.go`](core-go/cmd/fixture/main.go) serves. It writes an application's catalog from its code with `packages/catalog/go`. It has no WebMCP surface, because WebMCP runs in a web page. Go code in the same process opens a `Session`, which serves the [Go surface](../spec/surfaces/go.md).
 
+## Reference implementation in Blood
+
+| Package | Directory | Registry name | Use |
+| --- | --- | --- | --- |
+| JSON Schema for Blood | [`jsonschema-blood/`](jsonschema-blood) | Blood `acidcat.jsonschema` (Git tag `packages/jsonschema-blood/v0.1.0`) | Compile and validate JSON Schema Draft 2020-12 documents in pure Blood |
+
 ## Publishing
 
 [Kazix](https://github.com/Hebilicious/kazix) makes the releases in [`release.yml`](../.github/workflows/release.yml). [`kazix.pkl`](../kazix.pkl) holds its settings, and each package's manifest (or latest tag for Go modules) holds its version.
@@ -118,6 +124,7 @@ Each registry has its own release workflow. A tag pushed by hand on `main` also 
 | Go | `github.com/Hebilicious/acidcat/packages/catalog/go` | `packages/catalog/go/v0.1.0` | None. The Go module proxy reads the tag |
 | Go | `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/v0.1.0` | None. The Go module proxy reads the tag |
 | Blood | `acidcat.catalog` | `packages/catalog/blood/v0.1.0` | None. Blood fetches the Git tag and path |
+| Blood | `acidcat.jsonschema` | `packages/jsonschema-blood/v0.1.0` | None. Blood fetches the Git tag and path |
 
 ### npm
 
