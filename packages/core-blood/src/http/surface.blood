@@ -460,7 +460,7 @@ priv fn run_conn_worker(
         let ConnJob { fd } = move job
         let conn = ConnStream.plain(move fd)
         handle_http_connection(mut conn, routes, server_closing, sub_ch, pump_ch)
-        conn.close()
+        conn.lingering_close()
     }
 }
 

@@ -462,7 +462,7 @@ priv fn run_mux_conn_worker(
             serve_capnp_conn(move conn, capnp_app, capnp_options, move s_opt, server_closing, sub_ch)
         } else if negotiated == "http/1.1" || negotiated.len() == 0u64 {
             handle_http_connection(mut conn, http_routes, server_closing, sub_ch, pump_ch)
-            conn.close()
+            conn.lingering_close()
         } else {
             conn.shutdown_and_close()
         }

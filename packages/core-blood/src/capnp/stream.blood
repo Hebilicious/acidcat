@@ -1,6 +1,8 @@
 namespace acidcat.core
 
 priv const STREAM_POLL_SLICE_NS: u64 = 15_000_000u64
+priv const LINGER_MAX_WAIT_NS: u64 = 200_000_000u64
+priv const LINGER_MAX_DRAIN_BYTES: u64 = 1_048_576u64
 
 pub linear enum ConnStream {
     Plain { fd: std.os.Fd },
@@ -293,6 +295,43 @@ pub fn ConnStream.shutdown_and_close(move c: ConnStream) needs { std.sys.Net, st
             }
             if move cur_closing is .Some(rem) { rem.close() }
         },
+    }
+}
+
+pub fn ConnStream.lingering_close(move c: ConnStream) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    match move c {
+        .Closed => {},
+        .Plain { fd } => {
+            let _ = try { std.sys.Net.shutdown_write(fd)?; true } catch { std.sys.IoError { .. } => false }
+            let start_ns = std.sys.Clock.now()
+            let drained: u64 = 0u64
+            let scratch = std.bytes.Bytes.with_capacity(8192u64)
+            loop {
+                scratch.clear()
+                let rd: Result<u64, std.sys.IoKind> = try {
+                    .Ok(std.sys.Net.recv_upto(fd, mut scratch, 8192u64)?)
+                } catch {
+                    std.sys.IoError { kind, .. } => .Err(kind),
+                }
+                match rd {
+                    .Ok(n) => {
+                        if n == 0u64 { break }
+                        drained = drained + n
+                        if drained >= LINGER_MAX_DRAIN_BYTES { break }
+                    },
+                    .Err(std.sys.IoKind.WouldBlock) => {
+                        let elapsed = std.sys.Clock.now() - start_ns
+                        if elapsed >= LINGER_MAX_WAIT_NS { break }
+                        let rem = LINGER_MAX_WAIT_NS - elapsed
+                        let wait_ns = if rem < STREAM_POLL_SLICE_NS { rem } else { STREAM_POLL_SLICE_NS }
+                        poll_borrowed_fd(fd.borrow(), true, false, wait_ns)
+                    },
+                    .Err(_) => break,
+                }
+            }
+            std.sys.Net.close_quiet(move fd)
+        },
+        .Tls { stream } => ConnStream.tls(move stream).shutdown_and_close(),
     }
 }
 
