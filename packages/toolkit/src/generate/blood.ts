@@ -896,7 +896,7 @@ export function generateBlood(catalog: CatalogDocument, options?: GenerateBloodO
     blocks.push(renderDeclaredType(decl, traits));
   }
 
-  const fnName = uniqueNames(["build_catalog", "build_app", "catalog_json", "declared_scopes"]);
+  const fnName = uniqueNames(["build_catalog", "build_app", "catalog_json"]);
   const helperBlocks: string[] = [];
   for (const declaration of declarations) {
     const { id, members } = declaration;
@@ -953,7 +953,7 @@ export function generateBlood(catalog: CatalogDocument, options?: GenerateBloodO
   }
   blocks.push(...helperBlocks);
 
-  const schemaHelperName = uniqueNames(["build_catalog", "build_app", "catalog_json", "declared_scopes"]);
+  const schemaHelperName = uniqueNames(["build_catalog", "build_app", "catalog_json"]);
   const uses = Map.groupBy(catalogSchemas(scoped), ([, , schema]) => JSON.stringify(schema));
   const sharedSchemaBlocks: string[] = [];
   const shared = schemaExpressions(schemaHelperName, (name, schema) => {
@@ -1062,9 +1062,6 @@ export function generateBlood(catalog: CatalogDocument, options?: GenerateBloodO
   catLines.push("    c");
 
   blocks.push(...sharedSchemaBlocks);
-  if (scoped.scopes !== undefined) {
-    blocks.push(`pub fn declared_scopes() -> Vec<str> {\n    [${scoped.scopes.map(bloodString).join(", ")}]\n}`);
-  }
   blocks.push(`pub fn build_catalog() -> acidcat.catalog.Catalog {\n${catLines.join("\n")}\n}`);
   blocks.push(
     "pub fn build_app(opts: acidcat.core.AppBuildOptions) -> Result<acidcat.core.App, str> {\n    acidcat.core.App.from_catalog(build_catalog(), opts)\n}",

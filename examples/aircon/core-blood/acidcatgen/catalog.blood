@@ -1599,10 +1599,6 @@ priv fn schema3() -> std.json.Value {
     ])
 }
 
-pub fn declared_scopes() -> Vec<str> {
-    ["admin"]
-}
-
 pub fn build_catalog() -> acidcat.catalog.Catalog {
     let c = acidcat.catalog.Catalog.new(.Some("Living-room air conditioner"), .Some("Control and monitor one split-unit air conditioner on the home network."))
     c.scopes(["admin"])
