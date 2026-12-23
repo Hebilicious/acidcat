@@ -964,3 +964,25 @@ pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): 
     fn forwarded_attachment_store(_backend_id: u64, _id: str) -> Option<acidcat.core.AttachmentStore> { .None }
     fn forwarded_attachment_put(_backend_id: u64, _id: str, _input: acidcat.core.AttachmentPutInput) -> Option<Result<acidcat.core.AttachmentMeta, acidcat.core.AttachmentError>> { .None }
 }
+
+pub layer FixtureCapnpAuthenticator: acidcat.core.CapnpAuthenticator {
+    fn authenticate(auth_id: u64, bearer_token: str, metadata: Vec<acidcat.core.HttpHeader>) -> acidcat.core.CapnpAuthOutcome {
+        let _ = auth_id
+        let _ = metadata
+        if bearer_token != "conform-token" {
+            return acidcat.core.CapnpAuthOutcome.Refused {
+                status: 401u16,
+                message: "Invalid token.",
+            }
+        }
+        acidcat.core.CapnpAuthOutcome.Allowed {
+            backend_id: 0u64,
+            context_id: 0u64,
+            attachment_owner: .Some("conform"),
+        }
+    }
+    fn close(auth_id: u64, context_id: u64) {
+        let _ = auth_id
+        let _ = context_id
+    }
+}

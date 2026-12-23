@@ -54,6 +54,13 @@ pub enum NextTimeout {
     TimedOut,
 }
 
+pub enum NextBatch {
+    Items { occurrences: Vec<Occurrence> },
+    Done,
+    Error { failure: CallFailure },
+    Empty,
+}
+
 priv linear struct OccurrencesInner {
     buffer: Vec<Occurrence>,
     limit: u64,
@@ -365,6 +372,58 @@ pub fn Occurrences.next_timeout(
             wake.release()
             NextTimeout.TimedOut
         },
+    }
+}
+
+pub fn Occurrences.try_next_batch(o: Occurrences, max_items: u64, cancel: CancelToken) -> NextBatch {
+    if cancel.is_cancelled() {
+        return NextBatch.Done
+    }
+    let cap = if max_items < 1u64 { 1u64 } else { max_items }
+    std.sync.Shared.with_mutex<OccurrencesInner, NextBatch>(o.state) { mut inner =>
+        if inner.closed {
+            NextBatch.Done
+        } else if inner.buffer.len() > 0u64 {
+            let take = if inner.buffer.len() < cap { inner.buffer.len() } else { cap }
+            let out: Vec<Occurrence> = Vec.with_capacity(take)
+            let dropped = inner.dropped
+            inner.dropped = false
+            for i in 0..take {
+                if inner.buffer.get_view(i) is .Some(v) {
+                    let occ = v.to_owned()
+                    if i == 0u64 && dropped {
+                        out.push(Occurrence {
+                            event_id: occ.event_id,
+                            name: occ.name,
+                            timestamp: occ.timestamp,
+                            data: occ.data,
+                            cursor: occ.cursor,
+                            truncated: true,
+                        })
+                    } else {
+                        out.push(occ)
+                    }
+                }
+            }
+            let rest: Vec<Occurrence> = Vec.with_capacity(inner.buffer.len() - take)
+            for i in take..inner.buffer.len() {
+                if inner.buffer.get_view(i) is .Some(v) {
+                    rest.push(v.to_owned())
+                }
+            }
+            inner.buffer = rest
+            NextBatch.Items { occurrences: out }
+        } else if inner.ending_set {
+            let fail_opt = inner.ending_failure.clone()
+            inner.ending_failure = .None
+            inner.closed = true
+            match fail_opt {
+                .Some(f) => NextBatch.Error { failure: f },
+                .None => NextBatch.Done,
+            }
+        } else {
+            NextBatch.Empty
+        }
     }
 }
 

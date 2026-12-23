@@ -319,7 +319,16 @@ pub fn new_uuid_v4() -> str needs { std.sys.Random } {
 }
 
 pub fn now_rfc3339() -> str needs { std.sys.Clock } {
-    std.time.format_rfc3339(std.sys.Clock.wall())
+    let wall = std.sys.Clock.wall()
+    let ms = wall.ns / 1_000_000i64
+    try {
+        acidcat.capnp.format_timestamp_ms(ms)?
+    } catch {
+        err => {
+            let _ = err
+            std.time.format_rfc3339(wall)
+        },
+    }
 }
 
 pub fn parse_js_number(text: str) -> Option<std.json.Value> {

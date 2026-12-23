@@ -67,25 +67,30 @@ priv fn ws_encode_frame(opcode: u8, payload: [u8]) -> std.bytes.Bytes {
     out
 }
 
-pub fn ws_send_text(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Poll } {
+pub fn ws_send_text(mut conn: ConnStream, text: str) -> bool needs { std.sys.Net, std.sys.Poll } {
     let raw = std.bytes.of_str(text)
     let frame = ws_encode_frame(0x1u8, raw.view_of())
-    send_all_bytes(fd, frame.view_of())
+    conn.write_all(frame.view_of())
 }
 
-pub fn ws_send_pong_control(fd: std.os.Fd, payload: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } {
+pub fn ws_send_binary(mut conn: ConnStream, payload: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let frame = ws_encode_frame(0x2u8, payload)
+    conn.write_all(frame.view_of())
+}
+
+pub fn ws_send_pong_control(mut conn: ConnStream, payload: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } {
     let frame = ws_encode_frame(0xau8, payload)
-    send_all_bytes(fd, frame.view_of())
+    conn.write_all(frame.view_of())
 }
 
-pub fn ws_send_close(fd: std.os.Fd, code: u16, reason: str) -> bool needs { std.sys.Net, std.sys.Poll } {
+pub fn ws_send_close(mut conn: ConnStream, code: u16, reason: str) -> bool needs { std.sys.Net, std.sys.Poll } {
     let safe_reason = ws_truncate_close_reason(reason)
     let reason_bytes = std.bytes.of_str(safe_reason)
     let body = std.bytes.Bytes.with_capacity(2u64 + reason_bytes.len())
     body.push_u16_be(code)
     body.push_bytes(reason_bytes.view_of())
     let frame = ws_encode_frame(0x8u8, body.view_of())
-    send_all_bytes(fd, frame.view_of())
+    conn.write_all(frame.view_of())
 }
 
 priv enum WsFrameStep {
@@ -396,7 +401,7 @@ pub fn ServerWorkJob.release(move j: ServerWorkJob) {
 }
 
 pub fn handle_ws_upgrade_and_serve(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     initial_buf: std.bytes.Bytes,
     req: HttpRequestHead,
     app: App,
@@ -408,7 +413,7 @@ pub fn handle_ws_upgrade_and_serve(
     let key = (headers_get(req.headers, "Sec-WebSocket-Key") ?? "").trim()
     let version = (headers_get(req.headers, "Sec-WebSocket-Version") ?? "").trim()
     if key.len() == 0u64 || version != "13" {
-        let _ = write_http_response(fd, WriteResponseOptions {
+        let _ = write_http_response(mut conn, WriteResponseOptions {
             status: 400u16,
             headers: [HttpHeader.new("Cache-Control", "no-store")],
             keep_alive: false,
@@ -429,7 +434,7 @@ pub fn handle_ws_upgrade_and_serve(
             break
         }
     }
-    if !write_http_response(fd, WriteResponseOptions {
+    if !write_http_response(mut conn, WriteResponseOptions {
         status: 101u16,
         headers: resp_headers,
         keep_alive: true,
@@ -438,11 +443,11 @@ pub fn handle_ws_upgrade_and_serve(
         return
     }
 
-    serve_ws_connection(fd, initial_buf, req, app, options, move store_opt, server_closing, sub_runner_ch)
+    serve_ws_connection(mut conn, initial_buf, req, app, options, move store_opt, server_closing, sub_runner_ch)
 }
 
 priv fn serve_ws_connection(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     initial_buf: std.bytes.Bytes,
     req: HttpRequestHead,
     app: App,
@@ -452,22 +457,6 @@ priv fn serve_ws_connection(
     sub_runner_ch: std.sync.Channel<ServerWorkJob>,
 ) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let reader = WsFrameReader.new(initial_buf, options.maximum_bytes)
-    let poller_res: Result<std.sys.Poller, ()> = try {
-        let p = std.sys.Poll.open()?
-        std.sys.Poll.register_fd(
-            mut p,
-            fd.borrow(),
-            std.sys.Token { raw: 1u64 },
-            std.sys.Interest.of(std.sys.InterestFlag.Readable),
-        )?
-        .Ok(p)
-    } catch {
-        std.sys.IoError { .. } => .Err(()),
-    }
-    let .Ok(poller) = poller_res else {
-        if move store_opt is .Some(st) { st.release() }
-        return
-    }
 
     let now_ns = std.sys.Clock.now()
     let init_deadline_ns: Option<u64> = if !options.disable_ws_init_timeout && options.ws_init_timeout_ms > 0u64 {
@@ -486,7 +475,6 @@ priv fn serve_ws_connection(
     let close_code: u16 = HTTP_WS_CLOSE_NORMAL
     let close_reason: str = ""
     let should_send_close = false
-    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(4u64)
 
     loop {
         if server_closing.is_cancelled() {
@@ -507,26 +495,15 @@ priv fn serve_ws_connection(
                     }
                 }
                 if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
-                    if !ws_send_text(fd, HTTP_WS_PING) { break }
+                    if !ws_send_text(mut conn, HTTP_WS_PING) { break }
                     last_sent_ns = now
                 }
-                let rd: Result<u64, std.sys.IoKind> = try {
-                    .Ok(std.sys.Net.recv_upto(fd, mut reader.buf, 16384u64)?)
-                } catch {
-                    std.sys.IoError { kind, .. } => .Err(kind),
-                }
-                match rd {
-                    .Ok(n) => if n == 0u64 { break },
-                    .Err(std.sys.IoKind.WouldBlock) => {
-                        events.clear()
-                        let _ = try {
-                            let _ = std.sys.Poll.wait(mut poller, mut events, .Some(WS_POLL_SLICE_NS))?
-                            true
-                        } catch {
-                            std.sys.IoError { .. } => false,
-                        }
+                match conn.try_read(mut reader.buf, 16384u64) {
+                    .Data { .. } => {},
+                    .WouldBlock => {
+                        conn.poll_wait(WS_POLL_SLICE_NS)
                     },
-                    .Err(_) => break,
+                    .Eof | .Error => break,
                 }
             },
             .TooBig => {
@@ -547,7 +524,7 @@ priv fn serve_ws_connection(
                 break
             },
             .PingControl { payload } => {
-                if !ws_send_pong_control(fd, payload.view_of()) { break }
+                if !ws_send_pong_control(mut conn, payload.view_of()) { break }
                 last_sent_ns = std.sys.Clock.now()
             },
             .PongControl => {},
@@ -560,7 +537,7 @@ priv fn serve_ws_connection(
                 }
                 match msg {
                     .Ping => {
-                        if !ws_send_text(fd, HTTP_WS_PONG) { break }
+                        if !ws_send_text(mut conn, HTTP_WS_PONG) { break }
                         last_sent_ns = std.sys.Clock.now()
                     },
                     .Pong => {},
@@ -581,16 +558,14 @@ priv fn serve_ws_connection(
 
     let .Some(init_headers) = init_headers_opt else {
         if should_send_close {
-            let _ = ws_send_close(fd, close_code, close_reason)
+            let _ = ws_send_close(mut conn, close_code, close_reason)
         }
-        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
         if move store_opt is .Some(st) { st.release() }
         return
     }
 
     let .Some(merged_headers) = ws_merge_init_headers(req.headers, init_headers) else {
-        let _ = ws_send_close(fd, HTTP_WS_CLOSE_BAD_REQUEST, "Invalid headers.")
-        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = ws_send_close(mut conn, HTTP_WS_CLOSE_BAD_REQUEST, "Invalid headers.")
         if move store_opt is .Some(st) { st.release() }
         return
     }
@@ -604,8 +579,7 @@ priv fn serve_ws_connection(
 
     let (backend_id, context_id, attachment_owner) = match HttpRequestContext.open(options.route_id, merged_req) {
         .Refused { refusal } => {
-            let _ = ws_send_close(fd, HTTP_WS_REFUSAL_CODE_OFFSET + refusal.status, refusal.message)
-            let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+            let _ = ws_send_close(mut conn, HTTP_WS_REFUSAL_CODE_OFFSET + refusal.status, refusal.message)
             if move store_opt is .Some(st) { st.release() }
             return
         },
@@ -630,16 +604,14 @@ priv fn serve_ws_connection(
         session.close()
         session.release()
         HttpRequestContext.close(options.route_id, context_id)
-        let _ = ws_send_close(fd, HTTP_WS_CLOSE_NORMAL, "")
-        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = ws_send_close(mut conn, HTTP_WS_CLOSE_NORMAL, "")
         return
     }
 
-    if !ws_send_text(fd, WS_ACK) {
+    if !ws_send_text(mut conn, WS_ACK) {
         session.close()
         session.release()
         HttpRequestContext.close(options.route_id, context_id)
-        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
         return
     }
     last_sent_ns = std.sys.Clock.now()
@@ -677,7 +649,7 @@ priv fn serve_ws_connection(
                             batch = batch + 1u64
                             match item {
                                 .Value { occurrence } => {
-                                    if !ws_send_text(fd, ws_next_frame(sub.id, occurrence)) {
+                                    if !ws_send_text(mut conn, ws_next_frame(sub.id, occurrence)) {
                                         write_broken = true
                                         ended = true
                                         break
@@ -685,13 +657,13 @@ priv fn serve_ws_connection(
                                     last_sent_ns = std.sys.Clock.now()
                                 },
                                 .Done => {
-                                    let _ = ws_send_text(fd, ws_complete_frame(sub.id))
+                                    let _ = ws_send_text(mut conn, ws_complete_frame(sub.id))
                                     last_sent_ns = std.sys.Clock.now()
                                     ended = true
                                     break
                                 },
                                 .Error { failure } => {
-                                    let _ = ws_send_text(fd, ws_error_frame(sub.id, failure))
+                                    let _ = ws_send_text(mut conn, ws_error_frame(sub.id, failure))
                                     last_sent_ns = std.sys.Clock.now()
                                     ended = true
                                     break
@@ -714,33 +686,21 @@ priv fn serve_ws_connection(
         let step = reader.try_decode()
         match step {
             .NeedMore => {
-                let rd: Result<u64, std.sys.IoKind> = try {
-                    .Ok(std.sys.Net.recv_upto(fd, mut reader.buf, 16384u64)?)
-                } catch {
-                    std.sys.IoError { kind, .. } => .Err(kind),
-                }
-                match rd {
-                    .Ok(n) => {
-                        if n == 0u64 { break }
+                match conn.try_read(mut reader.buf, 16384u64) {
+                    .Data { .. } => {
                         did_work = true
                     },
-                    .Err(std.sys.IoKind.WouldBlock) => {
+                    .WouldBlock => {
                         if !did_work {
                             let now = std.sys.Clock.now()
                             if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
-                                if !ws_send_text(fd, HTTP_WS_PING) { break }
+                                if !ws_send_text(mut conn, HTTP_WS_PING) { break }
                                 last_sent_ns = now
                             }
-                            events.clear()
-                            let _ = try {
-                                let _ = std.sys.Poll.wait(mut poller, mut events, .Some(WS_POLL_SLICE_NS))?
-                                true
-                            } catch {
-                                std.sys.IoError { .. } => false,
-                            }
+                            conn.poll_wait(WS_POLL_SLICE_NS)
                         }
                     },
-                    .Err(_) => break,
+                    .Eof | .Error => break,
                 }
             },
             .TooBig => {
@@ -761,7 +721,7 @@ priv fn serve_ws_connection(
                 break
             },
             .PingControl { payload } => {
-                if !ws_send_pong_control(fd, payload.view_of()) { break }
+                if !ws_send_pong_control(mut conn, payload.view_of()) { break }
                 last_sent_ns = std.sys.Clock.now()
             },
             .PongControl => {},
@@ -774,7 +734,7 @@ priv fn serve_ws_connection(
                 }
                 match msg {
                     .Ping => {
-                        if !ws_send_text(fd, HTTP_WS_PONG) { break }
+                        if !ws_send_text(mut conn, HTTP_WS_PONG) { break }
                         last_sent_ns = std.sys.Clock.now()
                     },
                     .Pong => {},
@@ -826,7 +786,7 @@ priv fn serve_ws_connection(
                             }
                         }
                         if pre_err is .Some(cf) {
-                            if !ws_send_text(fd, ws_error_frame(id, cf)) { break }
+                            if !ws_send_text(mut conn, ws_error_frame(id, cf)) { break }
                             last_sent_ns = std.sys.Clock.now()
                             continue
                         }
@@ -845,7 +805,7 @@ priv fn serve_ws_connection(
                         }) {
                             .Err(cf) => {
                                 sub_cancel.release()
-                                if !ws_send_text(fd, ws_error_frame(id, cf)) { break }
+                                if !ws_send_text(mut conn, ws_error_frame(id, cf)) { break }
                                 last_sent_ns = std.sys.Clock.now()
                             },
                             .Ok(opened) => {
@@ -857,7 +817,7 @@ priv fn serve_ws_connection(
                                         .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
                                     }
                                 }
-                                if !ws_send_text(fd, ws_subscribed_frame(id)) {
+                                if !ws_send_text(mut conn, ws_subscribed_frame(id)) {
                                     sub_cancel.cancel()
                                     occ.cancel()
                                     sub_cancel.release()
@@ -883,7 +843,7 @@ priv fn serve_ws_connection(
     session.close()
     if graceful_stop {
         std.Vec.drain_with<ActiveWsSub>(move active) { move sub =>
-            let _ = ws_send_text(fd, ws_complete_frame(sub.id))
+            let _ = ws_send_text(mut conn, ws_complete_frame(sub.id))
             drop_active_ws_sub(move sub)
         }
     } else {
@@ -892,9 +852,8 @@ priv fn serve_ws_connection(
         }
     }
     if send_end_close {
-        let _ = ws_send_close(fd, end_code, end_reason)
+        let _ = ws_send_close(mut conn, end_code, end_reason)
     }
     session.release()
     HttpRequestContext.close(options.route_id, context_id)
-    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
 }

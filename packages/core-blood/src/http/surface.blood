@@ -21,6 +21,8 @@ pub struct HttpSurfaceOptions {
     pub buffer_limit: u64 = DEFAULT_BUFFER_LIMIT,
     pub attachments_enabled: bool = false,
     pub attachment_max_bytes: u64 = ATTACHMENT_MAX_BYTES_DEFAULT,
+    pub capnp_bindings: Option<CapnpBindings> = .None,
+    pub capnp_limits: acidcat.capnp.Limits = acidcat.capnp.Limits.default(),
 }
 
 pub linear enum HttpRoute {
@@ -108,11 +110,15 @@ pub enum HttpListen {
     Unix { path: str },
 }
 
-priv linear struct HttpRouteTable {
-    routes: Vec<HttpRoute>,
+pub linear struct HttpRouteTable {
+    pub routes: Vec<HttpRoute>,
 }
 
-priv fn HttpRouteTable.share(t: HttpRouteTable) -> HttpRouteTable {
+pub fn HttpRouteTable.from_routes(move routes: Vec<HttpRoute>) -> HttpRouteTable {
+    HttpRouteTable { routes: sort_routes_desc(move routes) }
+}
+
+pub fn HttpRouteTable.share(t: HttpRouteTable) -> HttpRouteTable {
     let out = Vec.new_linear<HttpRoute>()
     for i in 0..t.routes.len() {
         out.push_linear(t.routes[i].share())
@@ -120,7 +126,7 @@ priv fn HttpRouteTable.share(t: HttpRouteTable) -> HttpRouteTable {
     HttpRouteTable { routes: out }
 }
 
-priv fn HttpRouteTable.release(move t: HttpRouteTable) {
+pub fn HttpRouteTable.release(move t: HttpRouteTable) {
     let HttpRouteTable { routes } = move t
     std.Vec.drain_with<HttpRoute>(move routes) { move r => r.release() }
 }
@@ -452,13 +458,14 @@ priv fn run_conn_worker(
         }
         let .Some(job) = move job_opt else { break }
         let ConnJob { fd } = move job
-        handle_http_connection(fd, routes, server_closing, sub_ch, pump_ch)
-        std.sys.Net.close_quiet(move fd)
+        let conn = ConnStream.plain(move fd)
+        handle_http_connection(mut conn, routes, server_closing, sub_ch, pump_ch)
+        conn.close()
     }
 }
 
-priv fn handle_http_connection(
-    fd: std.os.Fd,
+pub fn handle_http_connection(
+    mut conn: ConnStream,
     routes: HttpRouteTable,
     server_closing: CancelToken,
     sub_ch: std.sync.Channel<ServerWorkJob>,
@@ -467,11 +474,11 @@ priv fn handle_http_connection(
     let read_buf = std.bytes.Bytes.with_capacity(4096u64)
     loop {
         if server_closing.is_cancelled() { return }
-        let (head, keep_alive) = match read_http_request_head(fd, mut read_buf, server_closing) {
+        let (head, keep_alive) = match read_http_request_head(mut conn, mut read_buf, server_closing) {
             .Head { head, keep_alive } => (head, keep_alive),
             .Eof => return,
             .BadRequest => {
-                let _ = write_http_response(fd, WriteResponseOptions {
+                let _ = write_http_response(mut conn, WriteResponseOptions {
                     status: 400u16,
                     headers: [HttpHeader.new("Cache-Control", "no-store")],
                     keep_alive: false,
@@ -479,7 +486,7 @@ priv fn handle_http_connection(
                 return
             },
             .TooLarge => {
-                let _ = write_http_response(fd, WriteResponseOptions {
+                let _ = write_http_response(mut conn, WriteResponseOptions {
                     status: 413u16,
                     headers: [HttpHeader.new("Cache-Control", "no-store")],
                     keep_alive: false,
@@ -496,7 +503,7 @@ priv fn handle_http_connection(
             }
         }
         let .Some(idx) = matched_idx else {
-            let _ = write_http_response(fd, WriteResponseOptions {
+            let _ = write_http_response(mut conn, WriteResponseOptions {
                 status: 404u16,
                 headers: [],
                 keep_alive: false,
@@ -507,11 +514,11 @@ priv fn handle_http_connection(
         let continue_conn = match routes.routes[idx].share() {
             .Surface { prefix, app, options, store } => {
                 let _ = prefix
-                handle_surface_request(fd, mut read_buf, head, keep_alive, app, options, move store, server_closing, sub_ch)
+                handle_surface_request(mut conn, mut read_buf, head, keep_alive, app, options, move store, server_closing, sub_ch)
             },
             .Mcp { prefix, surface } => {
                 let _ = prefix
-                handle_mcp_http_request(fd, mut read_buf, head, keep_alive, move surface, server_closing, sub_ch, pump_ch)
+                handle_mcp_http_request(mut conn, mut read_buf, head, keep_alive, move surface, server_closing, sub_ch, pump_ch)
             },
         }
         if !continue_conn {
@@ -521,7 +528,7 @@ priv fn handle_http_connection(
 }
 
 priv fn write_rejected_response(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     rej: HttpRejection,
     mut resp_headers: Vec<HttpHeader>,
     allow_header: str,
@@ -530,7 +537,7 @@ priv fn write_rejected_response(
     if rej == HttpRejection.Method {
         headers_set(mut resp_headers, "Allow", allow_header)
     }
-    let _ = write_http_response(fd, WriteResponseOptions {
+    let _ = write_http_response(mut conn, WriteResponseOptions {
         status: rej.status(),
         headers: resp_headers.clone(),
         keep_alive: false,
@@ -539,7 +546,7 @@ priv fn write_rejected_response(
 }
 
 priv fn write_json_response(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     status: u16,
     mut resp_headers: Vec<HttpHeader>,
     value: std.json.Value,
@@ -548,15 +555,36 @@ priv fn write_json_response(
     headers_set(mut resp_headers, "Content-Type", "application/json")
     let raw = json_encode_compact(value)
     let bytes = std.bytes.of_str(raw)
-    write_http_response(fd, WriteResponseOptions {
+    write_http_response(mut conn, WriteResponseOptions {
         status,
         headers: resp_headers.clone(),
         keep_alive,
     }, bytes.view_of()) && keep_alive
 }
 
+priv fn write_binary_response(
+    mut conn: ConnStream,
+    status: u16,
+    mut resp_headers: Vec<HttpHeader>,
+    body: [u8],
+    keep_alive: bool,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    headers_set(mut resp_headers, "Content-Type", HTTP_CAPNP_MEDIA_TYPE)
+    write_http_response(mut conn, WriteResponseOptions {
+        status,
+        headers: resp_headers.clone(),
+        keep_alive,
+    }, body) && keep_alive
+}
+
+@derive(Copy)
+priv struct HttpCapnpNegotiation {
+    req_is_capnp: bool,
+    resp_is_capnp: bool,
+}
+
 priv fn write_call_failure_response(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     mut resp_headers: Vec<HttpHeader>,
     cf: CallFailure,
     route_id: u64,
@@ -571,7 +599,29 @@ priv fn write_call_failure_response(
     }
     headers_set(mut resp_headers, "Content-Type", "application/json")
     decorate_response_headers(mut resp_headers, route_id, req, status, context_id, options.allowed_origins, options.cors)
-    write_json_response(fd, status, mut resp_headers, cf.to_json(), keep_alive)
+    write_json_response(mut conn, status, mut resp_headers, cf.to_json(), keep_alive)
+}
+
+priv fn write_capnp_call_failure_response(
+    mut conn: ConnStream,
+    mut resp_headers: Vec<HttpHeader>,
+    cf: CallFailure,
+    route_id: u64,
+    req: HttpRequestHead,
+    context_id: u64,
+    options: HttpSurfaceOptions,
+    keep_alive: bool,
+) -> bool needs { HttpRequestContext, std.sys.Net, std.sys.Poll } {
+    let status = cf.kind.http_status()
+    if cf.effective_retry_after() is .Some(sec) {
+        headers_set(mut resp_headers, "Retry-After", u64_to_str(sec))
+    }
+    headers_set(mut resp_headers, "Content-Type", HTTP_CAPNP_MEDIA_TYPE)
+    decorate_response_headers(mut resp_headers, route_id, req, status, context_id, options.allowed_origins, options.cors)
+    match encode_http_capnp_call_failure(cf) {
+        .Ok(bytes) => write_binary_response(mut conn, status, mut resp_headers, bytes.view_of(), keep_alive),
+        .Err(_) => write_binary_response(mut conn, status, mut resp_headers, [], keep_alive),
+    }
 }
 
 priv struct AttachmentRoute {
@@ -598,7 +648,7 @@ priv fn match_attachment_route(path: str) -> AttachmentRoute {
 }
 
 priv fn handle_surface_request(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     mut read_buf: std.bytes.Bytes,
     req: HttpRequestHead,
     keep_alive: bool,
@@ -619,7 +669,7 @@ priv fn handle_surface_request(
         if rej != HttpRejection.None {
             let empty_h: Vec<HttpHeader> = []
             if move store_opt is .Some(s) { s.release() }
-            return write_rejected_response(fd, rej, mut empty_h, HTTP_CORS_ALLOW_METHODS)
+            return write_rejected_response(mut conn, rej, mut empty_h, HTTP_CORS_ALLOW_METHODS)
         }
         let path_opt = strip_base_path(req.raw_path, options.base)
         let is_events = match path_opt {
@@ -628,7 +678,7 @@ priv fn handle_surface_request(
         }
         if !is_events {
             if move store_opt is .Some(s) { s.release() }
-            let _ = write_http_response(fd, WriteResponseOptions {
+            let _ = write_http_response(mut conn, WriteResponseOptions {
                 status: 404u16,
                 headers: [],
                 keep_alive: false,
@@ -636,7 +686,7 @@ priv fn handle_surface_request(
             return false
         }
         let init_buf = std.mem.replace<std.bytes.Bytes>(mut read_buf, std.bytes.Bytes.new())
-        handle_ws_upgrade_and_serve(fd, init_buf, req, app, options, move store_opt, server_closing, sub_ch)
+        handle_ws_upgrade_and_serve(mut conn, init_buf, req, app, options, move store_opt, server_closing, sub_ch)
         return false
     }
 
@@ -661,7 +711,7 @@ priv fn handle_surface_request(
     )
     if pre.handled {
         if move store_opt is .Some(s) { s.release() }
-        return write_http_response(fd, WriteResponseOptions {
+        return write_http_response(mut conn, WriteResponseOptions {
             status: pre.status,
             headers: pre.headers,
             keep_alive,
@@ -675,7 +725,7 @@ priv fn handle_surface_request(
         .Some(p) => p,
         .None => {
             if move store_opt is .Some(s) { s.release() }
-            let _ = write_http_response(fd, WriteResponseOptions {
+            let _ = write_http_response(mut conn, WriteResponseOptions {
                 status: 404u16,
                 headers: resp_headers.clone(),
                 keep_alive: false,
@@ -688,7 +738,7 @@ priv fn handle_surface_request(
         let att_route = match_attachment_route(path)
         if att_route.matched {
             if move store_opt is .Some(store) {
-                let res = handle_attachment_request(fd, mut read_buf, req, keep_alive, att_route, options, store, mut resp_headers, server_closing)
+                let res = handle_attachment_request(mut conn, mut read_buf, req, keep_alive, att_route, options, store, mut resp_headers, server_closing)
                 store.release()
                 return res
             }
@@ -697,63 +747,104 @@ priv fn handle_surface_request(
     }
 
     let is_cap_post = req.method == "POST" && path.starts_with("/capabilities/")
+    let allow_capnp = if is_cap_post {
+        match options.capnp_bindings {
+            .Some(bindings) => {
+                let encoded = path[14..path.len()].clone()
+                match percent_decode(encoded) {
+                    .Some(cid) => bindings.has_capability(cid) || !app.has_target_capability(options.target, cid),
+                    .None => false,
+                }
+            },
+            .None => false,
+        }
+    } else {
+        false
+    }
+    let allowed_media_types: Vec<str> = if allow_capnp {
+        ["application/json", HTTP_CAPNP_MEDIA_TYPE]
+    } else {
+        ["application/json"]
+    }
+    let req_is_capnp = allow_capnp && parse_media_type(headers_get(req.headers, "Content-Type") ?? "") == HTTP_CAPNP_MEDIA_TYPE
+    let effective_max_bytes = if req_is_capnp && options.capnp_limits.max_message_bytes > 0u64 {
+        if options.maximum_bytes == 0u64 || options.capnp_limits.max_message_bytes < options.maximum_bytes {
+            options.capnp_limits.max_message_bytes
+        } else {
+            options.maximum_bytes
+        }
+    } else {
+        options.maximum_bytes
+    }
     let screen_rules = HttpScreenRules {
         methods: ["GET", "POST"],
         allowed_origins: options.allowed_origins.clone(),
-        maximum_bytes: 0u64,
+        maximum_bytes: effective_max_bytes,
     }
-    let rej = screen_request_head(req.method, req.headers, screen_rules, ["application/json"])
+    let rej = screen_request_head(req.method, req.headers, screen_rules, allowed_media_types)
     if rej != HttpRejection.None {
         if move store_opt is .Some(s) { s.release() }
-        return write_rejected_response(fd, rej, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+        return write_rejected_response(mut conn, rej, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
     }
 
-    if is_cap_post {
+    let resp_is_capnp = if is_cap_post {
         let accept_hdr = headers_get(req.headers, "Accept") ?? ""
-        if negotiate_http_capability_accept(accept_hdr, false) is .None {
-            if move store_opt is .Some(s) { s.release() }
-            headers_set(mut resp_headers, "Cache-Control", "no-store")
-            let _ = write_http_response(fd, WriteResponseOptions {
-                status: 406u16,
-                headers: resp_headers.clone(),
-                keep_alive: false,
-            }, [])
-            return false
+        match negotiate_http_capability_accept(accept_hdr, allow_capnp) {
+            .None => {
+                if move store_opt is .Some(s) { s.release() }
+                headers_set(mut resp_headers, "Cache-Control", "no-store")
+                let _ = write_http_response(mut conn, WriteResponseOptions {
+                    status: 406u16,
+                    headers: resp_headers.clone(),
+                    keep_alive: false,
+                }, [])
+                return false
+            },
+            .Some(chosen) => chosen == "capnp",
         }
+    } else {
+        false
     }
 
     let body_text = ""
+    let body_raw: Vec<u8> = []
     if req.method != "GET" && req.method != "HEAD" {
-        match read_http_request_body(fd, mut read_buf, req.headers, options.maximum_bytes, server_closing) {
+        match read_http_request_body(mut conn, mut read_buf, req.headers, effective_max_bytes, server_closing) {
             .Body { bytes } => {
-                let decoded_opt: Option<str> = try {
-                    .Some(std.text.from_utf8_slice(bytes.view_of())?)
-                } catch {
-                    std.Malformed { .. } => .None,
+                if req_is_capnp {
+                    body_raw = bytes
+                } else {
+                    let decoded_opt: Option<str> = try {
+                        .Some(std.text.from_utf8_slice(bytes.view_of())?)
+                    } catch {
+                        std.Malformed { .. } => .None,
+                    }
+                    let .Some(s) = decoded_opt else {
+                        if move store_opt is .Some(st) { st.release() }
+                        return write_rejected_response(mut conn, HttpRejection.NotUtf8, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+                    }
+                    body_text = s
                 }
-                let .Some(s) = decoded_opt else {
-                    if move store_opt is .Some(st) { st.release() }
-                    return write_rejected_response(fd, HttpRejection.NotUtf8, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
-                }
-                body_text = s
             },
             .TooLarge => {
                 if move store_opt is .Some(st) { st.release() }
-                return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+                return write_rejected_response(mut conn, HttpRejection.TooLarge, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
             },
             .BadRequest | .Error => {
                 if move store_opt is .Some(st) { st.release() }
-                return write_rejected_response(fd, HttpRejection.NotUtf8, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+                return write_rejected_response(mut conn, HttpRejection.NotUtf8, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
             },
         }
     }
+
+    let capnp_neg = HttpCapnpNegotiation { req_is_capnp, resp_is_capnp }
 
     let (backend_id, context_id, attachment_owner) = match HttpRequestContext.open(options.route_id, req) {
         .Refused { refusal } => {
             if move store_opt is .Some(st) { st.release() }
             apply_refusal_headers(mut resp_headers, refusal)
             let body_val = json_object([("message", json_str(refusal.message))])
-            let _ = write_json_response(fd, refusal.status, mut resp_headers, body_val, false)
+            let _ = write_json_response(mut conn, refusal.status, mut resp_headers, body_val, false)
             return false
         },
         .Allowed { backend_id, context_id, attachment_owner } => {
@@ -781,7 +872,7 @@ priv fn handle_surface_request(
         .None => Session.open(app, options.target, sess_opts),
     }
 
-    let keep = dispatch_session_request(fd, req, path, body_text, keep_alive, session, context_id, options, mut resp_headers, server_closing, sub_ch)
+    let keep = dispatch_session_request(mut conn, req, path, body_text, body_raw, capnp_neg, keep_alive, session, context_id, options, mut resp_headers, server_closing, sub_ch)
     session.close()
     session.release()
     HttpRequestContext.close(options.route_id, context_id)
@@ -789,7 +880,7 @@ priv fn handle_surface_request(
 }
 
 priv fn handle_attachment_request(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     mut read_buf: std.bytes.Bytes,
     req: HttpRequestHead,
     keep_alive: bool,
@@ -802,13 +893,13 @@ priv fn handle_attachment_request(
     let allowed_methods: Vec<str> = if route.is_upload { ["POST"] } else { ["GET", "HEAD", "DELETE"] }
     let allow_hdr = if route.is_upload { "POST" } else { "GET, HEAD, DELETE" }
     if !allowed_methods.contains(req.method) {
-        return write_rejected_response(fd, HttpRejection.Method, mut resp_headers, allow_hdr)
+        return write_rejected_response(mut conn, HttpRejection.Method, mut resp_headers, allow_hdr)
     }
     let origins = headers_get_all(req.headers, "Origin")
     if origins.len() > 0u64 {
         let origin = match origins.get_view(0u64) { .Some(v) => v.to_owned(), .None => "" }
         if origins.len() != 1u64 || !options.allowed_origins.contains(origin) {
-            return write_rejected_response(fd, HttpRejection.Origin, mut resp_headers, allow_hdr)
+            return write_rejected_response(mut conn, HttpRejection.Origin, mut resp_headers, allow_hdr)
         }
     }
 
@@ -828,18 +919,18 @@ priv fn handle_attachment_request(
                 }
                 match parsed {
                     .Some(n) => if n > max_bytes {
-                        return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, allow_hdr)
+                        return write_rejected_response(mut conn, HttpRejection.TooLarge, mut resp_headers, allow_hdr)
                     },
-                    .None => return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, allow_hdr),
+                    .None => return write_rejected_response(mut conn, HttpRejection.TooLarge, mut resp_headers, allow_hdr),
                 }
             }
         }
-        match read_http_request_body(fd, mut read_buf, req.headers, max_bytes, server_closing) {
+        match read_http_request_body(mut conn, mut read_buf, req.headers, max_bytes, server_closing) {
             .Body { bytes } => body_bytes = bytes,
-            .TooLarge => return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, allow_hdr),
+            .TooLarge => return write_rejected_response(mut conn, HttpRejection.TooLarge, mut resp_headers, allow_hdr),
             .BadRequest | .Error => {
                 headers_set(mut resp_headers, "Cache-Control", "no-store")
-                let _ = write_http_response(fd, WriteResponseOptions {
+                let _ = write_http_response(mut conn, WriteResponseOptions {
                     status: 400u16,
                     headers: resp_headers.clone(),
                     keep_alive: false,
@@ -853,7 +944,7 @@ priv fn handle_attachment_request(
         .Refused { refusal } => {
             apply_refusal_headers(mut resp_headers, refusal)
             let body_val = json_object([("message", json_str(refusal.message))])
-            let _ = write_json_response(fd, refusal.status, mut resp_headers, body_val, false)
+            let _ = write_json_response(mut conn, refusal.status, mut resp_headers, body_val, false)
             return false
         },
         .Allowed { context_id, attachment_owner, .. } => {
@@ -872,7 +963,7 @@ priv fn handle_attachment_request(
             let cf = CallFailure.new(CallFailureKind.InvalidInput, "${ATTACHMENT_SHA256_HEADER} must be 64 hexadecimal digits.")
             headers_set(mut resp_headers, "Content-Type", "application/json")
             decorate_response_headers(mut resp_headers, options.route_id, req, 400u16, context_id, options.allowed_origins, options.cors)
-            write_json_response(fd, 400u16, mut resp_headers, cf.to_json(), keep_alive)
+            write_json_response(mut conn, 400u16, mut resp_headers, cf.to_json(), keep_alive)
         } else {
             let raw_name = headers_get(req.headers, ATTACHMENT_NAME_HEADER) ?? ""
             let effective_name = if raw_name.len() > 0u64 {
@@ -894,24 +985,24 @@ priv fn handle_attachment_request(
                     headers_set(mut resp_headers, "Cache-Control", "no-store")
                     headers_set(mut resp_headers, "Content-Type", "application/json")
                     decorate_response_headers(mut resp_headers, options.route_id, req, 201u16, context_id, options.allowed_origins, options.cors)
-                    write_json_response(fd, 201u16, mut resp_headers, attachment_meta_to_json(meta), keep_alive)
+                    write_json_response(mut conn, 201u16, mut resp_headers, attachment_meta_to_json(meta), keep_alive)
                 },
                 .Err(err) => {
                     headers_set(mut resp_headers, "Cache-Control", "no-store")
                     if err.kind == AttachmentErrorKind.TooLarge {
                         decorate_response_headers(mut resp_headers, options.route_id, req, 413u16, context_id, options.allowed_origins, options.cors)
-                        let _ = write_http_response(fd, WriteResponseOptions { status: 413u16, headers: resp_headers.clone(), keep_alive: false }, [])
+                        let _ = write_http_response(mut conn, WriteResponseOptions { status: 413u16, headers: resp_headers.clone(), keep_alive: false }, [])
                         false
                     } else if err.kind == AttachmentErrorKind.Sha256Mismatch {
                         let cf = CallFailure.new(CallFailureKind.InvalidInput, err.message)
                         headers_set(mut resp_headers, "Content-Type", "application/json")
                         decorate_response_headers(mut resp_headers, options.route_id, req, 400u16, context_id, options.allowed_origins, options.cors)
-                        write_json_response(fd, 400u16, mut resp_headers, cf.to_json(), keep_alive)
+                        write_json_response(mut conn, 400u16, mut resp_headers, cf.to_json(), keep_alive)
                     } else {
                         let cf = CallFailure.new(CallFailureKind.Internal, "Failed to store attachment.")
                         headers_set(mut resp_headers, "Content-Type", "application/json")
                         decorate_response_headers(mut resp_headers, options.route_id, req, 500u16, context_id, options.allowed_origins, options.cors)
-                        write_json_response(fd, 500u16, mut resp_headers, cf.to_json(), keep_alive)
+                        write_json_response(mut conn, 500u16, mut resp_headers, cf.to_json(), keep_alive)
                     }
                 },
             }
@@ -922,25 +1013,25 @@ priv fn handle_attachment_request(
         }
         headers_set(mut resp_headers, "Cache-Control", "no-store")
         decorate_response_headers(mut resp_headers, options.route_id, req, 204u16, context_id, options.allowed_origins, options.cors)
-        write_http_response(fd, WriteResponseOptions { status: 204u16, headers: resp_headers.clone(), keep_alive }, []) && keep_alive
+        write_http_response(mut conn, WriteResponseOptions { status: 204u16, headers: resp_headers.clone(), keep_alive }, []) && keep_alive
     } else if req.method == "HEAD" {
         if !route.has_handle {
             headers_set(mut resp_headers, "Cache-Control", "no-store")
             headers_set(mut resp_headers, "Content-Type", "application/json")
             decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
-            write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
+            write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
         } else {
             match store.head(route.handle, owner) {
                 .None => {
                     headers_set(mut resp_headers, "Cache-Control", "no-store")
                     headers_set(mut resp_headers, "Content-Type", "application/json")
                     decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
-                    write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
+                    write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
                 },
                 .Some(meta) => {
                     set_attachment_response_headers(mut resp_headers, meta)
                     decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-                    write_http_response(fd, WriteResponseOptions { status: 200u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
+                    write_http_response(mut conn, WriteResponseOptions { status: 200u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
                 },
             }
         }
@@ -950,7 +1041,7 @@ priv fn handle_attachment_request(
             let cf = CallFailure.new(CallFailureKind.UnknownCapability, "Attachment not found.")
             headers_set(mut resp_headers, "Content-Type", "application/json")
             decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
-            write_json_response(fd, 404u16, mut resp_headers, cf.to_json(), keep_alive)
+            write_json_response(mut conn, 404u16, mut resp_headers, cf.to_json(), keep_alive)
         } else {
             match store.get(route.handle, owner) {
                 .None => {
@@ -958,12 +1049,12 @@ priv fn handle_attachment_request(
                     let cf = CallFailure.new(CallFailureKind.UnknownCapability, "Attachment not found.")
                     headers_set(mut resp_headers, "Content-Type", "application/json")
                     decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
-                    write_json_response(fd, 404u16, mut resp_headers, cf.to_json(), keep_alive)
+                    write_json_response(mut conn, 404u16, mut resp_headers, cf.to_json(), keep_alive)
                 },
                 .Some(att) => {
                     set_attachment_response_headers(mut resp_headers, att.meta)
                     decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-                    write_http_response(fd, WriteResponseOptions { status: 200u16, headers: resp_headers.clone(), keep_alive }, att.data.view_of()) && keep_alive
+                    write_http_response(mut conn, WriteResponseOptions { status: 200u16, headers: resp_headers.clone(), keep_alive }, att.data.view_of()) && keep_alive
                 },
             }
         }
@@ -1035,10 +1126,12 @@ priv fn before_body_decode_failure(session: Session, is_event: bool, id: str) ->
 }
 
 priv fn dispatch_session_request(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     req: HttpRequestHead,
     path: str,
     body_text: str,
+    body_raw: Vec<u8>,
+    capnp_neg: HttpCapnpNegotiation,
     keep_alive: bool,
     session: Session,
     context_id: u64,
@@ -1052,11 +1145,11 @@ priv fn dispatch_session_request(
     if req.method == "GET" {
         if path == "/capabilities" {
             let res = match session.capabilities(req_cancel) {
-                .Err(cf) => write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive),
+                .Err(cf) => write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive),
                 .Ok(listed) => {
                     headers_set(mut resp_headers, "Content-Type", "application/json")
                     decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-                    write_json_response(fd, 200u16, mut resp_headers, listed_capabilities_json(listed), keep_alive)
+                    write_json_response(mut conn, 200u16, mut resp_headers, listed_capabilities_json(listed), keep_alive)
                 },
             }
             req_cancel.release()
@@ -1064,7 +1157,7 @@ priv fn dispatch_session_request(
         }
 
         if path == HTTP_CAPABILITIES_STREAM_PATH {
-            stream_capabilities_sse(fd, req, session, context_id, options, mut resp_headers, server_closing, req_cancel)
+            stream_capabilities_sse(mut conn, req, session, context_id, options, mut resp_headers, server_closing, req_cancel)
             req_cancel.release()
             return false
         }
@@ -1076,11 +1169,11 @@ priv fn dispatch_session_request(
                 let encoded = path[prefix_len..(path.len() - suffix_len)].clone()
                 if percent_decode(encoded) is .Some(id) {
                     let res = match session.state_value(req_cancel, id) {
-                        .Err(cf) => write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive),
+                        .Err(cf) => write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive),
                         .Ok(val) => {
                             headers_set(mut resp_headers, "Content-Type", "application/json")
                             decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-                            write_json_response(fd, 200u16, mut resp_headers, val, keep_alive)
+                            write_json_response(mut conn, 200u16, mut resp_headers, val, keep_alive)
                         },
                     }
                     req_cancel.release()
@@ -1088,7 +1181,7 @@ priv fn dispatch_session_request(
                 }
             }
             req_cancel.release()
-            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            let _ = write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
             return false
         }
 
@@ -1100,7 +1193,7 @@ priv fn dispatch_session_request(
             }
             headers_set(mut resp_headers, "Content-Type", "application/json")
             decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-            let res = write_json_response(fd, 200u16, mut resp_headers, json_array(move items), keep_alive)
+            let res = write_json_response(mut conn, 200u16, mut resp_headers, json_array(move items), keep_alive)
             req_cancel.release()
             return res
         }
@@ -1109,17 +1202,17 @@ priv fn dispatch_session_request(
             if options.serve_catalog {
                 headers_set(mut resp_headers, "Content-Type", "application/json")
                 decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-                let res = write_json_response(fd, 200u16, mut resp_headers, session.catalog(), keep_alive)
+                let res = write_json_response(mut conn, 200u16, mut resp_headers, session.catalog(), keep_alive)
                 req_cancel.release()
                 return res
             }
             req_cancel.release()
-            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            let _ = write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
             return false
         }
 
         req_cancel.release()
-        let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+        let _ = write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
         return false
     }
 
@@ -1127,10 +1220,45 @@ priv fn dispatch_session_request(
         let encoded = path[14..path.len()].clone()
         let .Some(id) = percent_decode(encoded) else {
             req_cancel.release()
-            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            let _ = write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
             return false
         }
-        let input: std.json.Value = if body_text.len() == 0u64 {
+        let input: std.json.Value = if capnp_neg.req_is_capnp {
+            if before_body_decode_failure(session, false, id) is .Some(cf) {
+                let res = if capnp_neg.resp_is_capnp {
+                    write_capnp_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                } else {
+                    write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                }
+                req_cancel.release()
+                return res
+            }
+            match options.capnp_bindings {
+                .Some(bindings) => match bindings.decode_http_input(id, body_raw.view_of(), options.capnp_limits) {
+                    .Ok(v) => v,
+                    .Err(msg) => {
+                        let cf = CallFailure.new(CallFailureKind.InvalidInput, msg)
+                        let res = if capnp_neg.resp_is_capnp {
+                            write_capnp_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                        } else {
+                            write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                        }
+                        req_cancel.release()
+                        return res
+                    },
+                },
+                .None => {
+                    let cf = CallFailure.new(CallFailureKind.InvalidInput, "Cap'n Proto bindings are not configured.")
+                    let res = if capnp_neg.resp_is_capnp {
+                        write_capnp_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    } else {
+                        write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    }
+                    req_cancel.release()
+                    return res
+                },
+            }
+        } else if body_text.len() == 0u64 {
             json_object([])
         } else {
             match json_parse(body_text) {
@@ -1138,23 +1266,52 @@ priv fn dispatch_session_request(
                 .None => {
                     let cf = before_body_decode_failure(session, false, id)
                         ?? CallFailure.new(CallFailureKind.InvalidInput, "The request body is not JSON.")
-                    let res = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    let res = if capnp_neg.resp_is_capnp {
+                        write_capnp_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    } else {
+                        write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    }
                     req_cancel.release()
                     return res
                 },
             }
         }
-        let outcome = invoke_monitoring_disconnect(fd, session, req_cancel, id, input, sub_ch)
+        let outcome = invoke_monitoring_disconnect(mut conn, session, req_cancel, id, input, sub_ch)
         if req_cancel.is_cancelled() {
             req_cancel.release()
             return false
         }
         let res = match outcome {
-            .CallFailure { failure } => write_call_failure_response(fd, mut resp_headers, failure, options.route_id, req, context_id, options, keep_alive),
-            .Value { .. } | .Failure { .. } => {
+            .CallFailure { failure } => if capnp_neg.resp_is_capnp {
+                write_capnp_call_failure_response(mut conn, mut resp_headers, failure, options.route_id, req, context_id, options, keep_alive)
+            } else {
+                write_call_failure_response(mut conn, mut resp_headers, failure, options.route_id, req, context_id, options, keep_alive)
+            },
+            .Value { .. } | .Failure { .. } => if capnp_neg.resp_is_capnp {
+                match options.capnp_bindings {
+                    .Some(bindings) => match bindings.encode_http_outcome(id, outcome) {
+                        .Ok((bytes, negative)) => {
+                            if negative {
+                                headers_set(mut resp_headers, HTTP_VERDICT_HEADER, "negative")
+                            }
+                            headers_set(mut resp_headers, "Content-Type", HTTP_CAPNP_MEDIA_TYPE)
+                            decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+                            write_binary_response(mut conn, 200u16, mut resp_headers, bytes.view_of(), keep_alive)
+                        },
+                        .Err(msg) => {
+                            let cf = CallFailure.new(CallFailureKind.Internal, msg)
+                            write_capnp_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                        },
+                    },
+                    .None => {
+                        let cf = CallFailure.new(CallFailureKind.Internal, "Cap'n Proto bindings are not configured.")
+                        write_capnp_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    },
+                }
+            } else {
                 headers_set(mut resp_headers, "Content-Type", "application/json")
                 decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-                write_json_response(fd, 200u16, mut resp_headers, outcome.to_json(), keep_alive)
+                write_json_response(mut conn, 200u16, mut resp_headers, outcome.to_json(), keep_alive)
             },
         }
         req_cancel.release()
@@ -1165,7 +1322,7 @@ priv fn dispatch_session_request(
         let encoded = path[8..path.len()].clone()
         let .Some(id) = percent_decode(encoded) else {
             req_cancel.release()
-            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            let _ = write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
             return false
         }
         let input: std.json.Value = if body_text.len() == 0u64 {
@@ -1176,7 +1333,7 @@ priv fn dispatch_session_request(
                 .None => {
                     let cf = before_body_decode_failure(session, true, id)
                         ?? CallFailure.new(CallFailureKind.InvalidInput, "The request body is not JSON.")
-                    let res = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    let res = write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
                     req_cancel.release()
                     return res
                 },
@@ -1191,7 +1348,7 @@ priv fn dispatch_session_request(
 
         match session.subscribe(req_cancel, id, input, SubscribeOptions { cursor: cursor_opt, max_age_ms: max_age_opt }) {
             .Err(cf) => {
-                let res = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                let res = write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
                 req_cancel.release()
                 return res
             },
@@ -1204,7 +1361,7 @@ priv fn dispatch_session_request(
                         .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
                     }
                 }
-                stream_event_sse(fd, req, session, occ, context_id, options, mut resp_headers, server_closing, req_cancel)
+                stream_event_sse(mut conn, req, session, occ, context_id, options, mut resp_headers, server_closing, req_cancel)
                 req_cancel.release()
                 return false
             },
@@ -1212,12 +1369,12 @@ priv fn dispatch_session_request(
     }
 
     req_cancel.release()
-    let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+    let _ = write_http_response(mut conn, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
     false
 }
 
 pub fn invoke_monitoring_disconnect(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     session: Session,
     req_cancel: CancelToken,
     id: str,
@@ -1256,7 +1413,7 @@ pub fn invoke_monitoring_disconnect(
             final_out = .Some(out)
             break
         }
-        if !req_cancel.is_cancelled() && socket_is_disconnected(fd) {
+        if !req_cancel.is_cancelled() && conn.is_disconnected() {
             req_cancel.cancel()
         }
         let _ = done_wake.wait_timeout(SSE_POLL_SLICE_NS)
@@ -1289,7 +1446,7 @@ priv fn parse_max_age_query(raw_query: str) -> Option<f64> {
 }
 
 priv fn stream_event_sse(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     req: HttpRequestHead,
     session: Session,
     move occ: Occurrences,
@@ -1302,7 +1459,7 @@ priv fn stream_event_sse(
     headers_set(mut resp_headers, "Content-Type", SSE_MEDIA_TYPE)
     headers_set(mut resp_headers, "Cache-Control", "no-store")
     decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-    if !write_sse_response_head(fd, resp_headers) {
+    if !write_sse_response_head(mut conn, resp_headers) {
         occ.cancel()
         occ.release()
         return
@@ -1327,29 +1484,29 @@ priv fn stream_event_sse(
                     .Value { occurrence } => {
                         let cid = occurrence.cursor ?? ""
                         let msg = sse_message("next", cid, json_encode_compact(occurrence.to_json()))
-                        if !write_http_chunk_str(fd, msg) { break }
+                        if !write_http_chunk_str(mut conn, msg) { break }
                         last_sent_ns = std.sys.Clock.now()
                     },
                     .Done => {
-                        let _ = write_http_chunk_str(fd, sse_message("complete", "", ""))
-                        let _ = write_http_chunk_eof(fd)
+                        let _ = write_http_chunk_str(mut conn, sse_message("complete", "", ""))
+                        let _ = write_http_chunk_eof(mut conn)
                         break
                     },
                     .Error { failure } => {
-                        let _ = write_http_chunk_str(fd, sse_message("error", "", json_encode_compact(failure.to_json())))
-                        let _ = write_http_chunk_eof(fd)
+                        let _ = write_http_chunk_str(mut conn, sse_message("error", "", json_encode_compact(failure.to_json())))
+                        let _ = write_http_chunk_eof(mut conn)
                         break
                     },
                 }
             },
             .TimedOut => {
-                if socket_is_disconnected(fd) {
+                if conn.is_disconnected() {
                     req_cancel.cancel()
                     break
                 }
                 let now = std.sys.Clock.now()
                 if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
-                    if !write_http_chunk_str(fd, SSE_KEEPALIVE) { break }
+                    if !write_http_chunk_str(mut conn, SSE_KEEPALIVE) { break }
                     last_sent_ns = now
                 }
             },
@@ -1361,7 +1518,7 @@ priv fn stream_event_sse(
 }
 
 priv fn stream_capabilities_sse(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     req: HttpRequestHead,
     session: Session,
     context_id: u64,
@@ -1372,7 +1529,7 @@ priv fn stream_capabilities_sse(
 ) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let initial_listed = match session.capabilities(req_cancel) {
         .Err(cf) => {
-            let _ = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, false)
+            let _ = write_call_failure_response(mut conn, mut resp_headers, cf, options.route_id, req, context_id, options, false)
             return
         },
         .Ok(list) => list,
@@ -1382,7 +1539,7 @@ priv fn stream_capabilities_sse(
     headers_set(mut resp_headers, "Content-Type", SSE_MEDIA_TYPE)
     headers_set(mut resp_headers, "Cache-Control", "no-store")
     decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
-    if !write_sse_response_head(fd, resp_headers) {
+    if !write_sse_response_head(mut conn, resp_headers) {
         watcher.release()
         return
     }
@@ -1391,7 +1548,7 @@ priv fn stream_capabilities_sse(
     let first_msg = sse_message("next", "", json_encode_compact(CapabilityUpdate.AvailabilityUpdate {
         capabilities: initial_listed,
     }.to_json()))
-    if !write_http_chunk_str(fd, first_msg) {
+    if !write_http_chunk_str(mut conn, first_msg) {
         watcher.release()
         return
     }
@@ -1402,7 +1559,7 @@ priv fn stream_capabilities_sse(
             id: pair.0.clone(),
             value: pair.1.clone(),
         }.to_json()))
-        if !write_http_chunk_str(fd, msg) {
+        if !write_http_chunk_str(mut conn, msg) {
             watcher.release()
             return
         }
@@ -1418,26 +1575,26 @@ priv fn stream_capabilities_sse(
     loop {
         if server_closing.is_cancelled() {
             session.close()
-            let _ = write_http_chunk_str(fd, sse_message("complete", "", ""))
-            let _ = write_http_chunk_eof(fd)
+            let _ = write_http_chunk_str(mut conn, sse_message("complete", "", ""))
+            let _ = write_http_chunk_eof(mut conn)
             break
         }
         match watcher.wait_timeout(req_cancel, SSE_POLL_SLICE_NS) {
             .Closed => {
                 if !req_cancel.is_cancelled() {
-                    let _ = write_http_chunk_str(fd, sse_message("complete", "", ""))
-                    let _ = write_http_chunk_eof(fd)
+                    let _ = write_http_chunk_str(mut conn, sse_message("complete", "", ""))
+                    let _ = write_http_chunk_eof(mut conn)
                 }
                 break
             },
             .TimedOut => {
-                if socket_is_disconnected(fd) {
+                if conn.is_disconnected() {
                     req_cancel.cancel()
                     break
                 }
                 let now = std.sys.Clock.now()
                 if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
-                    if !write_http_chunk_str(fd, SSE_KEEPALIVE) { break }
+                    if !write_http_chunk_str(mut conn, SSE_KEEPALIVE) { break }
                     last_sent_ns = now
                 }
             },
@@ -1450,7 +1607,7 @@ priv fn stream_capabilities_sse(
                             let msg = sse_message("next", "", json_encode_compact(CapabilityUpdate.AvailabilityUpdate {
                                 capabilities: listed,
                             }.to_json()))
-                            if !write_http_chunk_str(fd, msg) { break }
+                            if !write_http_chunk_str(mut conn, msg) { break }
                             last_sent_ns = std.sys.Clock.now()
                         }
                     }
@@ -1466,7 +1623,7 @@ priv fn stream_capabilities_sse(
                             id: pair.0.clone(),
                             value: pair.1.clone(),
                         }.to_json()))
-                        if !write_http_chunk_str(fd, msg) {
+                        if !write_http_chunk_str(mut conn, msg) {
                             break false
                         }
                         last_sent_ns = std.sys.Clock.now()

@@ -367,6 +367,44 @@ pub fn App.target_event_ids(a: App, target: str) -> Vec<str> {
     out
 }
 
+@derive(Copy)
+pub struct CapabilityMeta {
+    pub has_state: bool,
+    pub read_only: Option<bool>,
+    pub destructive: Option<bool>,
+    pub idempotent: Option<bool>,
+    pub finish_after_cancel: bool,
+}
+
+pub fn App.has_target_capability(a: App, target: str, id: str) -> bool {
+    match a.capabilities.get_view(id) {
+        .Some(c) => c.audience.contains(target),
+        .None => false,
+    }
+}
+
+pub fn App.capability_meta(a: App, id: str) -> Option<CapabilityMeta> {
+    let .Some(c) = a.capabilities.get_view(id) else { return .None }
+    let entry = c.entry_json.clone()
+    .Some(CapabilityMeta {
+        has_state: c.has_state_schema,
+        read_only: json_get_bool(entry, "readOnly"),
+        destructive: json_get_bool(entry, "destructive"),
+        idempotent: json_get_bool(entry, "idempotent"),
+        finish_after_cancel: c.finish_after_cancel,
+    })
+}
+
+pub fn App.can_drop_result(a: App, target: str, id: str, is_forwarded: bool) -> bool {
+    if is_forwarded {
+        return false
+    }
+    match a.capabilities.get_view(id) {
+        .Some(c) => c.audience.contains(target) && !c.finish_after_cancel,
+        .None => false,
+    }
+}
+
 pub struct SessionOptions {
     pub backend_id: u64 = 0u64,
     pub buffer_limit: u64 = DEFAULT_BUFFER_LIMIT,

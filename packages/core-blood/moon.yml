@@ -3,7 +3,7 @@ layer: "library"
 
 project:
   title: "acidcat.core"
-  description: "Serve AcidCat capabilities and events in Blood, through the programmatic and CLI surfaces."
+  description: "Serve AcidCat capabilities and events in Blood across the programmatic, CLI, HTTP, MCP, and Cap'n Proto surfaces."
 
 tasks:
   test:

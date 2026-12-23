@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import https from "node:https";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
+import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -304,8 +307,8 @@ interface FixtureServer {
   readonly stop: () => Promise<void>;
 }
 
-async function startFixtureServer(extraArgs: readonly string[] = []): Promise<FixtureServer> {
-  const child = spawn(fixtureBin, ["serve", ...extraArgs], {
+async function startFixtureCommand(cmd: string, extraArgs: readonly string[] = []): Promise<FixtureServer> {
+  const child = spawn(fixtureBin, [cmd, ...extraArgs], {
     cwd: REPO_ROOT,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -318,11 +321,11 @@ async function startFixtureServer(extraArgs: readonly string[] = []): Promise<Fi
     let buf = "";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      rejectUrl(new Error(`timed out waiting for fixture server URL\nstderr:\n${stderr}`));
+      rejectUrl(new Error(`timed out waiting for fixture ${cmd} address\nstderr:\n${stderr}`));
     }, INTERRUPT_DEADLINE_MS);
     child.once("exit", (code, sig) => {
       clearTimeout(timer);
-      rejectUrl(new Error(`fixture server exited (${String(code ?? sig)}) before printing URL\nstderr:\n${stderr}`));
+      rejectUrl(new Error(`fixture ${cmd} exited (${String(code ?? sig)}) before printing address\nstderr:\n${stderr}`));
     });
     child.stdout.on("data", (chunk: Buffer) => {
       buf += chunk.toString("utf8");
@@ -356,6 +359,84 @@ async function startFixtureServer(extraArgs: readonly string[] = []): Promise<Fi
   };
 
   return { url, stop };
+}
+
+async function startFixtureServer(extraArgs: readonly string[] = []): Promise<FixtureServer> {
+  return startFixtureCommand("serve", extraArgs);
+}
+
+function generateCapnpBindingsFile(dir: string): string {
+  const catalogPath = join(REPO_ROOT, "packages/cli/conformance/acidcatgen/fixture.acidcat.json");
+  const capnpPath = join(dir, "fixture.capnp");
+  const lockPath = join(dir, "fixture.capnp.lock.json");
+  const bindingsPath = join(dir, "fixture.bindings.json");
+  execFileSync(
+    "pnpm",
+    [
+      "exec",
+      "acid-cat",
+      "generate",
+      "capnp",
+      catalogPath,
+      "--target",
+      "api",
+      "--out",
+      capnpPath,
+      "--lock",
+      lockPath,
+      "--bindings",
+      bindingsPath,
+    ],
+    { cwd: REPO_ROOT, stdio: "pipe" },
+  );
+  return bindingsPath;
+}
+
+function httpsPostJson(
+  host: string,
+  port: number,
+  path: string,
+  caPem: string,
+  body: string,
+): Promise<{ readonly status: number; readonly body: string; readonly alpn: string }> {
+  return new Promise((resolveReq, rejectReq) => {
+    const req = https.request(
+      {
+        host,
+        port,
+        path,
+        method: "POST",
+        createConnection: () =>
+          tls.connect({
+            host,
+            port,
+            ca: caPem,
+            servername: "localhost",
+            minVersion: "TLSv1.3",
+            ALPNProtocols: ["http/1.1"],
+          }),
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body),
+          Connection: "close",
+        },
+      },
+      (res) => {
+        let data = "";
+        res.on("data", (chunk: Buffer) => {
+          data += chunk.toString("utf8");
+        });
+        res.on("end", () => {
+          const sock = res.socket;
+          const alpn = sock instanceof tls.TLSSocket && typeof sock.alpnProtocol === "string" ? sock.alpnProtocol : "";
+          resolveReq({ status: res.statusCode ?? 0, body: data, alpn });
+        });
+      },
+    );
+    req.on("error", rejectReq);
+    req.write(body);
+    req.end();
+  });
 }
 
 function generateTestCert(dir: string): { readonly certPath: string; readonly keyPath: string } {
@@ -654,5 +735,242 @@ describe("core-blood conformance", () => {
       ["--stop-server", `${fixtureBin} serve-stop`],
       3,
     );
+  });
+
+  test("Cap'n Proto surface passes acid-cat conform across plain, zstd, zstd-stream, unix, and WebSocket", async () => {
+    const unixDir = mkdtempSync(join(tempRoot, "capnp-unix-"));
+    const unixPath = join(unixDir, "acidcat.sock");
+    const cases: readonly {
+      readonly name: string;
+      readonly serverArgs: readonly string[];
+      readonly conformFlags: readonly string[];
+      readonly minimum: number;
+    }[] = [
+      {
+        name: "plain (gate)",
+        serverArgs: ["--buffer-limit", "4"],
+        conformFlags: ["--capnp-mode", "gate", "--capnp-token", "conform-token", "--capnp-buffer-limit", "4"],
+        minimum: 19,
+      },
+      {
+        name: "zstd (gate)",
+        serverArgs: ["--buffer-limit", "4", "--zstd"],
+        conformFlags: [
+          "--capnp-mode",
+          "gate",
+          "--capnp-token",
+          "conform-token",
+          "--capnp-buffer-limit",
+          "4",
+          "--capnp-compression",
+          "zstd",
+        ],
+        minimum: 21,
+      },
+      {
+        name: "zstd-stream (gate)",
+        serverArgs: ["--buffer-limit", "4", "--zstd-stream"],
+        conformFlags: [
+          "--capnp-mode",
+          "gate",
+          "--capnp-token",
+          "conform-token",
+          "--capnp-buffer-limit",
+          "4",
+          "--capnp-compression",
+          "zstd-stream",
+        ],
+        minimum: 21,
+      },
+      {
+        name: "unix (direct)",
+        serverArgs: ["--unix", unixPath, "--buffer-limit", "4"],
+        conformFlags: ["--capnp-mode", "direct", "--capnp-buffer-limit", "4"],
+        minimum: 17,
+      },
+      {
+        name: "websocket (direct)",
+        serverArgs: ["--ws", "--buffer-limit", "4"],
+        conformFlags: ["--capnp-mode", "direct", "--capnp-buffer-limit", "4"],
+        minimum: 17,
+      },
+    ];
+
+    for (const tc of cases) {
+      const server = await startFixtureCommand("serve-capnp", tc.serverArgs);
+      try {
+        const report = runJsonTool(
+          ["exec", "acid-cat", "conform"],
+          `conform --capnp ${tc.name}`,
+          ["--capnp", server.url, ...tc.conformFlags],
+          tc.minimum,
+        );
+        const checks = Array.isArray(report["checks"]) ? report["checks"] : [];
+        const hasLifecycle = checks.some(
+          (raw) => isRecord(raw) && raw["rule"] === "spec/invocation.md#sessions",
+        );
+        assert.equal(hasLifecycle, true, `Cap'n Proto lifecycle traces were not checked for ${tc.name}`);
+      } finally {
+        await server.stop();
+      }
+    }
+  });
+
+  test("Cap'n Proto Layer 2 typed bindings and HTTP binary application/capnp pass acid-cat conform", async () => {
+    const genDir = mkdtempSync(join(tempRoot, "capnp-bindings-"));
+    const bindingsPath = generateCapnpBindingsFile(genDir);
+
+    const capnpServer = await startFixtureCommand("serve-capnp", ["--bindings", bindingsPath]);
+    try {
+      const report = runJsonTool(
+        ["exec", "acid-cat", "conform"],
+        "conform --capnp --capnp-bindings",
+        [
+          "--capnp",
+          capnpServer.url,
+          "--capnp-mode",
+          "gate",
+          "--capnp-token",
+          "conform-token",
+          "--capnp-bindings",
+          bindingsPath,
+        ],
+        23,
+      );
+      const checks = Array.isArray(report["checks"]) ? report["checks"] : [];
+      const hasLifecycle = checks.some(
+        (raw) => isRecord(raw) && raw["rule"] === "spec/invocation.md#sessions",
+      );
+      assert.equal(hasLifecycle, true, "Cap'n Proto Layer 2 lifecycle traces were not checked");
+    } finally {
+      await capnpServer.stop();
+    }
+
+    const httpServer = await startFixtureServer(["--allowed-origin", ALLOWED_ORIGIN, "--capnp-bindings", bindingsPath]);
+    try {
+      runJsonTool(
+        ["exec", "acid-cat", "conform"],
+        "conform --http --capnp-bindings",
+        ["--http", `${httpServer.url}/api`, "--allowed-origin", ALLOWED_ORIGIN, "--capnp-bindings", bindingsPath],
+        24,
+      );
+    } finally {
+      await httpServer.stop();
+    }
+  });
+
+  test("single-port TLS 1.3 ALPN mux, TLS 1.3 Cap'n Proto, packed framing, and WebSocket close codes", async () => {
+    const genDir = mkdtempSync(join(tempRoot, "capnp-probe-bindings-"));
+    const bindingsPath = generateCapnpBindingsFile(genDir);
+
+    const packedServer = await startFixtureCommand("serve-capnp", ["--packed", "--bindings", bindingsPath]);
+    try {
+      execFileSync(
+        fixtureBin,
+        ["capnp-probe", "--addr", packedServer.url, "--packed", "--bindings", bindingsPath],
+        { cwd: REPO_ROOT, stdio: "pipe" },
+      );
+    } finally {
+      await packedServer.stop();
+    }
+
+    const certDir = mkdtempSync(join(tempRoot, "capnp-mux-tls-"));
+    const { certPath, keyPath } = generateTestCert(certDir);
+    const caPem = readFileSync(certPath, "utf8");
+    const tlsCapnpServer = await startFixtureCommand("serve-capnp", [
+      "--tls-cert",
+      certPath,
+      "--tls-key",
+      keyPath,
+      "--bindings",
+      bindingsPath,
+    ]);
+    try {
+      execFileSync(
+        fixtureBin,
+        ["capnp-probe", "--addr", tlsCapnpServer.url, "--tls-ca", certPath, "--bindings", bindingsPath],
+        { cwd: REPO_ROOT, stdio: "pipe" },
+      );
+    } finally {
+      await tlsCapnpServer.stop();
+    }
+
+    const muxServer = await startFixtureCommand("serve-capnp", [
+      "--mux-http",
+      "--tls-cert",
+      certPath,
+      "--tls-key",
+      keyPath,
+      "--bindings",
+      bindingsPath,
+    ]);
+    try {
+      const idx = muxServer.url.lastIndexOf(":");
+      assert.ok(idx > 0, `expected host:port from --mux-http, got ${muxServer.url}`);
+      const host = muxServer.url.slice(0, idx);
+      const port = Number(muxServer.url.slice(idx + 1));
+
+      const stalledHandshakeSocket = net.createConnection({ host, port });
+      await new Promise<void>((resolveConn, rejectConn) => {
+        stalledHandshakeSocket.once("connect", resolveConn);
+        stalledHandshakeSocket.once("error", rejectConn);
+      });
+
+      try {
+        const httpsRes = await httpsPostJson(
+          host,
+          port,
+          "/api/capabilities/fixture.echo",
+          caPem,
+          JSON.stringify({ text: "over-alpn-https" }),
+        );
+        assert.equal(httpsRes.status, 200);
+        assert.equal(httpsRes.alpn, "http/1.1");
+        assert.deepEqual(parseJsonUnknown(httpsRes.body), { ok: true, value: { text: "over-alpn-https" } });
+
+        execFileSync(
+          fixtureBin,
+          ["capnp-probe", "--addr", muxServer.url, "--tls-ca", certPath, "--bindings", bindingsPath],
+          { cwd: REPO_ROOT, stdio: "pipe" },
+        );
+      } finally {
+        stalledHandshakeSocket.destroy();
+      }
+    } finally {
+      await muxServer.stop();
+    }
+
+    const wsServer = await startFixtureCommand("serve-capnp", ["--ws"]);
+    try {
+      const textCloseCode = await new Promise<number>((resolveCode, rejectCode) => {
+        const ws = new WebSocket(wsServer.url, ["acidcat.capnp.v1"]);
+        ws.addEventListener("open", () => {
+          ws.send("not-binary");
+        });
+        ws.addEventListener("close", (ev) => {
+          resolveCode(ev.code);
+        });
+        ws.addEventListener("error", () => {
+          rejectCode(new Error("unexpected WebSocket error on text frame test"));
+        });
+      });
+      assert.equal(textCloseCode, 1003, "expected close code 1003 for text frame");
+
+      const badBinaryCloseCode = await new Promise<number>((resolveCode, rejectCode) => {
+        const ws = new WebSocket(wsServer.url, ["acidcat.capnp.v1"]);
+        ws.addEventListener("open", () => {
+          ws.send(new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+        });
+        ws.addEventListener("close", (ev) => {
+          resolveCode(ev.code);
+        });
+        ws.addEventListener("error", () => {
+          rejectCode(new Error("unexpected WebSocket error on malformed binary test"));
+        });
+      });
+      assert.equal(badBinaryCloseCode, 1002, "expected close code 1002 for malformed Cap'n Proto binary frame");
+    } finally {
+      await wsServer.stop();
+    }
   });
 });

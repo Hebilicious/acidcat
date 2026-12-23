@@ -263,7 +263,7 @@ pub enum ReadHeadResult {
 }
 
 pub fn read_http_request_head(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     mut buf: std.bytes.Bytes,
     cancel: CancelToken,
 ) -> ReadHeadResult needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
@@ -283,7 +283,7 @@ pub fn read_http_request_head(
         if buf.len() > MAX_HEADER_BYTES {
             return ReadHeadResult.TooLarge
         }
-        match recv_some_cancelable(fd, mut buf, 8192u64, cancel, .None) {
+        match conn.read_some(mut buf, 8192u64, cancel, .None) {
             .Data { .. } => {},
             .Eof | .Cancelled | .TimedOut | .Error => return ReadHeadResult.Eof,
         }
@@ -375,14 +375,14 @@ priv fn parse_hex_u64(raw: str) -> Option<u64> {
 }
 
 pub fn read_http_request_body(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     mut buf: std.bytes.Bytes,
     headers: Vec<HttpHeader>,
     max_bytes: u64,
     cancel: CancelToken,
 ) -> ReadBodyResult needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     if is_chunked_encoding(headers) {
-        return read_chunked_body_bounded(fd, mut buf, max_bytes, cancel)
+        return read_chunked_body_bounded_conn(mut conn, mut buf, max_bytes, cancel)
     }
     let cl_opt = headers_get(headers, "Content-Length")
     let content_len: u64 = match cl_opt {
@@ -420,12 +420,90 @@ pub fn read_http_request_body(
             continue
         }
         let chunk_cap = if need < 16384u64 { need } else { 16384u64 }
-        match recv_some_cancelable(fd, mut buf, chunk_cap, cancel, .None) {
+        match conn.read_some(mut buf, chunk_cap, cancel, .None) {
             .Data { .. } => {},
             .Eof | .Cancelled | .TimedOut | .Error => return ReadBodyResult.Error,
         }
     }
     ReadBodyResult.Body { bytes: out }
+}
+
+priv fn read_chunked_body_bounded_conn(
+    mut conn: ConnStream,
+    mut buf: std.bytes.Bytes,
+    max_bytes: u64,
+    cancel: CancelToken,
+) -> ReadBodyResult needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let out: Vec<u8> = []
+    loop {
+        let line_end: u64 = loop {
+            if find_crlf(buf.view_of()) is .Some(pos) {
+                break pos
+            }
+            if buf.len() > 4096u64 {
+                return ReadBodyResult.BadRequest
+            }
+            match conn.read_some(mut buf, 4096u64, cancel, .None) {
+                .Data { .. } => {},
+                .Eof | .Cancelled | .TimedOut | .Error => return ReadBodyResult.Error,
+            }
+        }
+        let line_bytes = bytes_take_prefix(mut buf, line_end + 2u64)
+        let line_str_opt: Option<str> = try {
+            .Some(std.text.from_utf8_slice(line_bytes.view_of())?)
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+        let .Some(line_str) = line_str_opt else { return ReadBodyResult.BadRequest }
+        let .Some(chunk_size) = parse_hex_u64(line_str) else { return ReadBodyResult.BadRequest }
+        if chunk_size == 0u64 {
+            loop {
+                if buf.len() >= 2u64 && buf.byte(0u64) == 13u8 && buf.byte(1u64) == 10u8 {
+                    bytes_consume_prefix(mut buf, 2u64)
+                    return ReadBodyResult.Body { bytes: out }
+                }
+                if find_crlf_crlf(buf.view_of()) is .Some(pos) {
+                    bytes_consume_prefix(mut buf, pos + 4u64)
+                    return ReadBodyResult.Body { bytes: out }
+                }
+                if buf.len() > MAX_HEADER_BYTES {
+                    return ReadBodyResult.BadRequest
+                }
+                match conn.read_some(mut buf, 4096u64, cancel, .None) {
+                    .Data { .. } => {},
+                    .Eof | .Cancelled | .TimedOut | .Error => return ReadBodyResult.Body { bytes: out },
+                }
+            }
+        }
+        if chunk_size > max_bytes || out.len() > max_bytes - chunk_size {
+            return ReadBodyResult.TooLarge
+        }
+        let remaining = chunk_size
+        while remaining > 0u64 {
+            if buf.len() > 0u64 {
+                let take = if buf.len() < remaining { buf.len() } else { remaining }
+                let part = bytes_take_prefix(mut buf, take)
+                for b in part { out.push(b) }
+                remaining = remaining - take
+                continue
+            }
+            let cap = if remaining < 16384u64 { remaining } else { 16384u64 }
+            match conn.read_some(mut buf, cap, cancel, .None) {
+                .Data { .. } => {},
+                .Eof | .Cancelled | .TimedOut | .Error => return ReadBodyResult.Error,
+            }
+        }
+        while buf.len() < 2u64 {
+            match conn.read_some(mut buf, 4096u64, cancel, .None) {
+                .Data { .. } => {},
+                .Eof | .Cancelled | .TimedOut | .Error => return ReadBodyResult.Error,
+            }
+        }
+        if buf.byte(0u64) != 13u8 || buf.byte(1u64) != 10u8 {
+            return ReadBodyResult.BadRequest
+        }
+        bytes_consume_prefix(mut buf, 2u64)
+    }
 }
 
 priv fn read_chunked_body_bounded(
@@ -514,7 +592,7 @@ pub struct WriteResponseOptions {
 }
 
 pub fn write_http_response(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     opts: WriteResponseOptions,
     body: [u8],
 ) -> bool needs { std.sys.Net, std.sys.Poll } {
@@ -551,11 +629,11 @@ pub fn write_http_response(
     if !opts.head_only && opts.status != 204u16 {
         out.push_bytes(body)
     }
-    send_all_bytes(fd, out.view_of())
+    conn.write_all(out.view_of())
 }
 
 pub fn write_sse_response_head(
-    fd: std.os.Fd,
+    mut conn: ConnStream,
     headers: Vec<HttpHeader>,
 ) -> bool needs { std.sys.Net, std.sys.Poll } {
     let out = std.bytes.Bytes.with_capacity(256u64)
@@ -573,10 +651,10 @@ pub fn write_sse_response_head(
     }
     out.push_str("Transfer-Encoding: chunked\r\n")
     out.push_str("Connection: close\r\n\r\n")
-    send_all_bytes(fd, out.view_of())
+    conn.write_all(out.view_of())
 }
 
-pub fn write_http_chunk_str(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Poll } {
+pub fn write_http_chunk_str(mut conn: ConnStream, text: str) -> bool needs { std.sys.Net, std.sys.Poll } {
     if text.len() == 0u64 { return true }
     let bytes = std.bytes.of_str(text)
     let out = std.bytes.Bytes.with_capacity(bytes.len() + 32u64)
@@ -584,12 +662,12 @@ pub fn write_http_chunk_str(fd: std.os.Fd, text: str) -> bool needs { std.sys.Ne
     out.push_str("\r\n")
     out.push_bytes(bytes.view_of())
     out.push_str("\r\n")
-    send_all_bytes(fd, out.view_of())
+    conn.write_all(out.view_of())
 }
 
-pub fn write_http_chunk_eof(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } {
+pub fn write_http_chunk_eof(mut conn: ConnStream) -> bool needs { std.sys.Net, std.sys.Poll } {
     let eof = std.bytes.of_str("0\r\n\r\n")
-    send_all_bytes(fd, eof.view_of())
+    conn.write_all(eof.view_of())
 }
 
 priv fn u64_to_hex(n: u64) -> str {

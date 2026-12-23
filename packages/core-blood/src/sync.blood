@@ -664,6 +664,48 @@ pub fn CapabilityWatcher.wait_timeout(
     CapabilityWatchStep.TimedOut
 }
 
+pub fn CapabilityWatcher.try_poll(
+    mut cw: CapabilityWatcher,
+    cancel: CancelToken,
+) -> CapabilityWatchStep {
+    if cancel.is_cancelled() || cw.session_closing.is_cancelled() {
+        return CapabilityWatchStep.Closed
+    }
+    let avail_changed = false
+    let changed_states: Vec<(str, std.json.Value)> = []
+    for i in 0..cw.avail_subs.len() {
+        let (changed, new_ver) = std.sync.Shared.with_mutex<WatchInner<Availability>, (bool, u64)>(cw.avail_subs[i].state) { mut inner =>
+            if inner.version != cw.avail_subs[i].seen {
+                (true, inner.version)
+            } else {
+                (false, inner.version)
+            }
+        }
+        if changed {
+            cw.avail_subs[i].seen = new_ver
+            avail_changed = true
+        }
+    }
+    for i in 0..cw.state_subs.len() {
+        let (changed, new_ver, val) = std.sync.Shared.with_mutex<WatchInner<std.json.Value>, (bool, u64, std.json.Value)>(cw.state_subs[i].sub.state) { mut inner =>
+            if inner.version != cw.state_subs[i].sub.seen {
+                (true, inner.version, inner.value.clone())
+            } else {
+                (false, inner.version, json_null())
+            }
+        }
+        if changed {
+            cw.state_subs[i].sub.seen = new_ver
+            changed_states.push((cw.state_subs[i].id.clone(), val))
+        }
+    }
+    if avail_changed || changed_states.len() > 0u64 {
+        CapabilityWatchStep.Changed { avail_changed, changed_states }
+    } else {
+        CapabilityWatchStep.TimedOut
+    }
+}
+
 pub fn CapabilityWatcher.release(move cw: CapabilityWatcher) {
     let CapabilityWatcher { avail_subs, state_subs, session_closing } = move cw
     std.Vec.drain_with<AvailabilitySubscription>(move avail_subs) { move item => item.release() }

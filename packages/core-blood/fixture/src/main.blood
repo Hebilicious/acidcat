@@ -138,9 +138,28 @@ priv linear struct ServeSigItem {
     done: acidcat.core.CancelToken,
 }
 
+priv fn load_capnp_bindings_opt(path_opt: Option<str>, target: str) -> Result<Option<acidcat.core.CapnpBindings>, str> needs { std.sys.Fs } {
+    let .Some(path) = path_opt else { return .Ok(.None) }
+    let text_res: Result<str, str> = try {
+        .Ok(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("failed to read bindings file: ${path}"),
+        std.Malformed { .. } => .Err("bindings file is not UTF-8: ${path}"),
+    }
+    let text = match text_res {
+        .Ok(t) => t,
+        .Err(e) => return .Err(e),
+    }
+    match acidcat.core.CapnpBindings.parse(text, target) {
+        .Ok(b) => .Ok(.Some(b)),
+        .Err(e) => .Err("failed to parse bindings: ${e}"),
+    }
+}
+
 priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.TlsRoots, std.tasks.Tasks } {
     let allowed_origins: Vec<str> = []
     let webhook_ca_path: Option<str> = .None
+    let capnp_bindings_path: Option<str> = .None
     let i: u64 = 1u64
     while i < args.len() {
         let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
@@ -154,9 +173,22 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
                 webhook_ca_path = .Some(v.to_owned())
             }
             i = i + 2u64
+        } else if (arg == "--capnp-bindings" || arg == "--bindings") && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) {
+                capnp_bindings_path = .Some(v.to_owned())
+            }
+            i = i + 2u64
         } else {
             i = i + 1u64
         }
+    }
+
+    let capnp_bindings = match load_capnp_bindings_opt(capnp_bindings_path, "api") {
+        .Ok(b) => b,
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e)
+            return 1u8
+        },
     }
 
     let skills = match load_fixture_skills() {
@@ -248,6 +280,7 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
                 allowed_origins: allowed_origins.clone(),
                 attachments_enabled: true,
                 attachment_max_bytes: 1_048_576u64,
+                capnp_bindings: capnp_bindings.clone(),
             },
             .Some(move api_store),
         ))
@@ -479,6 +512,433 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
     code
 }
 
+priv fn parse_u64_flag(raw: str) -> Result<u64, str> {
+    try {
+        .Ok(std.text.parse_u64(raw.trim())?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .Err("invalid integer flag: ${raw}"),
+    }
+}
+
+priv fn read_pem_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    try {
+        .Ok(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("failed to read PEM file: ${path}"),
+        std.Malformed { .. } => .Err("PEM file is not UTF-8: ${path}"),
+    }
+}
+
+priv fn run_serve_capnp_cmd(app: acidcat.core.App, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } {
+    let unix_path = ""
+    let ws_mode = false
+    let packed = false
+    let zstd = false
+    let zstd_stream = false
+    let mux_http = false
+    let buffer_limit: u64 = acidcat.core.CAPNP_EVENT_BUFFER_LIMIT_DEFAULT
+    let batch_limit: u64 = acidcat.core.CAPNP_MAX_BATCH_SIZE
+    let tls_cert_path = ""
+    let tls_key_path = ""
+    let bindings_path: Option<str> = .None
+    let explicit_mode: Option<acidcat.core.CapnpMode> = .None
+    let allowed_origins: Vec<str> = []
+
+    let i: u64 = 1u64
+    while i < args.len() {
+        let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
+        if arg == "--unix" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { unix_path = v.to_owned() }
+            i = i + 2u64
+        } else if arg == "--buffer-limit" && i + 1u64 < args.len() {
+            let raw = match args.get_view(i + 1u64) { .Some(v) => v.to_owned(), .None => "" }
+            match parse_u64_flag(raw) {
+                .Ok(n) => buffer_limit = n,
+                .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
+            }
+            i = i + 2u64
+        } else if arg == "--batch-limit" && i + 1u64 < args.len() {
+            let raw = match args.get_view(i + 1u64) { .Some(v) => v.to_owned(), .None => "" }
+            match parse_u64_flag(raw) {
+                .Ok(n) => batch_limit = n,
+                .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
+            }
+            i = i + 2u64
+        } else if arg == "--tls-cert" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { tls_cert_path = v.to_owned() }
+            i = i + 2u64
+        } else if arg == "--tls-key" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { tls_key_path = v.to_owned() }
+            i = i + 2u64
+        } else if (arg == "--bindings" || arg == "--capnp-bindings") && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { bindings_path = .Some(v.to_owned()) }
+            i = i + 2u64
+        } else if arg == "--mode" && i + 1u64 < args.len() {
+            let m = match args.get_view(i + 1u64) { .Some(v) => v.to_owned(), .None => "" }
+            if m == "direct" {
+                explicit_mode = .Some(acidcat.core.CapnpMode.Direct)
+            } else if m == "gate" {
+                explicit_mode = .Some(acidcat.core.CapnpMode.Gate)
+            } else {
+                std.sys.Stdio.eprintln("unknown --mode: ${m}")
+                return 2u8
+            }
+            i = i + 2u64
+        } else if arg == "--allowed-origin" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { allowed_origins.push(v.to_owned()) }
+            i = i + 2u64
+        } else if arg == "--direct" {
+            explicit_mode = .Some(acidcat.core.CapnpMode.Direct)
+            i = i + 1u64
+        } else if arg == "--ws" {
+            ws_mode = true
+            i = i + 1u64
+        } else if arg == "--packed" {
+            packed = true
+            i = i + 1u64
+        } else if arg == "--zstd" {
+            zstd = true
+            i = i + 1u64
+        } else if arg == "--zstd-stream" {
+            zstd_stream = true
+            i = i + 1u64
+        } else if arg == "--mux-http" {
+            mux_http = true
+            i = i + 1u64
+        } else {
+            i = i + 1u64
+        }
+    }
+
+    let bindings = match load_capnp_bindings_opt(bindings_path, "api") {
+        .Ok(b) => b,
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e)
+            return 1u8
+        },
+    }
+
+    let framing = if zstd_stream {
+        acidcat.core.capnp_framing_zstd_stream()
+    } else if zstd {
+        acidcat.core.capnp_framing_zstd()
+    } else if packed {
+        acidcat.core.capnp_framing_packed()
+    } else {
+        acidcat.core.capnp_framing_unpacked()
+    }
+
+    let mode = match explicit_mode {
+        .Some(m) => m,
+        .None => if unix_path.len() > 0u64 || ws_mode {
+            acidcat.core.CapnpMode.Direct
+        } else {
+            acidcat.core.CapnpMode.Gate
+        },
+    }
+
+    let capnp_opts = acidcat.core.CapnpServerOptions {
+        target: "api",
+        mode,
+        framing,
+        websocket: ws_mode,
+        ws_path: "/capnp",
+        allowed_origins: allowed_origins.clone(),
+        bindings: bindings.clone(),
+        buffer_limit,
+        batch_limit,
+        attachments_enabled: true,
+        attachment_max_bytes: acidcat.core.ATTACHMENT_MAX_BYTES_DEFAULT,
+    }
+
+    let tls_cfg_opt: Option<acidcat.core.CapnpTlsConfig> = if tls_cert_path.len() > 0u64 || tls_key_path.len() > 0u64 {
+        let cert = match read_pem_text(tls_cert_path) {
+            .Ok(t) => t,
+            .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
+        }
+        let key = match read_pem_text(tls_key_path) {
+            .Ok(t) => t,
+            .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
+        }
+        .Some(acidcat.core.CapnpTlsConfig { cert_pem: cert, key_pem: key })
+    } else {
+        .None
+    }
+
+    if mux_http && tls_cfg_opt is .None {
+        std.sys.Stdio.eprintln("--mux-http requires --tls-cert and --tls-key")
+        return 2u8
+    }
+
+    let state = new_fixture_state(false)
+    let store = acidcat.core.AttachmentStore.new_memory()
+    let stop = acidcat.core.CancelToken.new()
+    let done = acidcat.core.CancelToken.new()
+    let ready_ch: std.sync.Channel<str> = std.sync.Channel.new(1u64)
+
+    let watcher_opt: Option<std.sys.SignalWatcher> = try {
+        .Some(std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int])?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let sig_ch: std.sync.Channel<ServeSigItem> = std.sync.Channel.new(1u64)
+    if move watcher_opt is .Some(w) {
+        match sig_ch.try_send(ServeSigItem { watcher: move w, stop: stop.share(), done: done.share() }) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => {
+                let ServeSigItem { watcher: ww, stop: s_e, done: d_e } = move item
+                s_e.release()
+                d_e.release()
+                let _ = try { std.sys.Signals.close(move ww)?; true } catch { std.sys.IoError { .. } => false }
+            },
+        }
+    }
+
+    let has_tls = tls_cfg_opt is .Some(_)
+    let is_unix_addr = unix_path.len() > 0u64
+    let code = scope {
+        let ready_task = fork {
+            let addr_opt: Option<str> = try { .Some(ready_ch.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
+            if addr_opt is .Some(addr) {
+                if is_unix_addr || ws_mode || mux_http || has_tls {
+                    write_stdout_line_raw("${addr}\n")
+                } else {
+                    write_stdout_line_raw("capnp://${addr}\n")
+                }
+            }
+        }
+        let sig_task = fork {
+            let item_opt: Option<ServeSigItem> = match sig_ch.try_recv() {
+                .Ok(it) => .Some(it),
+                .Err(_) => .None,
+            }
+            if move item_opt is .Some(it) {
+                let ServeSigItem { watcher: w, stop: st, done: dn } = move it
+                while !dn.is_cancelled() {
+                    let sig_opt: Option<std.sys.Signal> = try {
+                        std.sys.Signals.wait(w, .Some(50_000_000u64))?
+                    } catch {
+                        std.sys.IoError { .. } => .None,
+                    }
+                    if sig_opt is .Some(_) {
+                        st.cancel()
+                        break
+                    }
+                }
+                let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+                st.release()
+                dn.release()
+            }
+        }
+
+        let res: Result<(), str> = if mux_http {
+            match tls_cfg_opt {
+                .Some(tcfg) => {
+                    let http_routes = Vec.new_linear<acidcat.core.HttpRoute>()
+                    let http_store = store.share()
+                    http_routes.push_linear(acidcat.core.HttpRoute.surface(
+                        "/api",
+                        app,
+                        acidcat.core.HttpSurfaceOptions {
+                            target: "api",
+                            base: "/api",
+                            route_id: ROUTE_API,
+                            allowed_origins: allowed_origins.clone(),
+                            attachments_enabled: true,
+                            attachment_max_bytes: 1_048_576u64,
+                            capnp_bindings: bindings.clone(),
+                        },
+                        .Some(move http_store),
+                    ))
+                    provide { FixtureBackend(state), FixtureRequestContext(state), FixtureCapnpAuthenticator } {
+                        acidcat.core.serve_tls_alpn_until_cancelled(
+                            "127.0.0.1",
+                            0u16,
+                            tcfg,
+                            app,
+                            capnp_opts,
+                            .Some(move store),
+                            move http_routes,
+                            stop,
+                            ready_ch,
+                        )
+                    }
+                },
+                .None => {
+                    store.release()
+                    .Err("--mux-http requires TLS config")
+                },
+            }
+        } else {
+            let listen = if unix_path.len() > 0u64 {
+                acidcat.core.CapnpListen.Unix { path: unix_path }
+            } else if tls_cfg_opt is .Some(tcfg) {
+                acidcat.core.CapnpListen.Tls { host: "127.0.0.1", port: 0u16, tls: tcfg }
+            } else {
+                acidcat.core.CapnpListen.Tcp { host: "127.0.0.1", port: 0u16 }
+            }
+            provide { FixtureBackend(state), FixtureCapnpAuthenticator } {
+                acidcat.core.serve_capnp_until_cancelled(
+                    listen,
+                    app,
+                    capnp_opts,
+                    .Some(move store),
+                    stop,
+                    ready_ch,
+                )
+            }
+        }
+        done.cancel()
+        ready_ch.close()
+        std.tasks.Task.join_ok<()>(move ready_task)
+        std.tasks.Task.join_ok<()>(move sig_task)
+        match res {
+            .Ok(_) => 0u8,
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("serve-capnp failed: ${msg}")
+                1u8
+            },
+        }
+    }
+
+    std.sync.Channel.close_drain<ServeSigItem>(move sig_ch) { move item =>
+        let ServeSigItem { watcher: w, stop: st, done: dn } = move item
+        st.release()
+        dn.release()
+        let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    ready_ch.release()
+    stop.release()
+    done.release()
+    release_fixture_state(move state)
+    code
+}
+
+priv fn run_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.TlsRoots } {
+    let addr = ""
+    let packed = false
+    let tls_ca_path = ""
+    let token = "conform-token"
+    let bindings_path: Option<str> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
+        if arg == "--addr" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { addr = v.to_owned() }
+            i = i + 2u64
+        } else if arg == "--tls-ca" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { tls_ca_path = v.to_owned() }
+            i = i + 2u64
+        } else if arg == "--token" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { token = v.to_owned() }
+            i = i + 2u64
+        } else if (arg == "--bindings" || arg == "--capnp-bindings") && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { bindings_path = .Some(v.to_owned()) }
+            i = i + 2u64
+        } else if arg == "--packed" {
+            packed = true
+            i = i + 1u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    let clean = if addr.starts_with("capnp://") { addr[8..addr.len()].clone() } else { addr.clone() }
+    let colon_opt: Option<u64> = try { .Some(clean.rfind(":")?) } catch { std.NotFound { .. } => .None }
+    let .Some(ci) = colon_opt else {
+        std.sys.Stdio.eprintln("capnp-probe: invalid --addr ${addr}")
+        return 2u8
+    }
+    let host = clean[0..ci].clone()
+    let port_u64 = match parse_u64_flag(clean[(ci + 1u64)..clean.len()].clone()) {
+        .Ok(n) => n,
+        .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
+    }
+    let port = port_u64.to_u16()
+    let bindings = match load_capnp_bindings_opt(bindings_path, "api") {
+        .Ok(b) => b,
+        .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
+    }
+    let target = if tls_ca_path.len() > 0u64 {
+        let ca_pem = match read_pem_text(tls_ca_path) {
+            .Ok(t) => t,
+            .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
+        }
+        acidcat.core.CapnpDialTarget.Tls {
+            host,
+            port,
+            server_name: "localhost",
+            ca_pems: [ca_pem],
+            handshake_timeout_ms: 5000u64,
+        }
+    } else {
+        acidcat.core.CapnpDialTarget.Tcp { host, port }
+    }
+    let framing = if packed { acidcat.core.capnp_framing_packed() } else { acidcat.core.capnp_framing_unpacked() }
+    let cli_res = acidcat.core.CapnpClient.dial(acidcat.core.CapnpDialOptions {
+        target,
+        mode: acidcat.core.CapnpMode.Gate,
+        framing,
+        bearer_token: token,
+        bindings,
+    })
+    let client = match move cli_res {
+        .Ok(c) => c,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("capnp-probe dial failed: ${e}")
+            return 1u8
+        },
+    }
+    let ok = true
+    match client.invoke("fixture.echo", j_obj([("text", j_str("probe-ok"))])) {
+        .Ok(.Value { value, negative }) => {
+            if negative || (acidcat.core.json_get_str(value, "text") ?? "") != "probe-ok" {
+                std.sys.Stdio.eprintln("capnp-probe echo mismatch")
+                ok = false
+            }
+        },
+        .Ok(.Failure { .. }) | .Ok(.CallFailure { .. }) | .Err(_) => {
+            std.sys.Stdio.eprintln("capnp-probe echo failed")
+            ok = false
+        },
+    }
+    if ok {
+        match client.invoke("fixture.check", j_obj([("path", j_str("bad"))])) {
+            .Ok(.Value { negative, .. }) => if !negative {
+                std.sys.Stdio.eprintln("capnp-probe expected negative verdict")
+                ok = false
+            },
+            .Ok(.Failure { .. }) | .Ok(.CallFailure { .. }) | .Err(_) => {
+                std.sys.Stdio.eprintln("capnp-probe check failed")
+                ok = false
+            },
+        }
+    }
+    if ok {
+        let payload = std.bytes.of_str("probe-attachment")
+        match client.register_attachment("probe.txt", "text/plain", payload.view_of(), .None) {
+            .Ok(.Ok(meta)) => {
+                match client.open_attachment(meta.handle) {
+                    .Ok(.Ok(att)) => if att.data.len() != payload.len() {
+                        std.sys.Stdio.eprintln("capnp-probe attachment size mismatch")
+                        ok = false
+                    },
+                    .Ok(.Err(_)) | .Err(_) => {
+                        std.sys.Stdio.eprintln("capnp-probe open_attachment failed")
+                        ok = false
+                    },
+                }
+            },
+            .Ok(.Err(_)) | .Err(_) => {
+                std.sys.Stdio.eprintln("capnp-probe register_attachment failed")
+                ok = false
+            },
+        }
+    }
+    let _ = client.close_graceful()
+    client.close()
+    if ok { 0u8 } else { 1u8 }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = collect_args()
@@ -510,6 +970,14 @@ pub fn main() -> u8 {
 
         if cmd == "serve-stop" {
             return run_serve_cmd(app, args, true)
+        }
+
+        if cmd == "serve-capnp" {
+            return run_serve_capnp_cmd(app, args)
+        }
+
+        if cmd == "capnp-probe" {
+            return run_capnp_probe_cmd(args)
         }
 
         if cmd == "mcp-stdio" {
