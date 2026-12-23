@@ -186,7 +186,7 @@ Set `text_only: true` on `McpHttpOptions` or `McpStdioOptions` to serve tools as
 
 Set `HttpSurfaceOptions.capnp_bindings` and `HttpClient.with_capnp_bindings(bindings)` (parsed with `CapnpBindings.parse(json_text, target)`) to negotiate [stateless binary Cap'n Proto payloads](/spec/surfaces/http/#binary-capn-proto-payloads) (`application/capnp`) on `POST {base}/capabilities/{id}`.
 
-For Cap'n Proto RPC, pass `CapnpBindings.parse(text, "api")` to `CapnpServerOptions` and `CapnpDialOptions` for Layer 2 typed RPC calls, 1..128 batched [compact typed occurrences](/spec/surfaces/capnp/#typed-occurrences), and single-RPC invokes. Select `capnp_framing_zstd()` or `capnp_framing_zstd_stream()` on TCP, TLS or Unix sockets. Use `serve_tls_alpn_until_cancelled` to multiplex `acidcat-capnp` and `http/1.1` on one TLS 1.3 port.
+For Cap'n Proto RPC, pass `CapnpBindings.parse(text, "api")` to `CapnpServerOptions` and `CapnpDialOptions` for Layer 2 typed RPC calls, 1..128 batched [compact typed occurrences](/spec/surfaces/capnp/#typed-occurrences), and single-RPC invokes. Select `acidcat.capnp.FramingMode.Zstd` or `acidcat.capnp.FramingMode.ZstdStream` on TCP, TLS or Unix sockets. Use `serve_tls_alpn_until_cancelled` to multiplex `acidcat-capnp` and `http/1.1` on one TLS 1.3 port.
 
 ## Forwarding and the command line
 
