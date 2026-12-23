@@ -84,7 +84,7 @@ runs:
       with:
         auto-install: false
         cache: true
-        cache-version: ci-${{ inputs.cache-key }}
+        cache-version: ci-v2-${{ inputs.cache-key }}
         moon-version: ${{ steps.moon-version.outputs.version }}
 
     - name: Restore rustup toolchains
@@ -100,6 +100,10 @@ runs:
       run: |
         for tool in moon node pnpm ${{ inputs.tools }}; do
           proto install --yes --quiet "$tool"
+          bin_path="$(proto bin --reporter text "$tool" 2>/dev/null || true)"
+          if [ -z "$bin_path" ] || [ ! -x "$bin_path" ]; then
+            proto install --yes --quiet --force "$tool"
+          fi
         done
 
     - name: Ensure clang is installed for Blood
