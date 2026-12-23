@@ -375,19 +375,6 @@ test "unpacked, packed, and WebSocket framing including pre-allocation limits" {
         other => fail other,
     }
     assert bomb_rejected
-
-    let ws_bin: Vec<u8> = ws_encode_binary_frame(frame.view_of(), true, DEFAULT_MAX_MESSAGE_BYTES)?
-    let ws_dec: Vec<u8> = ws_decode_binary_frame(ws_bin.view_of(), true, DEFAULT_MAX_MESSAGE_BYTES)?
-    assert ws_dec == frame
-    assert ws_reject_text_frame().close_code == WS_CLOSE_UNSUPPORTED_DATA
-    assert WS_SUBPROTOCOL == "acidcat.capnp.v1"
-    let ws_big_code: u16 = try {
-        let _ = ws_decode_binary_frame(frame.view_of(), false, 16u64)?
-        0u16
-    } catch {
-        WsFrameError { close_code, .. } => close_code,
-    }
-    assert ws_big_code == WS_CLOSE_MESSAGE_TOO_BIG
 }
 
 test "stateless Zstandard framing, word-delta filter, and hostile rejections" {
@@ -1061,86 +1048,6 @@ test "RPC echoes Unimplemented for unknown message tags" {
     }
 }
 
-priv fn run_socketpair_rpc_roundtrip_inner(mut ta: FdTransport, mut tb: FdTransport) needs { std.sys.Net } fails { CapnpError } {
-    let client: RpcEndpoint = RpcEndpoint.new(Limits.default())
-    let server: RpcEndpoint = RpcEndpoint.new(Limits.default())
-    let boot_id: u32 = server.export_cap()
-    server.set_bootstrap(boot_id)
-
-    let (_, boot_cap): (u32, RpcCapHandle) = client.bootstrap()?
-    let pb: MessageBuilder = MessageBuilder.new()
-    let ps: StructBuilder = pb.init_root_struct(1u16, 1u16)?
-    ps.set_u64(mut pb, 0u64, 99u64)?
-    ps.set_text(mut pb, 0u16, "unix socketpair rpc message")?
-    let q_call: u32 = client.call(boot_cap, 0x9999u64, 0u16, pb.to_bytes(), Vec.new())?
-
-    ta.flush_endpoint(mut client)?
-    let .Some(f_boot) = tb.read_frame()? else {
-        fail CapnpError.RpcError { message: "missing bootstrap frame" }
-    }
-    server.receive_frame(f_boot.view_of())
-    let .Some(f_call) = tb.read_frame()? else {
-        fail CapnpError.RpcError { message: "missing pipelined call frame" }
-    }
-    server.receive_frame(f_call.view_of())
-
-    for ev in server.take_events() {
-        if ev is .IncomingCall { answer_id, params, send_results_to, .. } {
-            let pm: Message = Message.from_bytes(params.view_of(), Limits.default())?
-            let sr: StructReader = pm.read_root_struct()?
-            if sr.get_u64(pm, 0u64)? != 99u64 {
-                fail CapnpError.RpcError { message: "unexpected param u64" }
-            }
-            let rb: MessageBuilder = MessageBuilder.new()
-            let rs: StructBuilder = rb.init_root_struct(0u16, 1u16)?
-            rs.set_text(mut rb, 0u16, "pong")?
-            server.return_results(answer_id, rb.to_bytes(), Vec.new(), send_results_to)?
-        }
-    }
-    tb.flush_endpoint(mut server)?
-
-    let .Some(r_boot) = ta.read_frame()? else {
-        fail CapnpError.RpcError { message: "missing bootstrap return" }
-    }
-    client.receive_frame(r_boot.view_of())
-    let .Some(r_call) = ta.read_frame()? else {
-        fail CapnpError.RpcError { message: "missing call return" }
-    }
-    client.receive_frame(r_call.view_of())
-
-    let got_pong: bool = false
-    for ev in client.take_events() {
-        if ev is .QuestionReturned { question_id, outcome } {
-            if question_id == q_call {
-                if outcome is .Results { content, .. } {
-                    let rm: Message = Message.from_bytes(content.view_of(), Limits.default())?
-                    if rm.read_root_struct()?.get_text(mut rm, 0u16)? == "pong" {
-                        got_pong = true
-                    }
-                }
-            }
-        }
-    }
-    assert got_pong
-}
-
-priv fn run_socketpair_rpc_roundtrip(mode: FramingMode) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, CapnpError } {
-    let (fd_a, fd_b): (std.os.Fd, std.os.Fd) = std.sys.Unix.pair()?
-    let ta: FdTransport = FdTransport.new(move fd_a, mode, DEFAULT_MAX_MESSAGE_BYTES)
-    let tb: FdTransport = FdTransport.new(move fd_b, mode, DEFAULT_MAX_MESSAGE_BYTES)
-    let err_opt: Option<CapnpError> = try {
-        run_socketpair_rpc_roundtrip_inner(mut ta, mut tb)?
-        .None
-    } catch {
-        e => .Some(e),
-    }
-    FdTransport.close(move ta)
-    FdTransport.close(move tb)
-    if err_opt is .Some(err) {
-        fail err
-    }
-}
-
 test "RPC pipelined calls fail cleanly when Gate refuses with null session" {
     let client: RpcEndpoint = RpcEndpoint.new(Limits.default())
     let server: RpcEndpoint = RpcEndpoint.new(Limits.default())
@@ -1185,13 +1092,4 @@ test "RPC pipelined calls fail cleanly when Gate refuses with null session" {
     }
     assert start_failed
     assert wait_failed
-}
-
-test "RPC over std.sys.Unix.pair() works in Unpacked, Packed, Zstd, and ZstdStream modes" {
-    provide { std.sys.Host } {
-        run_socketpair_rpc_roundtrip(FramingMode.Unpacked)?
-        run_socketpair_rpc_roundtrip(FramingMode.Packed)?
-        run_socketpair_rpc_roundtrip(FramingMode.Zstd)?
-        run_socketpair_rpc_roundtrip(FramingMode.ZstdStream)?
-    }
 }

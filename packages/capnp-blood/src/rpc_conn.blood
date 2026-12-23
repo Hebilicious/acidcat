@@ -207,18 +207,10 @@ pub fn RpcEndpoint.has_export(ep: RpcEndpoint, export_id: u32) -> bool {
     ep.exports.contains(export_id)
 }
 
-pub fn RpcEndpoint.has_import(ep: RpcEndpoint, import_id: u32) -> bool {
-    ep.imports.contains(import_id)
-}
-
 pub fn RpcEndpoint.pipeline(question_id: u32, pointer_field: u16) -> RpcCapHandle {
     let transform: Vec<u16> = Vec.with_capacity(1u64)
     transform.push(pointer_field)
     RpcCapHandle.Promised { question_id, transform }
-}
-
-pub fn RpcEndpoint.pipeline_path(question_id: u32, transform: Vec<u16>) -> RpcCapHandle {
-    RpcCapHandle.Promised { question_id, transform: transform.clone() }
 }
 
 priv fn push_wire(mut ep: RpcEndpoint, msg: RpcMessage) fails { CapnpError } {
@@ -772,15 +764,6 @@ pub fn RpcEndpoint.resolve_promise_cap(mut ep: RpcEndpoint, promise_id: u32, cap
         resolve: RpcResolve {
             promise_id,
             body: RpcResolveBody.Cap { descriptor: desc },
-        },
-    })?
-}
-
-pub fn RpcEndpoint.resolve_promise_exception(mut ep: RpcEndpoint, promise_id: u32, exception: RpcException) fails { CapnpError } {
-    push_wire(mut ep, RpcMessage.Resolve {
-        resolve: RpcResolve {
-            promise_id,
-            body: RpcResolveBody.Exception { exception: exception.clone() },
         },
     })?
 }

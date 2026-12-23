@@ -380,10 +380,6 @@ pub fn ZstdStreamReader.is_frame_done(r: ZstdStreamReader) -> bool {
     r.phase == StreamPhase.Done
 }
 
-pub fn ZstdStreamReader.has_pending_message_bytes(r: ZstdStreamReader) -> bool {
-    r.frame_reader.has_pending_bytes()
-}
-
 priv fn feed_zstd_decoder_incremental(
     mut r: ZstdStreamReader,
     bytes: [u8],

@@ -1,9 +1,5 @@
 namespace acidcat.capnp
 
-pub fn encode_frame(b: MessageBuilder) -> Vec<u8> {
-    b.to_bytes()
-}
-
 pub fn inspect_frame_len(bytes: [u8], max_message_bytes: u64) -> Option<u64> fails { CapnpError } {
     if bytes.len < 4u64 {
         return .None
@@ -368,69 +364,5 @@ pub fn unpack_frame(packed: [u8], max_message_bytes: u64) -> Vec<u8> fails { Cap
         frames.get(0u64)?
     } catch {
         std.NotFound { .. } => fail CapnpError.MalformedFrame { message: "empty packed Cap'n Proto frame" },
-    }
-}
-
-@derive(std.Eq)
-pub struct WsFrameError {
-    pub close_code: u16,
-    pub error: CapnpError,
-}
-
-pub fn ws_encode_binary_frame(unpacked: [u8], packed: bool, max_message_bytes: u64) -> Vec<u8> fails { CapnpError } {
-    let expected_opt: Option<u64> = inspect_frame_len(unpacked, max_message_bytes)?
-    let .Some(expected) = expected_opt else {
-        fail CapnpError.MalformedFrame { message: "incomplete Cap'n Proto frame" }
-    }
-    if expected != unpacked.len {
-        fail CapnpError.MalformedFrame { message: "trailing bytes in Cap'n Proto frame" }
-    }
-    if packed {
-        pack_frame(unpacked)?
-    } else {
-        let out: Vec<u8> = Vec.with_capacity(unpacked.len)
-        out.push_bytes(unpacked)
-        out
-    }
-}
-
-pub fn ws_decode_binary_frame(payload: [u8], packed: bool, max_message_bytes: u64) -> Vec<u8> fails { WsFrameError } {
-    if payload.len > max_message_bytes {
-        fail WsFrameError {
-            close_code: WS_CLOSE_MESSAGE_TOO_BIG,
-            error: CapnpError.MessageTooBig { message: "WebSocket frame exceeds max_message_bytes" },
-        }
-    }
-    try {
-        if packed {
-            unpack_frame(payload, max_message_bytes)?
-        } else {
-            let expected_opt: Option<u64> = inspect_frame_len(payload, max_message_bytes)?
-            let .Some(expected) = expected_opt else {
-                fail CapnpError.MalformedFrame { message: "incomplete Cap'n Proto frame" }
-            }
-            if expected != payload.len {
-                fail CapnpError.MalformedFrame { message: "trailing bytes in Cap'n Proto frame" }
-            }
-            let out: Vec<u8> = Vec.with_capacity(payload.len)
-            out.push_bytes(payload)
-            out
-        }
-    } catch {
-        CapnpError.MessageTooBig { message } => fail WsFrameError {
-            close_code: WS_CLOSE_MESSAGE_TOO_BIG,
-            error: CapnpError.MessageTooBig { message },
-        },
-        err => fail WsFrameError {
-            close_code: WS_CLOSE_PROTOCOL_ERROR,
-            error: err,
-        },
-    }
-}
-
-pub fn ws_reject_text_frame() -> WsFrameError {
-    WsFrameError {
-        close_code: WS_CLOSE_UNSUPPORTED_DATA,
-        error: CapnpError.MalformedFrame { message: "text frames are not allowed on Cap'n Proto WebSocket" },
     }
 }

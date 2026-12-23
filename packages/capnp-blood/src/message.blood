@@ -15,10 +15,6 @@ pub fn CapTable.empty() -> CapTable {
     CapTable { count: 0u32 }
 }
 
-pub fn CapTable.with_count(count: u32) -> CapTable {
-    CapTable { count }
-}
-
 pub struct Message {
     priv segments: Vec<Vec<u8>>,
     pub limits: Limits,

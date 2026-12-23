@@ -5,14 +5,6 @@ pub const DEFAULT_TRAVERSAL_LIMIT_WORDS: u64 = 8_388_608u64
 pub const DEFAULT_NESTING_LIMIT: u64 = 64u64
 pub const MAX_SEGMENTS: u64 = 512u64
 
-pub const TLS_ALPN_PROTOCOL: str = "acidcat-capnp"
-pub const WS_SUBPROTOCOL: str = "acidcat.capnp.v1"
-
-pub const WS_CLOSE_NORMAL: u16 = 1000u16
-pub const WS_CLOSE_PROTOCOL_ERROR: u16 = 1002u16
-pub const WS_CLOSE_UNSUPPORTED_DATA: u16 = 1003u16
-pub const WS_CLOSE_MESSAGE_TOO_BIG: u16 = 1009u16
-
 pub const MIN_TIMESTAMP_MS: i64 = -62_167_219_200_000i64
 pub const MAX_TIMESTAMP_MS: i64 = 253_402_300_799_999i64
 
