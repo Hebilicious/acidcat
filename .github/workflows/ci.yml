@@ -114,6 +114,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           tools: "blood"
+          capnp: "true"
           cache-key: blood
       - run: moon run catalog-blood:test core-blood:test
 
