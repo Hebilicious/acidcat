@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.57.2](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.1...npm/v0.57.2) (2026-12-23)
+
+### Improvements
+
+- start command-line programs faster ([#577](https://github.com/Hebilicious/acidcat/pull/577), [`98f7c2a`](https://github.com/Hebilicious/acidcat/commit/98f7c2aedd449384fb70f2f41f59f5bcdf9e07c1))
+
 ## [0.57.1](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.0...npm/v0.57.1) (2026-12-22)
 
 ## [0.57.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.56.0...npm/v0.57.0) (2026-12-22)
