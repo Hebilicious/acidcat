@@ -115,7 +115,7 @@ jobs:
         with:
           tools: "blood"
           cache-key: blood
-      - run: moon run catalog-blood:test jsonschema-blood:test
+      - run: moon run catalog-blood:test jsonschema-blood:test capnp-blood:test
 
   model:
     name: Formal models

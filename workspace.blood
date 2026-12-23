@@ -2,6 +2,7 @@ Workspace {
     members: [
         "packages/catalog/blood",
         "packages/jsonschema-blood",
+        "packages/capnp-blood",
         "examples/aircon/catalog/blood",
     ]
 }

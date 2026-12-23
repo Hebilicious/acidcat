@@ -1,0 +1,642 @@
+namespace acidcat.capnp
+
+pub const MSG_UNIMPLEMENTED: u16 = 0u16
+pub const MSG_ABORT: u16 = 1u16
+pub const MSG_CALL: u16 = 2u16
+pub const MSG_RETURN: u16 = 3u16
+pub const MSG_FINISH: u16 = 4u16
+pub const MSG_RESOLVE: u16 = 5u16
+pub const MSG_RELEASE: u16 = 6u16
+pub const MSG_BOOTSTRAP: u16 = 8u16
+pub const MSG_DISEMBARGO: u16 = 13u16
+
+@derive(std.Eq, std.Copy)
+pub enum RpcExceptionType {
+    Failed,
+    Overloaded,
+    Disconnected,
+    Unimplemented,
+}
+
+pub fn RpcExceptionType.to_u16(t: RpcExceptionType) -> u16 {
+    match t {
+        .Failed => 0u16,
+        .Overloaded => 1u16,
+        .Disconnected => 2u16,
+        .Unimplemented => 3u16,
+    }
+}
+
+pub fn RpcExceptionType.from_u16(v: u16) -> RpcExceptionType {
+    if v == 1u16 {
+        RpcExceptionType.Overloaded
+    } else if v == 2u16 {
+        RpcExceptionType.Disconnected
+    } else if v == 3u16 {
+        RpcExceptionType.Unimplemented
+    } else {
+        RpcExceptionType.Failed
+    }
+}
+
+@derive(std.Eq)
+pub struct RpcException {
+    pub reason: str,
+    pub kind: RpcExceptionType,
+    pub trace: str = "",
+}
+
+pub fn RpcException.failed(reason: str) -> RpcException {
+    RpcException { reason: reason.clone(), kind: RpcExceptionType.Failed, trace: "" }
+}
+
+pub fn RpcException.unimplemented(reason: str) -> RpcException {
+    RpcException { reason: reason.clone(), kind: RpcExceptionType.Unimplemented, trace: "" }
+}
+
+pub fn RpcException.disconnected(reason: str) -> RpcException {
+    RpcException { reason: reason.clone(), kind: RpcExceptionType.Disconnected, trace: "" }
+}
+
+@derive(std.Eq, std.Copy)
+pub enum RpcPromisedAnswerOp {
+    Noop,
+    GetPointerField { field: u16 },
+}
+
+@derive(std.Eq)
+pub struct RpcPromisedAnswer {
+    pub question_id: u32,
+    pub transform: Vec<RpcPromisedAnswerOp>,
+}
+
+@derive(std.Eq)
+pub enum RpcMessageTarget {
+    ImportedCap { id: u32 },
+    PromisedAnswer { answer: RpcPromisedAnswer },
+}
+
+@derive(std.Eq, std.Copy)
+pub enum RpcSendResultsTo {
+    Caller,
+    Yourself,
+    ThirdParty,
+}
+
+@derive(std.Eq)
+pub enum RpcCapDescriptor {
+    None,
+    SenderHosted { id: u32 },
+    SenderPromise { id: u32 },
+    ReceiverHosted { id: u32 },
+    ReceiverAnswer { answer: RpcPromisedAnswer },
+    ThirdPartyHosted { vine_id: u32 },
+}
+
+@derive(std.Eq)
+pub struct RpcPayload {
+    pub content: Vec<u8>,
+    pub cap_table: Vec<RpcCapDescriptor>,
+}
+
+pub fn RpcPayload.empty() -> RpcPayload {
+    RpcPayload { content: Vec.new(), cap_table: Vec.new() }
+}
+
+@derive(std.Eq)
+pub struct RpcCall {
+    pub question_id: u32,
+    pub target: RpcMessageTarget,
+    pub interface_id: u64,
+    pub method_id: u16,
+    pub params: RpcPayload,
+    pub send_results_to: RpcSendResultsTo = RpcSendResultsTo.Caller,
+    pub allow_third_party_tail_call: bool = false,
+    pub no_promise_pipelining: bool = false,
+    pub only_promise_pipeline: bool = false,
+}
+
+@derive(std.Eq)
+pub enum RpcReturnBody {
+    Results { payload: RpcPayload },
+    Exception { exception: RpcException },
+    Canceled,
+    ResultsSentElsewhere,
+    TakeFromOtherQuestion { question_id: u32 },
+    AcceptFromThirdParty,
+}
+
+@derive(std.Eq)
+pub struct RpcReturn {
+    pub answer_id: u32,
+    pub release_param_caps: bool = false,
+    pub no_finish_needed: bool = false,
+    pub body: RpcReturnBody,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct RpcFinish {
+    pub question_id: u32,
+    pub release_result_caps: bool = true,
+    pub require_early_cancellation_workaround: bool = false,
+}
+
+@derive(std.Eq)
+pub enum RpcResolveBody {
+    Cap { descriptor: RpcCapDescriptor },
+    Exception { exception: RpcException },
+}
+
+@derive(std.Eq)
+pub struct RpcResolve {
+    pub promise_id: u32,
+    pub body: RpcResolveBody,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct RpcRelease {
+    pub id: u32,
+    pub reference_count: u32,
+}
+
+@derive(std.Eq, std.Copy)
+pub enum RpcDisembargoContext {
+    SenderLoopback { embargo_id: u32 },
+    ReceiverLoopback { embargo_id: u32 },
+    Accept,
+    Provide { question_id: u32 },
+}
+
+@derive(std.Eq)
+pub struct RpcDisembargo {
+    pub target: RpcMessageTarget,
+    pub context: RpcDisembargoContext,
+}
+
+@derive(std.Eq)
+pub enum RpcMessage {
+    Unimplemented { raw_message: Vec<u8> },
+    Abort { exception: RpcException },
+    Bootstrap { question_id: u32 },
+    Call { call: RpcCall },
+    Return { ret: RpcReturn },
+    Finish { finish: RpcFinish },
+    Resolve { resolve: RpcResolve },
+    Release { release: RpcRelease },
+    Disembargo { disembargo: RpcDisembargo },
+    Unknown { tag: u16, raw_message: Vec<u8> },
+}
+
+priv fn write_exception(mut b: MessageBuilder, sb: StructBuilder, exc: RpcException) fails { CapnpError } {
+    sb.set_u16(mut b, 4u64, exc.kind.to_u16())?
+    if exc.reason.len() > 0u64 {
+        sb.set_text(mut b, 0u16, exc.reason)?
+    }
+    if exc.trace.len() > 0u64 {
+        sb.set_text(mut b, 1u16, exc.trace)?
+    }
+}
+
+priv fn read_exception(mut m: Message, sr: StructReader) -> RpcException fails { CapnpError } {
+    let reason: str = sr.get_text(mut m, 0u16)?
+    let trace: str = sr.get_text(mut m, 1u16)?
+    let kind_raw: u16 = sr.get_u16(m, 4u64)?
+    RpcException {
+        reason,
+        kind: RpcExceptionType.from_u16(kind_raw),
+        trace,
+    }
+}
+
+priv fn write_promised_answer(mut b: MessageBuilder, sb: StructBuilder, pa: RpcPromisedAnswer) fails { CapnpError } {
+    sb.set_u32(mut b, 0u64, pa.question_id)?
+    if pa.transform.len() > 0u64 {
+        let lb: ListBuilder = sb.init_composite_list(mut b, 0u16, pa.transform.len().to_u32(), 1u16, 0u16)?
+        let idx: u32 = 0u32
+        for op in pa.transform {
+            let op_sb: StructBuilder = lb.get_struct(idx)?
+            match op {
+                .Noop => {
+                    op_sb.set_u16(mut b, 0u64, 0u16)?
+                },
+                .GetPointerField { field } => {
+                    op_sb.set_u16(mut b, 0u64, 1u16)?
+                    op_sb.set_u16(mut b, 2u64, field)?
+                },
+            }
+            idx = idx + 1u32
+        }
+    }
+}
+
+priv fn read_promised_answer(mut m: Message, sr: StructReader) -> RpcPromisedAnswer fails { CapnpError } {
+    let question_id: u32 = sr.get_u32(m, 0u64)?
+    let transform: Vec<RpcPromisedAnswerOp> = Vec.new()
+    if sr.has_pointer(m, 0u16)? {
+        let lr: ListReader = sr.get_list(mut m, 0u16, ELEM_COMPOSITE)?
+        for i in 0u32..lr.len() {
+            let op_sr: StructReader = lr.get_struct(i)?
+            let which: u16 = op_sr.get_u16(m, 0u64)?
+            if which == 0u16 {
+                transform.push(RpcPromisedAnswerOp.Noop)
+            } else if which == 1u16 {
+                let field: u16 = op_sr.get_u16(m, 2u64)?
+                transform.push(RpcPromisedAnswerOp.GetPointerField { field })
+            } else {
+                fail CapnpError.RpcError { message: "unsupported PromisedAnswer.Op tag" }
+            }
+        }
+    }
+    RpcPromisedAnswer { question_id, transform }
+}
+
+priv fn write_message_target(mut b: MessageBuilder, sb: StructBuilder, target: RpcMessageTarget) fails { CapnpError } {
+    match target {
+        .ImportedCap { id } => {
+            sb.set_u16(mut b, 4u64, 0u16)?
+            sb.set_u32(mut b, 0u64, id)?
+        },
+        .PromisedAnswer { answer } => {
+            sb.set_u16(mut b, 4u64, 1u16)?
+            let pa_sb: StructBuilder = sb.init_struct(mut b, 0u16, 1u16, 1u16)?
+            write_promised_answer(mut b, pa_sb, answer)?
+        },
+    }
+}
+
+priv fn read_message_target(mut m: Message, sr: StructReader) -> RpcMessageTarget fails { CapnpError } {
+    let which: u16 = sr.get_u16(m, 4u64)?
+    if which == 0u16 {
+        RpcMessageTarget.ImportedCap { id: sr.get_u32(m, 0u64)? }
+    } else if which == 1u16 {
+        let pa_sr: StructReader = sr.get_struct(mut m, 0u16)?
+        RpcMessageTarget.PromisedAnswer { answer: read_promised_answer(mut m, pa_sr)? }
+    } else {
+        fail CapnpError.RpcError { message: "unsupported MessageTarget tag" }
+    }
+}
+
+priv fn write_cap_descriptor(mut b: MessageBuilder, sb: StructBuilder, desc: RpcCapDescriptor) fails { CapnpError } {
+    match desc {
+        .None => {
+            sb.set_u16(mut b, 0u64, 0u16)?
+        },
+        .SenderHosted { id } => {
+            sb.set_u16(mut b, 0u64, 1u16)?
+            sb.set_u32(mut b, 4u64, id)?
+        },
+        .SenderPromise { id } => {
+            sb.set_u16(mut b, 0u64, 2u16)?
+            sb.set_u32(mut b, 4u64, id)?
+        },
+        .ReceiverHosted { id } => {
+            sb.set_u16(mut b, 0u64, 3u16)?
+            sb.set_u32(mut b, 4u64, id)?
+        },
+        .ReceiverAnswer { answer } => {
+            sb.set_u16(mut b, 0u64, 4u16)?
+            let pa_sb: StructBuilder = sb.init_struct(mut b, 0u16, 1u16, 1u16)?
+            write_promised_answer(mut b, pa_sb, answer)?
+        },
+        .ThirdPartyHosted { vine_id } => {
+            sb.set_u16(mut b, 0u64, 5u16)?
+            let tp_sb: StructBuilder = sb.init_struct(mut b, 0u16, 1u16, 1u16)?
+            tp_sb.set_u32(mut b, 0u64, vine_id)?
+        },
+    }
+}
+
+priv fn read_cap_descriptor(mut m: Message, sr: StructReader) -> RpcCapDescriptor fails { CapnpError } {
+    let which: u16 = sr.get_u16(m, 0u64)?
+    if which == 0u16 {
+        RpcCapDescriptor.None
+    } else if which == 1u16 {
+        RpcCapDescriptor.SenderHosted { id: sr.get_u32(m, 4u64)? }
+    } else if which == 2u16 {
+        RpcCapDescriptor.SenderPromise { id: sr.get_u32(m, 4u64)? }
+    } else if which == 3u16 {
+        RpcCapDescriptor.ReceiverHosted { id: sr.get_u32(m, 4u64)? }
+    } else if which == 4u16 {
+        let pa_sr: StructReader = sr.get_struct(mut m, 0u16)?
+        RpcCapDescriptor.ReceiverAnswer { answer: read_promised_answer(mut m, pa_sr)? }
+    } else if which == 5u16 {
+        let tp_sr: StructReader = sr.get_struct(mut m, 0u16)?
+        RpcCapDescriptor.ThirdPartyHosted { vine_id: tp_sr.get_u32(m, 0u64)? }
+    } else {
+        fail CapnpError.RpcError { message: "unsupported CapDescriptor tag" }
+    }
+}
+
+priv fn write_payload(mut b: MessageBuilder, sb: StructBuilder, payload: RpcPayload, limits: Limits) fails { CapnpError } {
+    if payload.content.len() > 0u64 {
+        let loc: PointerLoc = sb.ptr_loc(0u16)?
+        embed_frame_at_pointer(payload.content.view_of(), limits, mut b, loc)?
+    }
+    if payload.cap_table.len() > 0u64 {
+        let lb: ListBuilder = sb.init_composite_list(mut b, 1u16, payload.cap_table.len().to_u32(), 1u16, 1u16)?
+        let idx: u32 = 0u32
+        for item in payload.cap_table {
+            let item_sb: StructBuilder = lb.get_struct(idx)?
+            write_cap_descriptor(mut b, item_sb, item)?
+            idx = idx + 1u32
+        }
+    }
+}
+
+priv fn read_payload(mut m: Message, sr: StructReader) -> RpcPayload fails { CapnpError } {
+    let content: Vec<u8> = if sr.ptr_loc(0u16) is .Some(loc) {
+        if sr.has_pointer(m, 0u16)? {
+            extract_pointer_as_frame(mut m, loc, sr.depth)?
+        } else {
+            Vec.new()
+        }
+    } else {
+        Vec.new()
+    }
+    let cap_table: Vec<RpcCapDescriptor> = Vec.new()
+    if sr.has_pointer(m, 1u16)? {
+        let lr: ListReader = sr.get_list(mut m, 1u16, ELEM_COMPOSITE)?
+        for i in 0u32..lr.len() {
+            let item_sr: StructReader = lr.get_struct(i)?
+            cap_table.push(read_cap_descriptor(mut m, item_sr)?)
+        }
+    }
+    RpcPayload { content, cap_table }
+}
+
+pub fn encode_rpc_message(msg: RpcMessage, limits: Limits) -> Vec<u8> fails { CapnpError } {
+    let b: MessageBuilder = MessageBuilder.new()
+    let root: StructBuilder = b.init_root_struct(1u16, 1u16)?
+    match msg {
+        .Unimplemented { raw_message } => {
+            root.set_u16(mut b, 0u64, MSG_UNIMPLEMENTED)?
+            if raw_message.len() > 0u64 {
+                let loc: PointerLoc = root.ptr_loc(0u16)?
+                embed_frame_at_pointer(raw_message.view_of(), limits, mut b, loc)?
+            }
+        },
+        .Abort { exception } => {
+            root.set_u16(mut b, 0u64, MSG_ABORT)?
+            let exc_sb: StructBuilder = root.init_struct(mut b, 0u16, 1u16, 2u16)?
+            write_exception(mut b, exc_sb, exception)?
+        },
+        .Bootstrap { question_id } => {
+            root.set_u16(mut b, 0u64, MSG_BOOTSTRAP)?
+            let boot_sb: StructBuilder = root.init_struct(mut b, 0u16, 1u16, 1u16)?
+            boot_sb.set_u32(mut b, 0u64, question_id)?
+        },
+        .Call { call } => {
+            root.set_u16(mut b, 0u64, MSG_CALL)?
+            let call_sb: StructBuilder = root.init_struct(mut b, 0u16, 3u16, 3u16)?
+            call_sb.set_u32(mut b, 0u64, call.question_id)?
+            call_sb.set_u16(mut b, 4u64, call.method_id)?
+            let send_tag: u16 = match call.send_results_to {
+                .Caller => 0u16,
+                .Yourself => 1u16,
+                .ThirdParty => 2u16,
+            }
+            call_sb.set_u16(mut b, 6u64, send_tag)?
+            call_sb.set_u64(mut b, 8u64, call.interface_id)?
+            call_sb.set_bool(mut b, 128u64, call.allow_third_party_tail_call)?
+            call_sb.set_bool(mut b, 129u64, call.no_promise_pipelining)?
+            call_sb.set_bool(mut b, 130u64, call.only_promise_pipeline)?
+            let tgt_sb: StructBuilder = call_sb.init_struct(mut b, 0u16, 1u16, 1u16)?
+            write_message_target(mut b, tgt_sb, call.target)?
+            let params_sb: StructBuilder = call_sb.init_struct(mut b, 1u16, 0u16, 2u16)?
+            write_payload(mut b, params_sb, call.params, limits)?
+        },
+        .Return { ret } => {
+            root.set_u16(mut b, 0u64, MSG_RETURN)?
+            let ret_sb: StructBuilder = root.init_struct(mut b, 0u16, 2u16, 1u16)?
+            ret_sb.set_u32(mut b, 0u64, ret.answer_id)?
+            ret_sb.set_bool_default_true(mut b, 32u64, ret.release_param_caps)?
+            ret_sb.set_bool(mut b, 33u64, ret.no_finish_needed)?
+            match ret.body {
+                .Results { payload } => {
+                    ret_sb.set_u16(mut b, 6u64, 0u16)?
+                    let pay_sb: StructBuilder = ret_sb.init_struct(mut b, 0u16, 0u16, 2u16)?
+                    write_payload(mut b, pay_sb, payload, limits)?
+                },
+                .Exception { exception } => {
+                    ret_sb.set_u16(mut b, 6u64, 1u16)?
+                    let exc_sb: StructBuilder = ret_sb.init_struct(mut b, 0u16, 1u16, 2u16)?
+                    write_exception(mut b, exc_sb, exception)?
+                },
+                .Canceled => {
+                    ret_sb.set_u16(mut b, 6u64, 2u16)?
+                },
+                .ResultsSentElsewhere => {
+                    ret_sb.set_u16(mut b, 6u64, 3u16)?
+                },
+                .TakeFromOtherQuestion { question_id } => {
+                    ret_sb.set_u16(mut b, 6u64, 4u16)?
+                    ret_sb.set_u32(mut b, 8u64, question_id)?
+                },
+                .AcceptFromThirdParty => {
+                    ret_sb.set_u16(mut b, 6u64, 5u16)?
+                },
+            }
+        },
+        .Finish { finish } => {
+            root.set_u16(mut b, 0u64, MSG_FINISH)?
+            let fin_sb: StructBuilder = root.init_struct(mut b, 0u16, 1u16, 0u16)?
+            fin_sb.set_u32(mut b, 0u64, finish.question_id)?
+            fin_sb.set_bool_default_true(mut b, 32u64, finish.release_result_caps)?
+            fin_sb.set_bool_default_true(mut b, 33u64, finish.require_early_cancellation_workaround)?
+        },
+        .Resolve { resolve } => {
+            root.set_u16(mut b, 0u64, MSG_RESOLVE)?
+            let res_sb: StructBuilder = root.init_struct(mut b, 0u16, 1u16, 1u16)?
+            res_sb.set_u32(mut b, 0u64, resolve.promise_id)?
+            match resolve.body {
+                .Cap { descriptor } => {
+                    res_sb.set_u16(mut b, 4u64, 0u16)?
+                    let cap_sb: StructBuilder = res_sb.init_struct(mut b, 0u16, 1u16, 1u16)?
+                    write_cap_descriptor(mut b, cap_sb, descriptor)?
+                },
+                .Exception { exception } => {
+                    res_sb.set_u16(mut b, 4u64, 1u16)?
+                    let exc_sb: StructBuilder = res_sb.init_struct(mut b, 0u16, 1u16, 2u16)?
+                    write_exception(mut b, exc_sb, exception)?
+                },
+            }
+        },
+        .Release { release } => {
+            root.set_u16(mut b, 0u64, MSG_RELEASE)?
+            let rel_sb: StructBuilder = root.init_struct(mut b, 0u16, 1u16, 0u16)?
+            rel_sb.set_u32(mut b, 0u64, release.id)?
+            rel_sb.set_u32(mut b, 4u64, release.reference_count)?
+        },
+        .Disembargo { disembargo } => {
+            root.set_u16(mut b, 0u64, MSG_DISEMBARGO)?
+            let dis_sb: StructBuilder = root.init_struct(mut b, 0u16, 1u16, 1u16)?
+            let tgt_sb: StructBuilder = dis_sb.init_struct(mut b, 0u16, 1u16, 1u16)?
+            write_message_target(mut b, tgt_sb, disembargo.target)?
+            match disembargo.context {
+                .SenderLoopback { embargo_id } => {
+                    dis_sb.set_u16(mut b, 4u64, 0u16)?
+                    dis_sb.set_u32(mut b, 0u64, embargo_id)?
+                },
+                .ReceiverLoopback { embargo_id } => {
+                    dis_sb.set_u16(mut b, 4u64, 1u16)?
+                    dis_sb.set_u32(mut b, 0u64, embargo_id)?
+                },
+                .Accept => {
+                    dis_sb.set_u16(mut b, 4u64, 2u16)?
+                },
+                .Provide { question_id } => {
+                    dis_sb.set_u16(mut b, 4u64, 3u16)?
+                    dis_sb.set_u32(mut b, 0u64, question_id)?
+                },
+            }
+        },
+        .Unknown { raw_message, .. } => {
+            return raw_message.clone()
+        },
+    }
+    b.to_bytes()
+}
+
+pub fn decode_rpc_message(frame: [u8], limits: Limits) -> RpcMessage fails { CapnpError } {
+    let m: Message = Message.from_bytes(frame, limits)?
+    let root: StructReader = m.read_root_struct()?
+    let which: u16 = root.get_u16(m, 0u64)?
+    if which == MSG_UNIMPLEMENTED {
+        let raw_message: Vec<u8> = if root.ptr_loc(0u16) is .Some(loc) {
+            if root.has_pointer(m, 0u16)? {
+                extract_pointer_as_frame(mut m, loc, root.depth)?
+            } else {
+                Vec.new()
+            }
+        } else {
+            Vec.new()
+        }
+        RpcMessage.Unimplemented { raw_message }
+    } else if which == MSG_ABORT {
+        let exc_sr: StructReader = root.get_struct(mut m, 0u16)?
+        RpcMessage.Abort { exception: read_exception(mut m, exc_sr)? }
+    } else if which == MSG_BOOTSTRAP {
+        let boot_sr: StructReader = root.get_struct(mut m, 0u16)?
+        RpcMessage.Bootstrap { question_id: boot_sr.get_u32(m, 0u64)? }
+    } else if which == MSG_CALL {
+        let call_sr: StructReader = root.get_struct(mut m, 0u16)?
+        let question_id: u32 = call_sr.get_u32(m, 0u64)?
+        let method_id: u16 = call_sr.get_u16(m, 4u64)?
+        let send_raw: u16 = call_sr.get_u16(m, 6u64)?
+        let send_results_to: RpcSendResultsTo = if send_raw == 0u16 {
+            RpcSendResultsTo.Caller
+        } else if send_raw == 1u16 {
+            RpcSendResultsTo.Yourself
+        } else {
+            RpcSendResultsTo.ThirdParty
+        }
+        let interface_id: u64 = call_sr.get_u64(m, 8u64)?
+        let allow_third_party_tail_call: bool = call_sr.get_bool(m, 128u64)?
+        let no_promise_pipelining: bool = call_sr.get_bool(m, 129u64)?
+        let only_promise_pipeline: bool = call_sr.get_bool(m, 130u64)?
+        let tgt_sr: StructReader = call_sr.get_struct(mut m, 0u16)?
+        let target: RpcMessageTarget = read_message_target(mut m, tgt_sr)?
+        let params_sr: StructReader = call_sr.get_struct(mut m, 1u16)?
+        let params: RpcPayload = read_payload(mut m, params_sr)?
+        RpcMessage.Call {
+            call: RpcCall {
+                question_id,
+                target,
+                interface_id,
+                method_id,
+                params,
+                send_results_to,
+                allow_third_party_tail_call,
+                no_promise_pipelining,
+                only_promise_pipeline,
+            },
+        }
+    } else if which == MSG_RETURN {
+        let ret_sr: StructReader = root.get_struct(mut m, 0u16)?
+        let answer_id: u32 = ret_sr.get_u32(m, 0u64)?
+        let release_param_caps: bool = ret_sr.get_bool_with_default(m, 32u64, true)?
+        let no_finish_needed: bool = ret_sr.get_bool(m, 33u64)?
+        let body_tag: u16 = ret_sr.get_u16(m, 6u64)?
+        let body: RpcReturnBody = if body_tag == 0u16 {
+            let pay_sr: StructReader = ret_sr.get_struct(mut m, 0u16)?
+            RpcReturnBody.Results { payload: read_payload(mut m, pay_sr)? }
+        } else if body_tag == 1u16 {
+            let exc_sr: StructReader = ret_sr.get_struct(mut m, 0u16)?
+            RpcReturnBody.Exception { exception: read_exception(mut m, exc_sr)? }
+        } else if body_tag == 2u16 {
+            RpcReturnBody.Canceled
+        } else if body_tag == 3u16 {
+            RpcReturnBody.ResultsSentElsewhere
+        } else if body_tag == 4u16 {
+            RpcReturnBody.TakeFromOtherQuestion { question_id: ret_sr.get_u32(m, 8u64)? }
+        } else if body_tag == 5u16 {
+            RpcReturnBody.AcceptFromThirdParty
+        } else {
+            fail CapnpError.RpcError { message: "unsupported Return union tag" }
+        }
+        RpcMessage.Return {
+            ret: RpcReturn {
+                answer_id,
+                release_param_caps,
+                no_finish_needed,
+                body,
+            },
+        }
+    } else if which == MSG_FINISH {
+        let fin_sr: StructReader = root.get_struct(mut m, 0u16)?
+        RpcMessage.Finish {
+            finish: RpcFinish {
+                question_id: fin_sr.get_u32(m, 0u64)?,
+                release_result_caps: fin_sr.get_bool_with_default(m, 32u64, true)?,
+                require_early_cancellation_workaround: fin_sr.get_bool_with_default(m, 33u64, true)?,
+            },
+        }
+    } else if which == MSG_RESOLVE {
+        let res_sr: StructReader = root.get_struct(mut m, 0u16)?
+        let promise_id: u32 = res_sr.get_u32(m, 0u64)?
+        let body_tag: u16 = res_sr.get_u16(m, 4u64)?
+        let body: RpcResolveBody = if body_tag == 0u16 {
+            let cap_sr: StructReader = res_sr.get_struct(mut m, 0u16)?
+            RpcResolveBody.Cap { descriptor: read_cap_descriptor(mut m, cap_sr)? }
+        } else if body_tag == 1u16 {
+            let exc_sr: StructReader = res_sr.get_struct(mut m, 0u16)?
+            RpcResolveBody.Exception { exception: read_exception(mut m, exc_sr)? }
+        } else {
+            fail CapnpError.RpcError { message: "unsupported Resolve union tag" }
+        }
+        RpcMessage.Resolve {
+            resolve: RpcResolve { promise_id, body },
+        }
+    } else if which == MSG_RELEASE {
+        let rel_sr: StructReader = root.get_struct(mut m, 0u16)?
+        RpcMessage.Release {
+            release: RpcRelease {
+                id: rel_sr.get_u32(m, 0u64)?,
+                reference_count: rel_sr.get_u32(m, 4u64)?,
+            },
+        }
+    } else if which == MSG_DISEMBARGO {
+        let dis_sr: StructReader = root.get_struct(mut m, 0u16)?
+        let tgt_sr: StructReader = dis_sr.get_struct(mut m, 0u16)?
+        let target: RpcMessageTarget = read_message_target(mut m, tgt_sr)?
+        let ctx_tag: u16 = dis_sr.get_u16(m, 4u64)?
+        let context: RpcDisembargoContext = if ctx_tag == 0u16 {
+            RpcDisembargoContext.SenderLoopback { embargo_id: dis_sr.get_u32(m, 0u64)? }
+        } else if ctx_tag == 1u16 {
+            RpcDisembargoContext.ReceiverLoopback { embargo_id: dis_sr.get_u32(m, 0u64)? }
+        } else if ctx_tag == 2u16 {
+            RpcDisembargoContext.Accept
+        } else if ctx_tag == 3u16 {
+            RpcDisembargoContext.Provide { question_id: dis_sr.get_u32(m, 0u64)? }
+        } else {
+            fail CapnpError.RpcError { message: "unsupported Disembargo context tag" }
+        }
+        RpcMessage.Disembargo {
+            disembargo: RpcDisembargo { target, context },
+        }
+    } else {
+        let copy: Vec<u8> = Vec.with_capacity(frame.len)
+        copy.push_bytes(frame)
+        RpcMessage.Unknown { tag: which, raw_message: move copy }
+    }
+}

@@ -1,0 +1,436 @@
+namespace acidcat.capnp
+
+pub fn encode_frame(b: MessageBuilder) -> Vec<u8> {
+    b.to_bytes()
+}
+
+pub fn inspect_frame_len(bytes: [u8], max_message_bytes: u64) -> Option<u64> fails { CapnpError } {
+    if bytes.len < 4u64 {
+        return .None
+    }
+    let seg_count_minus_one: u64 = std.bytes.load_u32_le(bytes, 0u64).to_u64()
+    if seg_count_minus_one >= MAX_SEGMENTS {
+        fail CapnpError.MalformedFrame { message: "Cap'n Proto segment count exceeds 512" }
+    }
+    let seg_count: u64 = seg_count_minus_one + 1u64
+    let header_words: u64 = (seg_count + 2u64) / 2u64
+    let header_bytes: u64 = header_words * 8u64
+    if header_bytes > max_message_bytes {
+        fail CapnpError.MessageTooBig { message: "Cap'n Proto header exceeds max_message_bytes" }
+    }
+    if bytes.len < header_bytes {
+        return .None
+    }
+    let total_words: u64 = header_words
+    for i in 0u64..seg_count {
+        let seg_words: u64 = std.bytes.load_u32_le(bytes, 4u64 + i * 4u64).to_u64()
+        total_words = total_words + seg_words
+        if total_words > max_message_bytes / 8u64 || total_words * 8u64 > max_message_bytes {
+            fail CapnpError.MessageTooBig { message: "Cap'n Proto message exceeds max_message_bytes" }
+        }
+    }
+    .Some(total_words * 8u64)
+}
+
+pub struct UnpackedFrameReader {
+    priv max_message_bytes: u64,
+    priv buf: Vec<u8>,
+    priv read_pos: u64,
+    priv expected_len: Option<u64>,
+}
+
+pub fn UnpackedFrameReader.new(max_message_bytes: u64) -> UnpackedFrameReader {
+    UnpackedFrameReader {
+        max_message_bytes,
+        buf: Vec.new(),
+        read_pos: 0u64,
+        expected_len: .None,
+    }
+}
+
+pub fn UnpackedFrameReader.has_pending_bytes(r: UnpackedFrameReader) -> bool {
+    r.read_pos < r.buf.len()
+}
+
+pub fn UnpackedFrameReader.push(mut r: UnpackedFrameReader, chunk: [u8]) -> Vec<Vec<u8>> fails { CapnpError } {
+    if chunk.len == 0u64 {
+        return Vec.new()
+    }
+    r.buf.push_bytes(chunk)
+    let frames: Vec<Vec<u8>> = Vec.new()
+    loop {
+        let avail: u64 = r.buf.len() - r.read_pos
+        if r.expected_len is .None {
+            if avail < 4u64 {
+                break
+            }
+            let view: [u8] = r.buf.view_range(r.read_pos, r.buf.len())
+            let len_opt: Option<u64> = inspect_frame_len(view, r.max_message_bytes)?
+            if len_opt is .Some(frame_len) {
+                r.expected_len = .Some(frame_len)
+            } else {
+                break
+            }
+        }
+        let .Some(need) = r.expected_len else { break }
+        if avail < need {
+            break
+        }
+        let frame: Vec<u8> = Vec.with_capacity(need)
+        frame.push_bytes(r.buf.view_range(r.read_pos, r.read_pos + need))
+        frames.push(move frame)
+        r.read_pos = r.read_pos + need
+        r.expected_len = .None
+    }
+    if r.read_pos == r.buf.len() {
+        r.buf.clear()
+        r.read_pos = 0u64
+    } else if r.read_pos > 4096u64 {
+        r.buf.consume(r.read_pos)
+        r.read_pos = 0u64
+    }
+    frames
+}
+
+priv fn is_zero_word(bytes: [u8], at: u64) -> bool {
+    std.bytes.load_u64_le(bytes, at) == 0u64
+}
+
+priv fn non_zero_count(bytes: [u8], at: u64) -> u64 {
+    let count: u64 = 0u64
+    for b in 0u64..8u64 {
+        if bytes[at + b] != 0u8 {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+priv fn popcount_u8(byte: u8) -> u64 {
+    std.u32.popcount(byte.to_u32()).to_u64()
+}
+
+pub fn pack_frame(unpacked: [u8]) -> Vec<u8> fails { CapnpError } {
+    if unpacked.len % 8u64 != 0u64 {
+        fail CapnpError.MalformedFrame { message: "Cap'n Proto frame length must be a multiple of 8 bytes" }
+    }
+    let out: Vec<u8> = Vec.with_capacity(unpacked.len)
+    let i: u64 = 0u64
+    let len: u64 = unpacked.len
+    while i < len {
+        let tag: u8 = 0u8
+        let non_zero: [u8; 8] = [0u8; 8]
+        let nz_len: u64 = 0u64
+        for b in 0u64..8u64 {
+            let v: u8 = unpacked[i + b]
+            if v != 0u8 {
+                tag = tag | (1u64 << b).to_u8()
+                non_zero[nz_len] = v
+                nz_len = nz_len + 1u64
+            }
+        }
+        out.push(tag)
+        for j in 0u64..nz_len {
+            out.push(non_zero[j])
+        }
+        i = i + 8u64
+        if tag == 0u8 {
+            let zero_words: u64 = 0u64
+            while i < len && zero_words < 255u64 && is_zero_word(unpacked, i) {
+                zero_words = zero_words + 1u64
+                i = i + 8u64
+            }
+            out.push(zero_words.to_u8())
+        } else if tag == 255u8 {
+            let literal_words: u64 = 0u64
+            let start: u64 = i
+            while i < len && literal_words < 255u64 && non_zero_count(unpacked, i) >= 7u64 {
+                literal_words = literal_words + 1u64
+                i = i + 8u64
+            }
+            out.push(literal_words.to_u8())
+            if literal_words > 0u64 {
+                out.push_bytes(unpacked[start..i])
+            }
+        }
+    }
+    out
+}
+
+pub struct PackedFrameReader {
+    priv max_message_bytes: u64,
+    priv max_words: u64,
+    priv buf: Vec<u8>,
+    priv read_pos: u64,
+    priv header_words: Option<u64>,
+    priv expected_words: Option<u64>,
+    priv header_bytes: Vec<u8>,
+    priv has_frame_bytes: bool,
+    priv frame_bytes: Vec<u8>,
+    priv unpacked_words: u64,
+}
+
+pub fn PackedFrameReader.new(max_message_bytes: u64) -> PackedFrameReader {
+    PackedFrameReader {
+        max_message_bytes,
+        max_words: max_message_bytes / 8u64,
+        buf: Vec.new(),
+        read_pos: 0u64,
+        header_words: .None,
+        expected_words: .None,
+        header_bytes: Vec.new(),
+        has_frame_bytes: false,
+        frame_bytes: Vec.new(),
+        unpacked_words: 0u64,
+    }
+}
+
+pub fn PackedFrameReader.has_pending_bytes(r: PackedFrameReader) -> bool {
+    r.read_pos < r.buf.len() || r.unpacked_words > 0u64
+}
+
+pub fn PackedFrameReader.push(mut r: PackedFrameReader, chunk: [u8]) -> Vec<Vec<u8>> fails { CapnpError } {
+    if chunk.len == 0u64 {
+        return Vec.new()
+    }
+    r.buf.push_bytes(chunk)
+    let frames: Vec<Vec<u8>> = Vec.new()
+    loop {
+        if r.read_pos >= r.buf.len() {
+            break
+        }
+        let start_pos: u64 = r.read_pos
+        let tag: u8 = r.buf.byte(start_pos)
+        let avail: u64 = r.buf.len() - start_pos
+        if tag == 0u8 {
+            if avail < 2u64 {
+                break
+            }
+            let zero_words: u64 = r.buf.byte(start_pos + 1u64).to_u64() + 1u64
+            r.read_pos = start_pos + 2u64
+            append_zero_words(mut r, zero_words, mut frames)?
+            continue
+        }
+        if tag == 255u8 {
+            if avail < 10u64 {
+                break
+            }
+            let extra_words: u64 = r.buf.byte(start_pos + 9u64).to_u64()
+            let needed: u64 = 10u64 + extra_words * 8u64
+            if avail < needed {
+                break
+            }
+            let first_word: [u8; 8] = load_8_bytes(r.buf, start_pos + 1u64)
+            append_literal_word(mut r, first_word, mut frames)?
+            for w in 0u64..extra_words {
+                let lit: [u8; 8] = load_8_bytes(r.buf, start_pos + 10u64 + w * 8u64)
+                append_literal_word(mut r, lit, mut frames)?
+            }
+            r.read_pos = start_pos + needed
+            continue
+        }
+        let count: u64 = popcount_u8(tag)
+        if avail < 1u64 + count {
+            break
+        }
+        let word: [u8; 8] = [0u8; 8]
+        let src: u64 = start_pos + 1u64
+        for b in 0u64..8u64 {
+            if (tag & (1u64 << b).to_u8()) != 0u8 {
+                word[b] = r.buf.byte(src)
+                src = src + 1u64
+            }
+        }
+        r.read_pos = src
+        append_literal_word(mut r, word, mut frames)?
+    }
+    if r.read_pos == r.buf.len() {
+        r.buf.clear()
+        r.read_pos = 0u64
+    } else if r.read_pos > 4096u64 {
+        r.buf.consume(r.read_pos)
+        r.read_pos = 0u64
+    }
+    frames
+}
+
+priv fn load_8_bytes(buf: Vec<u8>, at: u64) -> [u8; 8] {
+    let out: [u8; 8] = [0u8; 8]
+    for b in 0u64..8u64 {
+        out[b] = buf.byte(at + b)
+    }
+    out
+}
+
+priv fn set_packed_byte(mut buf: Vec<u8>, pos: u64, v: u8) fails { CapnpError } {
+    try {
+        buf.set(pos, v)?
+    } catch {
+        std.NotFound { .. } => fail CapnpError.MalformedFrame { message: "packed frame write out of bounds" },
+    }
+}
+
+priv fn append_zero_words(mut r: PackedFrameReader, count: u64, mut frames: Vec<Vec<u8>>) fails { CapnpError } {
+    let limit: u64 = r.expected_words ?? r.max_words
+    if count > limit || r.unpacked_words > limit - count {
+        if r.expected_words is .Some(_) && count <= r.max_words && r.unpacked_words <= r.max_words - count {
+            fail CapnpError.MalformedFrame { message: "packed zero run extends past Cap'n Proto message boundary" }
+        }
+        fail CapnpError.MessageTooBig { message: "Cap'n Proto message exceeds max_message_bytes" }
+    }
+    if r.has_frame_bytes {
+        r.unpacked_words = r.unpacked_words + count
+        maybe_emit_packed_frame(mut r, mut frames)
+        return
+    }
+    let zero_word: [u8; 8] = [0u8; 8]
+    for _ in 0u64..count {
+        append_literal_word(mut r, zero_word, mut frames)?
+    }
+}
+
+priv fn append_literal_word(mut r: PackedFrameReader, word: [u8; 8], mut frames: Vec<Vec<u8>>) fails { CapnpError } {
+    let limit: u64 = r.expected_words ?? r.max_words
+    if r.unpacked_words + 1u64 > limit {
+        if r.expected_words is .Some(_) {
+            fail CapnpError.MalformedFrame { message: "packed literal run extends past Cap'n Proto message boundary" }
+        }
+        fail CapnpError.MessageTooBig { message: "Cap'n Proto message exceeds max_message_bytes" }
+    }
+    if r.has_frame_bytes {
+        let off: u64 = r.unpacked_words * 8u64
+        for b in 0u64..8u64 {
+            set_packed_byte(mut r.frame_bytes, off + b, word[b])?
+        }
+        r.unpacked_words = r.unpacked_words + 1u64
+        maybe_emit_packed_frame(mut r, mut frames)
+        return
+    }
+    if r.header_words is .None {
+        let seg_count_minus_one: u64 = word[0u64].to_u64()
+            | (word[1u64].to_u64() << 8u64)
+            | (word[2u64].to_u64() << 16u64)
+            | (word[3u64].to_u64() << 24u64)
+        if seg_count_minus_one >= MAX_SEGMENTS {
+            fail CapnpError.MalformedFrame { message: "Cap'n Proto segment count exceeds 512" }
+        }
+        let seg_count: u64 = seg_count_minus_one + 1u64
+        let hdr_words: u64 = (seg_count + 2u64) / 2u64
+        if hdr_words * 8u64 > r.max_message_bytes {
+            fail CapnpError.MessageTooBig { message: "Cap'n Proto header exceeds max_message_bytes" }
+        }
+        r.header_words = .Some(hdr_words)
+        r.header_bytes = Vec.zeroed_u8(hdr_words * 8u64)
+    }
+    let off: u64 = r.unpacked_words * 8u64
+    for b in 0u64..8u64 {
+        set_packed_byte(mut r.header_bytes, off + b, word[b])?
+    }
+    r.unpacked_words = r.unpacked_words + 1u64
+    let .Some(hw) = r.header_words else { return }
+    if r.unpacked_words == hw {
+        let expected_opt: Option<u64> = inspect_frame_len(r.header_bytes.view_of(), r.max_message_bytes)?
+        let .Some(expected_bytes) = expected_opt else {
+            fail CapnpError.MalformedFrame { message: "incomplete Cap'n Proto header" }
+        }
+        r.expected_words = .Some(expected_bytes / 8u64)
+        let frame: Vec<u8> = Vec.zeroed_u8(expected_bytes)
+        frame.copy_from_slice(0u64, r.header_bytes.view_of(), 0u64, r.header_bytes.len())
+        r.frame_bytes = move frame
+        r.has_frame_bytes = true
+        maybe_emit_packed_frame(mut r, mut frames)
+    }
+}
+
+priv fn maybe_emit_packed_frame(mut r: PackedFrameReader, mut frames: Vec<Vec<u8>>) {
+    let .Some(exp) = r.expected_words else { return }
+    if r.unpacked_words != exp {
+        return
+    }
+    if r.has_frame_bytes {
+        frames.push(r.frame_bytes.clone())
+    }
+    r.header_words = .None
+    r.expected_words = .None
+    r.header_bytes = Vec.new()
+    r.has_frame_bytes = false
+    r.frame_bytes = Vec.new()
+    r.unpacked_words = 0u64
+}
+
+pub fn unpack_frame(packed: [u8], max_message_bytes: u64) -> Vec<u8> fails { CapnpError } {
+    let reader: PackedFrameReader = PackedFrameReader.new(max_message_bytes)
+    let frames: Vec<Vec<u8>> = reader.push(packed)?
+    if frames.len() != 1u64 || reader.has_pending_bytes() {
+        fail CapnpError.MalformedFrame { message: "incomplete or trailing bytes in packed Cap'n Proto frame" }
+    }
+    try {
+        frames.get(0u64)?
+    } catch {
+        std.NotFound { .. } => fail CapnpError.MalformedFrame { message: "empty packed Cap'n Proto frame" },
+    }
+}
+
+@derive(std.Eq)
+pub struct WsFrameError {
+    pub close_code: u16,
+    pub error: CapnpError,
+}
+
+pub fn ws_encode_binary_frame(unpacked: [u8], packed: bool, max_message_bytes: u64) -> Vec<u8> fails { CapnpError } {
+    let expected_opt: Option<u64> = inspect_frame_len(unpacked, max_message_bytes)?
+    let .Some(expected) = expected_opt else {
+        fail CapnpError.MalformedFrame { message: "incomplete Cap'n Proto frame" }
+    }
+    if expected != unpacked.len {
+        fail CapnpError.MalformedFrame { message: "trailing bytes in Cap'n Proto frame" }
+    }
+    if packed {
+        pack_frame(unpacked)?
+    } else {
+        let out: Vec<u8> = Vec.with_capacity(unpacked.len)
+        out.push_bytes(unpacked)
+        out
+    }
+}
+
+pub fn ws_decode_binary_frame(payload: [u8], packed: bool, max_message_bytes: u64) -> Vec<u8> fails { WsFrameError } {
+    if payload.len > max_message_bytes {
+        fail WsFrameError {
+            close_code: WS_CLOSE_MESSAGE_TOO_BIG,
+            error: CapnpError.MessageTooBig { message: "WebSocket frame exceeds max_message_bytes" },
+        }
+    }
+    try {
+        if packed {
+            unpack_frame(payload, max_message_bytes)?
+        } else {
+            let expected_opt: Option<u64> = inspect_frame_len(payload, max_message_bytes)?
+            let .Some(expected) = expected_opt else {
+                fail CapnpError.MalformedFrame { message: "incomplete Cap'n Proto frame" }
+            }
+            if expected != payload.len {
+                fail CapnpError.MalformedFrame { message: "trailing bytes in Cap'n Proto frame" }
+            }
+            let out: Vec<u8> = Vec.with_capacity(payload.len)
+            out.push_bytes(payload)
+            out
+        }
+    } catch {
+        CapnpError.MessageTooBig { message } => fail WsFrameError {
+            close_code: WS_CLOSE_MESSAGE_TOO_BIG,
+            error: CapnpError.MessageTooBig { message },
+        },
+        err => fail WsFrameError {
+            close_code: WS_CLOSE_PROTOCOL_ERROR,
+            error: err,
+        },
+    }
+}
+
+pub fn ws_reject_text_frame() -> WsFrameError {
+    WsFrameError {
+        close_code: WS_CLOSE_UNSUPPORTED_DATA,
+        error: CapnpError.MalformedFrame { message: "text frames are not allowed on Cap'n Proto WebSocket" },
+    }
+}

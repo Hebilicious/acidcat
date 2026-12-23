@@ -131,6 +131,22 @@ packages {
     }
   }
 
+  ["capnp-blood"] {
+    displayName = "acidcat.capnp (Blood)"
+    paths { "packages/capnp-blood/**" }
+    tag = "packages/capnp-blood/v{version}"
+    changelog = "packages/capnp-blood/CHANGELOG.md"
+    version {
+      bump = "release"
+      files {
+        new PatternVersionFile {
+          path = "packages/capnp-blood/package.blood"
+          pattern = #"version:\s*"(?<version>[^"]+)""#
+        }
+      }
+    }
+  }
+
   ["tooling"] = module.toolingPackage(new Listing {
     ".agents/**"
     ".claude/**"

@@ -1,0 +1,314 @@
+namespace acidcat.capnp
+
+pub const DEFAULT_MAX_MESSAGE_BYTES: u64 = 8_388_608u64
+pub const DEFAULT_TRAVERSAL_LIMIT_WORDS: u64 = 8_388_608u64
+pub const DEFAULT_NESTING_LIMIT: u64 = 64u64
+pub const MAX_SEGMENTS: u64 = 512u64
+
+pub const TLS_ALPN_PROTOCOL: str = "acidcat-capnp"
+pub const WS_SUBPROTOCOL: str = "acidcat.capnp.v1"
+
+pub const WS_CLOSE_NORMAL: u16 = 1000u16
+pub const WS_CLOSE_PROTOCOL_ERROR: u16 = 1002u16
+pub const WS_CLOSE_UNSUPPORTED_DATA: u16 = 1003u16
+pub const WS_CLOSE_MESSAGE_TOO_BIG: u16 = 1009u16
+
+pub const MIN_TIMESTAMP_MS: i64 = -62_167_219_200_000i64
+pub const MAX_TIMESTAMP_MS: i64 = 253_402_300_799_999i64
+
+pub const ELEM_VOID: u8 = 0u8
+pub const ELEM_BIT: u8 = 1u8
+pub const ELEM_BYTE: u8 = 2u8
+pub const ELEM_TWO_BYTES: u8 = 3u8
+pub const ELEM_FOUR_BYTES: u8 = 4u8
+pub const ELEM_EIGHT_BYTES: u8 = 5u8
+pub const ELEM_POINTER: u8 = 6u8
+pub const ELEM_COMPOSITE: u8 = 7u8
+
+@derive(std.Eq, std.Copy)
+pub struct Limits {
+    pub max_message_bytes: u64 = DEFAULT_MAX_MESSAGE_BYTES,
+    pub traversal_limit_words: u64 = DEFAULT_TRAVERSAL_LIMIT_WORDS,
+    pub nesting_limit: u64 = DEFAULT_NESTING_LIMIT,
+}
+
+pub fn Limits.default() -> Limits {
+    Limits {
+        max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
+        traversal_limit_words: DEFAULT_TRAVERSAL_LIMIT_WORDS,
+        nesting_limit: DEFAULT_NESTING_LIMIT,
+    }
+}
+
+@derive(std.Eq)
+pub enum CapnpError {
+    MessageTooBig { message: str },
+    MalformedFrame { message: str },
+    OutOfBounds { message: str },
+    TraversalLimitExceeded,
+    NestingLimitExceeded,
+    InvalidPointer { message: str },
+    InvalidUtf8 { message: str },
+    InvalidArgument { message: str },
+    ZstdError { message: str },
+    IoError { message: str },
+    RpcError { message: str },
+}
+
+pub fn CapnpError.message(e: CapnpError) -> str {
+    match e {
+        .MessageTooBig { message } => message.clone(),
+        .MalformedFrame { message } => message.clone(),
+        .OutOfBounds { message } => message.clone(),
+        .TraversalLimitExceeded => "Cap'n Proto traversal limit exceeded",
+        .NestingLimitExceeded => "Cap'n Proto nesting limit exceeded",
+        .InvalidPointer { message } => message.clone(),
+        .InvalidUtf8 { message } => message.clone(),
+        .InvalidArgument { message } => message.clone(),
+        .ZstdError { message } => message.clone(),
+        .IoError { message } => message.clone(),
+        .RpcError { message } => message.clone(),
+    }
+}
+
+impl std.Show for CapnpError {
+    fn show(e: CapnpError, mut out: str) {
+        out.push(e.message())
+    }
+}
+
+@derive(std.Eq, std.Copy)
+pub enum DecodedPointer {
+    Null,
+    Struct { offset_words: i64, data_words: u16, ptr_count: u16 },
+    List { offset_words: i64, elem_size: u8, count: u32 },
+    Far { double_far: bool, offset_words: u32, target_segment: u32 },
+    Capability { index: u32 },
+}
+
+pub fn decode_signed_30(word: u64) -> i64 {
+    let raw: u64 = (word >> 2u64) & 0x3fff_ffffu64
+    if raw >= 0x2000_0000u64 {
+        raw.cast_signed() - 0x4000_0000i64
+    } else {
+        raw.cast_signed()
+    }
+}
+
+pub fn encode_signed_30(offset_words: i64) -> u64 fails { CapnpError } {
+    if offset_words < -0x2000_0000i64 || offset_words > 0x1fff_ffffi64 {
+        fail CapnpError.InvalidPointer { message: "pointer offset out of 30-bit signed range" }
+    }
+    let u: u64 = if offset_words < 0i64 {
+        (offset_words + 0x4000_0000i64).cast_unsigned()
+    } else {
+        offset_words.cast_unsigned()
+    }
+    (u & 0x3fff_ffffu64) << 2u64
+}
+
+pub fn decode_pointer_word(word: u64) -> DecodedPointer fails { CapnpError } {
+    if word == 0u64 {
+        return DecodedPointer.Null
+    }
+    let tag: u64 = word & 3u64
+    if tag == 0u64 {
+        DecodedPointer.Struct {
+            offset_words: decode_signed_30(word),
+            data_words: ((word >> 32u64) & 0xffffu64).to_u16(),
+            ptr_count: ((word >> 48u64) & 0xffffu64).to_u16(),
+        }
+    } else if tag == 1u64 {
+        DecodedPointer.List {
+            offset_words: decode_signed_30(word),
+            elem_size: ((word >> 32u64) & 7u64).to_u8(),
+            count: (word >> 35u64).to_u32(),
+        }
+    } else if tag == 2u64 {
+        let double_far: bool = ((word >> 2u64) & 1u64) != 0u64
+        let offset_words: u32 = ((word >> 3u64) & 0x1fff_ffffu64).to_u32()
+        let target_segment: u32 = (word >> 32u64).to_u32()
+        DecodedPointer.Far { double_far, offset_words, target_segment }
+    } else {
+        let kind: u64 = (word >> 2u64) & 0x3fff_ffffu64
+        if kind != 0u64 {
+            fail CapnpError.InvalidPointer { message: "unsupported other pointer kind" }
+        }
+        DecodedPointer.Capability { index: (word >> 32u64).to_u32() }
+    }
+}
+
+pub fn encode_struct_pointer(offset_words: i64, data_words: u16, ptr_count: u16) -> u64 fails { CapnpError } {
+    let off: u64 = encode_signed_30(offset_words)?
+    off | (data_words.to_u64() << 32u64) | (ptr_count.to_u64() << 48u64)
+}
+
+pub fn encode_list_pointer(offset_words: i64, elem_size: u8, count: u32) -> u64 fails { CapnpError } {
+    if elem_size > 7u8 || count > 0x1fff_ffffu32 {
+        fail CapnpError.InvalidPointer { message: "list pointer field out of range" }
+    }
+    let off: u64 = encode_signed_30(offset_words)?
+    1u64 | off | (elem_size.to_u64() << 32u64) | (count.to_u64() << 35u64)
+}
+
+pub fn encode_far_pointer(double_far: bool, offset_words: u32, target_segment: u32) -> u64 fails { CapnpError } {
+    if offset_words > 0x1fff_ffffu32 {
+        fail CapnpError.InvalidPointer { message: "far pointer offset out of 29-bit range" }
+    }
+    let dbl: u64 = if double_far { 4u64 } else { 0u64 }
+    2u64 | dbl | (offset_words.to_u64() << 3u64) | (target_segment.to_u64() << 32u64)
+}
+
+pub fn encode_cap_pointer(index: u32) -> u64 {
+    3u64 | (index.to_u64() << 32u64)
+}
+
+pub fn encode_composite_tag(elem_count: u32, data_words: u16, ptr_count: u16) -> u64 fails { CapnpError } {
+    if elem_count > 0x1fff_ffffu32 {
+        fail CapnpError.InvalidPointer { message: "composite list element count out of range" }
+    }
+    (elem_count.to_u64() << 2u64) | (data_words.to_u64() << 32u64) | (ptr_count.to_u64() << 48u64)
+}
+
+pub fn list_data_bytes(elem_size: u8, count: u32) -> u64 {
+    let n: u64 = count.to_u64()
+    if elem_size == ELEM_VOID {
+        0u64
+    } else if elem_size == ELEM_BIT {
+        (n + 7u64) / 8u64
+    } else if elem_size == ELEM_BYTE {
+        n
+    } else if elem_size == ELEM_TWO_BYTES {
+        n * 2u64
+    } else if elem_size == ELEM_FOUR_BYTES {
+        n * 4u64
+    } else {
+        n * 8u64
+    }
+}
+
+pub fn bytes_to_words_ceil(byte_len: u64) -> u64 {
+    (byte_len + 7u64) / 8u64
+}
+
+priv const DAY_MS: i64 = 86_400_000i64
+priv const ERA_DAYS: i64 = 146_097i64
+priv const EPOCH_DAY: i64 = 719_468i64 + ERA_DAYS
+
+priv fn parse_digit_pair(bytes: [u8], at: u64) -> Option<i64> {
+    let a: u8 = bytes[at]
+    let b: u8 = bytes[at + 1u64]
+    if a < 48u8 || a > 57u8 || b < 48u8 || b > 57u8 {
+        return .None
+    }
+    .Some(((a - 48u8).to_i64() * 10i64) + (b - 48u8).to_i64())
+}
+
+priv fn days_in_month(year: i64, month: i64) -> i64 {
+    if month == 2i64 {
+        let leap: bool = (year % 4i64 == 0i64) && ((year % 100i64 != 0i64) || (year % 400i64 == 0i64))
+        if leap { 29i64 } else { 28i64 }
+    } else if month == 4i64 || month == 6i64 || month == 9i64 || month == 11i64 {
+        30i64
+    } else {
+        31i64
+    }
+}
+
+pub fn parse_timestamp_ms(s: str) -> Option<i64> {
+    let raw: Vec<u8> = std.bytes.of_str(s)
+    let bytes: [u8] = raw.view_of()
+    if bytes.len != 24u64 {
+        return .None
+    }
+    if bytes[4u64] != 45u8
+        || bytes[7u64] != 45u8
+        || bytes[10u64] != 84u8
+        || bytes[13u64] != 58u8
+        || bytes[16u64] != 58u8
+        || bytes[19u64] != 46u8
+        || bytes[23u64] != 90u8
+    {
+        return .None
+    }
+    let .Some(y_hi) = parse_digit_pair(bytes, 0u64) else { return .None }
+    let .Some(y_lo) = parse_digit_pair(bytes, 2u64) else { return .None }
+    let .Some(month_raw) = parse_digit_pair(bytes, 5u64) else { return .None }
+    let .Some(day) = parse_digit_pair(bytes, 8u64) else { return .None }
+    let .Some(hour) = parse_digit_pair(bytes, 11u64) else { return .None }
+    let .Some(minute) = parse_digit_pair(bytes, 14u64) else { return .None }
+    let .Some(second) = parse_digit_pair(bytes, 17u64) else { return .None }
+    let .Some(ms_hi) = parse_digit_pair(bytes, 20u64) else { return .None }
+    let ms_lo_b: u8 = bytes[22u64]
+    if ms_lo_b < 48u8 || ms_lo_b > 57u8 {
+        return .None
+    }
+    let ms: i64 = ms_hi * 10i64 + (ms_lo_b - 48u8).to_i64()
+    let year_orig: i64 = y_hi * 100i64 + y_lo
+    if year_orig > 9999i64 || month_raw < 1i64 || month_raw > 12i64 || day < 1i64 || hour > 23i64 || minute > 59i64 || second > 59i64 || ms > 999i64 {
+        return .None
+    }
+    if day > days_in_month(year_orig, month_raw) {
+        return .None
+    }
+    let y: i64 = if month_raw <= 2i64 { year_orig - 1i64 } else { year_orig }
+    let m: i64 = if month_raw <= 2i64 { month_raw + 12i64 } else { month_raw }
+    let y_shifted: i64 = y + 400i64
+    let days: i64 = 365i64 * y_shifted + y_shifted / 4i64 - y_shifted / 100i64 + y_shifted / 400i64 + (153i64 * (m - 3i64) + 2i64) / 5i64 + day - 1i64 - EPOCH_DAY
+    let clock: i64 = ((hour * 60i64 + minute) * 60i64 + second) * 1000i64 + ms
+    .Some(days * DAY_MS + clock)
+}
+
+pub fn format_timestamp_ms(ms: i64) -> str fails { CapnpError } {
+    if ms < MIN_TIMESTAMP_MS || ms > MAX_TIMESTAMP_MS {
+        fail CapnpError.InvalidArgument { message: "timestampMs out of range" }
+    }
+    let shifted: i64 = ms + EPOCH_DAY * DAY_MS
+    let days: i64 = shifted / DAY_MS
+    let clock: i64 = shifted % DAY_MS
+    let era: i64 = days / ERA_DAYS
+    let day_in_era: i64 = days % ERA_DAYS
+    let year_in_era: i64 = (day_in_era - day_in_era / 1460i64 + day_in_era / 36_524i64 - day_in_era / 146_096i64) / 365i64
+    let doy: i64 = day_in_era - (365i64 * year_in_era + year_in_era / 4i64 - year_in_era / 100i64)
+    let mp: i64 = (5i64 * doy + 2i64) / 153i64
+    let day_zero: i64 = doy - (153i64 * mp + 2i64) / 5i64
+    let year_base: i64 = year_in_era + (era - 1i64) * 400i64
+    let month_raw: i64 = mp + 3i64
+    let year: i64 = if month_raw > 12i64 { year_base + 1i64 } else { year_base }
+    let month: i64 = if month_raw > 12i64 { month_raw - 12i64 } else { month_raw }
+    let day: i64 = day_zero + 1i64
+
+    let hour: i64 = clock / 3_600_000i64
+    let minute: i64 = (clock / 60_000i64) % 60i64
+    let second: i64 = (clock / 1000i64) % 60i64
+    let millis: i64 = clock % 1000i64
+
+    let buf: Vec<u8> = Vec.with_capacity(24u64)
+    push_two_digits(mut buf, year / 100i64)
+    push_two_digits(mut buf, year % 100i64)
+    buf.push(45u8)
+    push_two_digits(mut buf, month)
+    buf.push(45u8)
+    push_two_digits(mut buf, day)
+    buf.push(84u8)
+    push_two_digits(mut buf, hour)
+    buf.push(58u8)
+    push_two_digits(mut buf, minute)
+    buf.push(58u8)
+    push_two_digits(mut buf, second)
+    buf.push(46u8)
+    push_two_digits(mut buf, millis / 10i64)
+    buf.push((48i64 + (millis % 10i64)).to_u8())
+    buf.push(90u8)
+
+    try {
+        buf.into_str()?
+    } catch {
+        std.Malformed { .. } => fail CapnpError.InvalidUtf8 { message: "timestamp formatting produced invalid UTF-8" },
+    }
+}
+
+priv fn push_two_digits(mut buf: Vec<u8>, v: i64) {
+    buf.push((48i64 + (v / 10i64)).to_u8())
+    buf.push((48i64 + (v % 10i64)).to_u8())
+}

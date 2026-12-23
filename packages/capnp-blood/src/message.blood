@@ -1,0 +1,1383 @@
+namespace acidcat.capnp
+
+@derive(std.Eq, std.Copy)
+pub struct PointerLoc {
+    pub segment_id: u32,
+    pub byte_offset: u64,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct CapTable {
+    pub count: u32,
+}
+
+pub fn CapTable.empty() -> CapTable {
+    CapTable { count: 0u32 }
+}
+
+pub fn CapTable.with_count(count: u32) -> CapTable {
+    CapTable { count }
+}
+
+pub struct Message {
+    priv segments: Vec<Vec<u8>>,
+    pub limits: Limits,
+    pub traversal_remaining_words: u64,
+    pub cap_table: CapTable,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct StructReader {
+    pub segment_id: u32,
+    pub byte_offset: u64,
+    pub data_words: u16,
+    pub ptr_count: u16,
+    pub depth: u64,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct ListReader {
+    pub segment_id: u32,
+    pub byte_offset: u64,
+    pub elem_size: u8,
+    pub count: u32,
+    pub elem_data_words: u16,
+    pub elem_ptr_count: u16,
+    pub depth: u64,
+}
+
+@derive(std.Eq, std.Copy)
+pub enum ResolvedPointer {
+    Null,
+    Struct { reader: StructReader },
+    List { reader: ListReader },
+    Capability { index: u32 },
+}
+
+pub fn StructReader.empty(depth: u64) -> StructReader {
+    StructReader {
+        segment_id: 0u32,
+        byte_offset: 0u64,
+        data_words: 0u16,
+        ptr_count: 0u16,
+        depth,
+    }
+}
+
+pub fn ListReader.empty(elem_size: u8, depth: u64) -> ListReader {
+    ListReader {
+        segment_id: 0u32,
+        byte_offset: 0u64,
+        elem_size,
+        count: 0u32,
+        elem_data_words: 0u16,
+        elem_ptr_count: 0u16,
+        depth,
+    }
+}
+
+pub fn Message.from_bytes(bytes: [u8], limits: Limits) -> Message fails { CapnpError } {
+    if bytes.len > limits.max_message_bytes {
+        fail CapnpError.MessageTooBig { message: "Cap'n Proto message exceeds max_message_bytes" }
+    }
+    let expected_opt: Option<u64> = inspect_frame_len(bytes, limits.max_message_bytes)?
+    let .Some(expected) = expected_opt else {
+        fail CapnpError.MalformedFrame { message: "incomplete Cap'n Proto frame header" }
+    }
+    if expected != bytes.len {
+        fail CapnpError.MalformedFrame { message: "incomplete or trailing bytes in Cap'n Proto frame" }
+    }
+    let seg_count: u64 = std.bytes.load_u32_le(bytes, 0u64).to_u64() + 1u64
+    let header_bytes: u64 = ((seg_count + 2u64) / 2u64) * 8u64
+    let segments: Vec<Vec<u8>> = Vec.with_capacity(seg_count)
+    let cursor: u64 = header_bytes
+    for i in 0u64..seg_count {
+        let seg_words: u64 = std.bytes.load_u32_le(bytes, 4u64 + i * 4u64).to_u64()
+        let seg_bytes: u64 = seg_words * 8u64
+        if cursor > bytes.len || seg_bytes > bytes.len - cursor {
+            fail CapnpError.MalformedFrame { message: "segment length exceeds frame size" }
+        }
+        let seg: Vec<u8> = Vec.with_capacity(seg_bytes)
+        seg.push_bytes(bytes[cursor..cursor + seg_bytes])
+        segments.push(move seg)
+        cursor = cursor + seg_bytes
+    }
+    Message {
+        segments,
+        limits,
+        traversal_remaining_words: limits.traversal_limit_words,
+        cap_table: CapTable.empty(),
+    }
+}
+
+pub fn Message.segment_count(m: Message) -> u64 {
+    m.segments.len()
+}
+
+pub fn Message.segment_bytes(m: view Message, seg_id: u32) -> [u8] from { m } fails { CapnpError } {
+    let idx: u64 = seg_id.to_u64()
+    let .Some(seg) = m.segments.get_view(idx) else {
+        fail CapnpError.OutOfBounds { message: "segment index out of bounds" }
+    }
+    seg.view_of()
+}
+
+priv fn charge_words(mut m: Message, words: u64) fails { CapnpError } {
+    let cost: u64 = if words == 0u64 { 1u64 } else { words }
+    if cost > m.traversal_remaining_words {
+        fail CapnpError.TraversalLimitExceeded
+    }
+    m.traversal_remaining_words = m.traversal_remaining_words - cost
+}
+
+priv fn read_word_at(m: Message, seg_id: u32, byte_offset: u64) -> u64 fails { CapnpError } {
+    let seg: [u8] = m.segment_bytes(seg_id)?
+    if byte_offset % 8u64 != 0u64 || byte_offset > seg.len || seg.len - byte_offset < 8u64 {
+        fail CapnpError.OutOfBounds { message: "word address out of bounds" }
+    }
+    std.bytes.load_u64_le(seg, byte_offset)
+}
+
+priv fn check_segment_range(m: Message, seg_id: u32, start: u64, byte_len: u64) fails { CapnpError } {
+    let seg: [u8] = m.segment_bytes(seg_id)?
+    if start > seg.len || byte_len > seg.len - start {
+        fail CapnpError.OutOfBounds { message: "pointer target exceeds segment bounds" }
+    }
+}
+
+priv fn compute_relative_target(ptr_byte_offset: u64, offset_words: i64) -> u64 fails { CapnpError } {
+    if ptr_byte_offset > 0x00ff_ffff_ffff_ffffu64 {
+        fail CapnpError.OutOfBounds { message: "pointer offset overflow" }
+    }
+    let base: i64 = ptr_byte_offset.cast_signed() + 8i64
+    let delta: i64 = offset_words * 8i64
+    let target: i64 = base + delta
+    if target < 0i64 {
+        fail CapnpError.OutOfBounds { message: "negative pointer target address" }
+    }
+    target.cast_unsigned()
+}
+
+pub fn Message.root_pointer(m: Message) -> PointerLoc {
+    PointerLoc { segment_id: 0u32, byte_offset: 0u64 }
+}
+
+pub fn Message.read_root_struct(mut m: Message) -> StructReader fails { CapnpError } {
+    let seg0: [u8] = m.segment_bytes(0u32)?
+    if seg0.len < 8u64 {
+        fail CapnpError.OutOfBounds { message: "empty root segment" }
+    }
+    let resolved: ResolvedPointer = m.follow_pointer(PointerLoc { segment_id: 0u32, byte_offset: 0u64 }, m.limits.nesting_limit)?
+    match resolved {
+        .Null => StructReader.empty(m.limits.nesting_limit),
+        .Struct { reader } => reader,
+        .List { .. } | .Capability { .. } => fail CapnpError.InvalidPointer { message: "root pointer is not a struct" },
+    }
+}
+
+pub fn Message.follow_pointer(mut m: Message, loc: PointerLoc, depth: u64) -> ResolvedPointer fails { CapnpError } {
+    let word: u64 = read_word_at(m, loc.segment_id, loc.byte_offset)?
+    if word == 0u64 {
+        return ResolvedPointer.Null
+    }
+    if depth == 0u64 {
+        fail CapnpError.NestingLimitExceeded
+    }
+    let next_depth: u64 = depth - 1u64
+    let decoded: DecodedPointer = decode_pointer_word(word)?
+    match decoded {
+        .Null => ResolvedPointer.Null,
+        .Capability { index } => ResolvedPointer.Capability { index },
+        .Struct { offset_words, data_words, ptr_count } => {
+            let target_off: u64 = compute_relative_target(loc.byte_offset, offset_words)?
+            let sr: StructReader = finish_struct_target(mut m, loc.segment_id, target_off, data_words, ptr_count, next_depth)?
+            ResolvedPointer.Struct { reader: sr }
+        },
+        .List { offset_words, elem_size, count } => {
+            let target_off: u64 = compute_relative_target(loc.byte_offset, offset_words)?
+            let lr: ListReader = finish_list_target(mut m, loc.segment_id, target_off, elem_size, count, next_depth)?
+            ResolvedPointer.List { reader: lr }
+        },
+        .Far { double_far, offset_words, target_segment } => {
+            let pad_off: u64 = offset_words.to_u64() * 8u64
+            if !double_far {
+                charge_words(mut m, 1u64)?
+                let pad_word: u64 = read_word_at(m, target_segment, pad_off)?
+                let pad_dec: DecodedPointer = decode_pointer_word(pad_word)?
+                match pad_dec {
+                    .Null => fail CapnpError.InvalidPointer { message: "far pointer landing pad is null" },
+                    .Far { .. } => fail CapnpError.InvalidPointer { message: "chained single-hop far pointers are invalid" },
+                    .Capability { index } => ResolvedPointer.Capability { index },
+                    .Struct { offset_words: s_off, data_words, ptr_count } => {
+                        let target_off: u64 = compute_relative_target(pad_off, s_off)?
+                        let sr: StructReader = finish_struct_target(mut m, target_segment, target_off, data_words, ptr_count, next_depth)?
+                        ResolvedPointer.Struct { reader: sr }
+                    },
+                    .List { offset_words: l_off, elem_size, count } => {
+                        let target_off: u64 = compute_relative_target(pad_off, l_off)?
+                        let lr: ListReader = finish_list_target(mut m, target_segment, target_off, elem_size, count, next_depth)?
+                        ResolvedPointer.List { reader: lr }
+                    },
+                }
+            } else {
+                charge_words(mut m, 2u64)?
+                let pad0: u64 = read_word_at(m, target_segment, pad_off)?
+                let pad1: u64 = read_word_at(m, target_segment, pad_off + 8u64)?
+                let dec0: DecodedPointer = decode_pointer_word(pad0)?
+                let .Far { double_far: inner_dbl, offset_words: final_words, target_segment: final_seg } = dec0 else {
+                    fail CapnpError.InvalidPointer { message: "double-far first word must be a far pointer" }
+                }
+                if inner_dbl {
+                    fail CapnpError.InvalidPointer { message: "double-far first word must not be double-far" }
+                }
+                let final_off: u64 = final_words.to_u64() * 8u64
+                let dec1: DecodedPointer = decode_pointer_word(pad1)?
+                match dec1 {
+                    .Struct { offset_words: tag_off, data_words, ptr_count } => {
+                        if tag_off != 0i64 {
+                            fail CapnpError.InvalidPointer { message: "double-far tag word must have zero offset" }
+                        }
+                        let sr: StructReader = finish_struct_target(mut m, final_seg, final_off, data_words, ptr_count, next_depth)?
+                        ResolvedPointer.Struct { reader: sr }
+                    },
+                    .List { offset_words: tag_off, elem_size, count } => {
+                        if tag_off != 0i64 {
+                            fail CapnpError.InvalidPointer { message: "double-far tag word must have zero offset" }
+                        }
+                        let lr: ListReader = finish_list_target(mut m, final_seg, final_off, elem_size, count, next_depth)?
+                        ResolvedPointer.List { reader: lr }
+                    },
+                    .Null | .Far { .. } | .Capability { .. } => {
+                        fail CapnpError.InvalidPointer { message: "invalid double-far second landing pad word" }
+                    },
+                }
+            }
+        },
+    }
+}
+
+priv fn finish_struct_target(
+    mut m: Message,
+    seg_id: u32,
+    byte_offset: u64,
+    data_words: u16,
+    ptr_count: u16,
+    depth: u64,
+) -> StructReader fails { CapnpError } {
+    let total_words: u64 = data_words.to_u64() + ptr_count.to_u64()
+    let total_bytes: u64 = total_words * 8u64
+    check_segment_range(m, seg_id, byte_offset, total_bytes)?
+    charge_words(mut m, if total_words == 0u64 { 1u64 } else { total_words })?
+    StructReader {
+        segment_id: seg_id,
+        byte_offset,
+        data_words,
+        ptr_count,
+        depth,
+    }
+}
+
+priv fn finish_list_target(
+    mut m: Message,
+    seg_id: u32,
+    byte_offset: u64,
+    elem_size: u8,
+    count: u32,
+    depth: u64,
+) -> ListReader fails { CapnpError } {
+    if elem_size == ELEM_COMPOSITE {
+        let total_words: u64 = count.to_u64()
+        let tag_and_body_bytes: u64 = (total_words + 1u64) * 8u64
+        check_segment_range(m, seg_id, byte_offset, tag_and_body_bytes)?
+        let tag_word: u64 = read_word_at(m, seg_id, byte_offset)?
+        if (tag_word & 3u64) != 0u64 {
+            fail CapnpError.InvalidPointer { message: "composite list tag word must be a struct tag" }
+        }
+        let elem_count_signed: i64 = decode_signed_30(tag_word)
+        if elem_count_signed < 0i64 {
+            fail CapnpError.InvalidPointer { message: "composite list element count is negative" }
+        }
+        let elem_count: u64 = elem_count_signed.cast_unsigned()
+        let elem_dw: u16 = ((tag_word >> 32u64) & 0xffffu64).to_u16()
+        let elem_pc: u16 = ((tag_word >> 48u64) & 0xffffu64).to_u16()
+        let stride_words: u64 = elem_dw.to_u64() + elem_pc.to_u64()
+        if elem_count > 0u64 && stride_words > 0u64 && elem_count > total_words / stride_words {
+            fail CapnpError.OutOfBounds { message: "composite list elements exceed word count" }
+        }
+        let words_per_elem: u64 = if stride_words == 0u64 { 1u64 } else { stride_words }
+        let charge: u64 = 1u64 + elem_count * words_per_elem
+        charge_words(mut m, charge)?
+        return ListReader {
+            segment_id: seg_id,
+            byte_offset: byte_offset + 8u64,
+            elem_size: ELEM_COMPOSITE,
+            count: elem_count.to_u32(),
+            elem_data_words: elem_dw,
+            elem_ptr_count: elem_pc,
+            depth,
+        }
+    }
+    let data_bytes: u64 = list_data_bytes(elem_size, count)
+    let padded_words: u64 = bytes_to_words_ceil(data_bytes)
+    check_segment_range(m, seg_id, byte_offset, padded_words * 8u64)?
+    let charge: u64 = if elem_size == ELEM_VOID {
+        if count == 0u32 { 1u64 } else { count.to_u64() }
+    } else if padded_words == 0u64 {
+        1u64
+    } else {
+        padded_words
+    }
+    charge_words(mut m, charge)?
+    ListReader {
+        segment_id: seg_id,
+        byte_offset,
+        elem_size,
+        count,
+        elem_data_words: 0u16,
+        elem_ptr_count: 0u16,
+        depth,
+    }
+}
+
+pub fn StructReader.data_bytes_len(sr: StructReader) -> u64 {
+    sr.data_words.to_u64() * 8u64
+}
+
+pub fn StructReader.ptr_loc(sr: StructReader, ptr_index: u16) -> Option<PointerLoc> {
+    if ptr_index >= sr.ptr_count {
+        return .None
+    }
+    .Some(PointerLoc {
+        segment_id: sr.segment_id,
+        byte_offset: sr.byte_offset + sr.data_words.to_u64() * 8u64 + ptr_index.to_u64() * 8u64,
+    })
+}
+
+pub fn StructReader.has_pointer(sr: StructReader, m: Message, ptr_index: u16) -> bool fails { CapnpError } {
+    let .Some(loc) = sr.ptr_loc(ptr_index) else { return false }
+    read_word_at(m, loc.segment_id, loc.byte_offset)? != 0u64
+}
+
+pub fn StructReader.get_bool_with_default(sr: StructReader, m: Message, bit_offset: u64, default_val: bool) -> bool fails { CapnpError } {
+    let byte_index: u64 = bit_offset / 8u64
+    let raw: bool = if byte_index >= sr.data_bytes_len() {
+        false
+    } else {
+        let seg: [u8] = m.segment_bytes(sr.segment_id)?
+        let bit_mask: u8 = (1u64 << (bit_offset & 7u64)).to_u8()
+        (seg[sr.byte_offset + byte_index] & bit_mask) != 0u8
+    }
+    raw != default_val
+}
+
+pub fn StructReader.get_bool(sr: StructReader, m: Message, bit_offset: u64) -> bool fails { CapnpError } {
+    sr.get_bool_with_default(m, bit_offset, false)?
+}
+
+pub fn StructReader.get_u8_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: u8) -> u8 fails { CapnpError } {
+    let raw: u8 = if byte_offset >= sr.data_bytes_len() {
+        0u8
+    } else {
+        let seg: [u8] = m.segment_bytes(sr.segment_id)?
+        seg[sr.byte_offset + byte_offset]
+    }
+    raw ^ default_val
+}
+
+pub fn StructReader.get_u8(sr: StructReader, m: Message, byte_offset: u64) -> u8 fails { CapnpError } {
+    sr.get_u8_with_default(m, byte_offset, 0u8)?
+}
+
+pub fn StructReader.get_i8_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: i8) -> i8 fails { CapnpError } {
+    sr.get_u8_with_default(m, byte_offset, default_val.to_u8())?.to_i8()
+}
+
+pub fn StructReader.get_i8(sr: StructReader, m: Message, byte_offset: u64) -> i8 fails { CapnpError } {
+    sr.get_i8_with_default(m, byte_offset, 0i8)?
+}
+
+pub fn StructReader.get_u16_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: u16) -> u16 fails { CapnpError } {
+    let raw: u16 = if byte_offset + 2u64 > sr.data_bytes_len() {
+        0u16
+    } else {
+        let seg: [u8] = m.segment_bytes(sr.segment_id)?
+        std.bytes.load_u16_le(seg, sr.byte_offset + byte_offset)
+    }
+    raw ^ default_val
+}
+
+pub fn StructReader.get_u16(sr: StructReader, m: Message, byte_offset: u64) -> u16 fails { CapnpError } {
+    sr.get_u16_with_default(m, byte_offset, 0u16)?
+}
+
+pub fn StructReader.get_i16_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: i16) -> i16 fails { CapnpError } {
+    sr.get_u16_with_default(m, byte_offset, default_val.to_u16())?.to_i16()
+}
+
+pub fn StructReader.get_i16(sr: StructReader, m: Message, byte_offset: u64) -> i16 fails { CapnpError } {
+    sr.get_i16_with_default(m, byte_offset, 0i16)?
+}
+
+pub fn StructReader.get_u32_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: u32) -> u32 fails { CapnpError } {
+    let raw: u32 = if byte_offset + 4u64 > sr.data_bytes_len() {
+        0u32
+    } else {
+        let seg: [u8] = m.segment_bytes(sr.segment_id)?
+        std.bytes.load_u32_le(seg, sr.byte_offset + byte_offset)
+    }
+    raw ^ default_val
+}
+
+pub fn StructReader.get_u32(sr: StructReader, m: Message, byte_offset: u64) -> u32 fails { CapnpError } {
+    sr.get_u32_with_default(m, byte_offset, 0u32)?
+}
+
+pub fn StructReader.get_i32_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: i32) -> i32 fails { CapnpError } {
+    sr.get_u32_with_default(m, byte_offset, default_val.cast_unsigned())?.cast_signed()
+}
+
+pub fn StructReader.get_i32(sr: StructReader, m: Message, byte_offset: u64) -> i32 fails { CapnpError } {
+    sr.get_i32_with_default(m, byte_offset, 0i32)?
+}
+
+pub fn StructReader.get_u64_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: u64) -> u64 fails { CapnpError } {
+    let raw: u64 = if byte_offset + 8u64 > sr.data_bytes_len() {
+        0u64
+    } else {
+        let seg: [u8] = m.segment_bytes(sr.segment_id)?
+        std.bytes.load_u64_le(seg, sr.byte_offset + byte_offset)
+    }
+    raw ^ default_val
+}
+
+pub fn StructReader.get_u64(sr: StructReader, m: Message, byte_offset: u64) -> u64 fails { CapnpError } {
+    sr.get_u64_with_default(m, byte_offset, 0u64)?
+}
+
+pub fn StructReader.get_i64_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: i64) -> i64 fails { CapnpError } {
+    sr.get_u64_with_default(m, byte_offset, default_val.cast_unsigned())?.cast_signed()
+}
+
+pub fn StructReader.get_i64(sr: StructReader, m: Message, byte_offset: u64) -> i64 fails { CapnpError } {
+    sr.get_i64_with_default(m, byte_offset, 0i64)?
+}
+
+pub fn StructReader.get_f32_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: f32) -> f32 fails { CapnpError } {
+    std.f32.from_bits(sr.get_u32_with_default(m, byte_offset, std.f32.to_bits(default_val))?)
+}
+
+pub fn StructReader.get_f32(sr: StructReader, m: Message, byte_offset: u64) -> f32 fails { CapnpError } {
+    sr.get_f32_with_default(m, byte_offset, 0.0f32)?
+}
+
+pub fn StructReader.get_f64_with_default(sr: StructReader, m: Message, byte_offset: u64, default_val: f64) -> f64 fails { CapnpError } {
+    std.f64.from_bits(sr.get_u64_with_default(m, byte_offset, std.f64.to_bits(default_val))?)
+}
+
+pub fn StructReader.get_f64(sr: StructReader, m: Message, byte_offset: u64) -> f64 fails { CapnpError } {
+    sr.get_f64_with_default(m, byte_offset, 0.0)?
+}
+
+pub fn StructReader.get_struct(sr: StructReader, mut m: Message, ptr_index: u16) -> StructReader fails { CapnpError } {
+    let .Some(loc) = sr.ptr_loc(ptr_index) else {
+        return StructReader.empty(sr.depth)
+    }
+    match m.follow_pointer(loc, sr.depth)? {
+        .Null => StructReader.empty(sr.depth),
+        .Struct { reader } => reader,
+        .List { .. } | .Capability { .. } => fail CapnpError.InvalidPointer { message: "expected struct pointer" },
+    }
+}
+
+pub fn StructReader.get_list(sr: StructReader, mut m: Message, ptr_index: u16, expected_elem_size: u8) -> ListReader fails { CapnpError } {
+    let .Some(loc) = sr.ptr_loc(ptr_index) else {
+        return ListReader.empty(expected_elem_size, sr.depth)
+    }
+    match m.follow_pointer(loc, sr.depth)? {
+        .Null => ListReader.empty(expected_elem_size, sr.depth),
+        .List { reader } => reader,
+        .Struct { .. } | .Capability { .. } => fail CapnpError.InvalidPointer { message: "expected list pointer" },
+    }
+}
+
+pub fn StructReader.get_text(sr: StructReader, mut m: Message, ptr_index: u16) -> str fails { CapnpError } {
+    let .Some(loc) = sr.ptr_loc(ptr_index) else { return "" }
+    read_text_at(mut m, loc, sr.depth)?
+}
+
+pub fn StructReader.get_data(sr: StructReader, mut m: Message, ptr_index: u16) -> Vec<u8> fails { CapnpError } {
+    let .Some(loc) = sr.ptr_loc(ptr_index) else { return Vec.new() }
+    read_data_at(mut m, loc, sr.depth)?
+}
+
+pub fn StructReader.get_cap(sr: StructReader, mut m: Message, ptr_index: u16) -> Option<u32> fails { CapnpError } {
+    let .Some(loc) = sr.ptr_loc(ptr_index) else { return .None }
+    match m.follow_pointer(loc, sr.depth)? {
+        .Null => .None,
+        .Capability { index } => .Some(index),
+        .Struct { .. } | .List { .. } => fail CapnpError.InvalidPointer { message: "expected capability pointer" },
+    }
+}
+
+pub fn read_text_at(mut m: Message, loc: PointerLoc, depth: u64) -> str fails { CapnpError } {
+    match m.follow_pointer(loc, depth)? {
+        .Null => "",
+        .List { reader } => {
+            if reader.elem_size != ELEM_BYTE {
+                fail CapnpError.InvalidPointer { message: "Text must be a byte list" }
+            }
+            if reader.count == 0u32 {
+                fail CapnpError.InvalidPointer { message: "non-null Text missing NUL terminator" }
+            }
+            let n: u64 = reader.count.to_u64()
+            let seg: [u8] = m.segment_bytes(reader.segment_id)?
+            if seg[reader.byte_offset + n - 1u64] != 0u8 {
+                fail CapnpError.InvalidPointer { message: "Text missing trailing NUL byte" }
+            }
+            let slice: [u8] = seg[reader.byte_offset..reader.byte_offset + n - 1u64]
+            try {
+                std.bytes.to_str(slice)?
+            } catch {
+                std.Malformed { .. } => fail CapnpError.InvalidUtf8 { message: "Text contains invalid UTF-8" },
+            }
+        },
+        .Struct { .. } | .Capability { .. } => fail CapnpError.InvalidPointer { message: "expected Text list pointer" },
+    }
+}
+
+pub fn read_data_at(mut m: Message, loc: PointerLoc, depth: u64) -> Vec<u8> fails { CapnpError } {
+    match m.follow_pointer(loc, depth)? {
+        .Null => Vec.new(),
+        .List { reader } => {
+            if reader.elem_size != ELEM_BYTE {
+                fail CapnpError.InvalidPointer { message: "Data must be a byte list" }
+            }
+            let n: u64 = reader.count.to_u64()
+            let seg: [u8] = m.segment_bytes(reader.segment_id)?
+            let out: Vec<u8> = Vec.with_capacity(n)
+            out.push_bytes(seg[reader.byte_offset..reader.byte_offset + n])
+            out
+        },
+        .Struct { .. } | .Capability { .. } => fail CapnpError.InvalidPointer { message: "expected Data list pointer" },
+    }
+}
+
+pub fn ListReader.len(lr: ListReader) -> u32 {
+    lr.count
+}
+
+pub fn ListReader.get_bool(lr: ListReader, m: Message, index: u32) -> bool fails { CapnpError } {
+    if lr.elem_size != ELEM_BIT {
+        fail CapnpError.InvalidPointer { message: "expected bit list" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let idx: u64 = index.to_u64()
+    let seg: [u8] = m.segment_bytes(lr.segment_id)?
+    let mask: u8 = (1u64 << (idx & 7u64)).to_u8()
+    (seg[lr.byte_offset + idx / 8u64] & mask) != 0u8
+}
+
+pub fn ListReader.get_u8(lr: ListReader, m: Message, index: u32) -> u8 fails { CapnpError } {
+    if lr.elem_size != ELEM_BYTE {
+        fail CapnpError.InvalidPointer { message: "expected 1-byte list" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let seg: [u8] = m.segment_bytes(lr.segment_id)?
+    seg[lr.byte_offset + index.to_u64()]
+}
+
+pub fn ListReader.get_u16(lr: ListReader, m: Message, index: u32) -> u16 fails { CapnpError } {
+    if lr.elem_size != ELEM_TWO_BYTES {
+        fail CapnpError.InvalidPointer { message: "expected 2-byte list" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let seg: [u8] = m.segment_bytes(lr.segment_id)?
+    std.bytes.load_u16_le(seg, lr.byte_offset + index.to_u64() * 2u64)
+}
+
+pub fn ListReader.get_u32(lr: ListReader, m: Message, index: u32) -> u32 fails { CapnpError } {
+    if lr.elem_size != ELEM_FOUR_BYTES {
+        fail CapnpError.InvalidPointer { message: "expected 4-byte list" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let seg: [u8] = m.segment_bytes(lr.segment_id)?
+    std.bytes.load_u32_le(seg, lr.byte_offset + index.to_u64() * 4u64)
+}
+
+pub fn ListReader.get_u64(lr: ListReader, m: Message, index: u32) -> u64 fails { CapnpError } {
+    if lr.elem_size != ELEM_EIGHT_BYTES {
+        fail CapnpError.InvalidPointer { message: "expected 8-byte list" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let seg: [u8] = m.segment_bytes(lr.segment_id)?
+    std.bytes.load_u64_le(seg, lr.byte_offset + index.to_u64() * 8u64)
+}
+
+pub fn ListReader.get_i64(lr: ListReader, m: Message, index: u32) -> i64 fails { CapnpError } {
+    lr.get_u64(m, index)?.cast_signed()
+}
+
+pub fn ListReader.get_f64(lr: ListReader, m: Message, index: u32) -> f64 fails { CapnpError } {
+    std.f64.from_bits(lr.get_u64(m, index)?)
+}
+
+pub fn ListReader.get_struct(lr: ListReader, index: u32) -> StructReader fails { CapnpError } {
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "struct list index out of bounds" }
+    }
+    if lr.elem_size == ELEM_COMPOSITE {
+        let stride: u64 = (lr.elem_data_words.to_u64() + lr.elem_ptr_count.to_u64()) * 8u64
+        StructReader {
+            segment_id: lr.segment_id,
+            byte_offset: lr.byte_offset + index.to_u64() * stride,
+            data_words: lr.elem_data_words,
+            ptr_count: lr.elem_ptr_count,
+            depth: lr.depth,
+        }
+    } else if lr.elem_size == ELEM_VOID {
+        StructReader.empty(lr.depth)
+    } else if lr.elem_size == ELEM_POINTER {
+        StructReader {
+            segment_id: lr.segment_id,
+            byte_offset: lr.byte_offset + index.to_u64() * 8u64,
+            data_words: 0u16,
+            ptr_count: 1u16,
+            depth: lr.depth,
+        }
+    } else {
+        fail CapnpError.InvalidPointer { message: "expected composite struct list" }
+    }
+}
+
+pub fn ListReader.get_text(lr: ListReader, mut m: Message, index: u32) -> str fails { CapnpError } {
+    if lr.elem_size != ELEM_POINTER {
+        fail CapnpError.InvalidPointer { message: "expected pointer list for Text elements" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let loc: PointerLoc = PointerLoc {
+        segment_id: lr.segment_id,
+        byte_offset: lr.byte_offset + index.to_u64() * 8u64,
+    }
+    read_text_at(mut m, loc, lr.depth)?
+}
+
+pub fn ListReader.get_data(lr: ListReader, mut m: Message, index: u32) -> Vec<u8> fails { CapnpError } {
+    if lr.elem_size != ELEM_POINTER {
+        fail CapnpError.InvalidPointer { message: "expected pointer list for Data elements" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let loc: PointerLoc = PointerLoc {
+        segment_id: lr.segment_id,
+        byte_offset: lr.byte_offset + index.to_u64() * 8u64,
+    }
+    read_data_at(mut m, loc, lr.depth)?
+}
+
+pub fn ListReader.get_cap(lr: ListReader, mut m: Message, index: u32) -> Option<u32> fails { CapnpError } {
+    if lr.elem_size != ELEM_POINTER {
+        fail CapnpError.InvalidPointer { message: "expected pointer list for Capability elements" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    let loc: PointerLoc = PointerLoc {
+        segment_id: lr.segment_id,
+        byte_offset: lr.byte_offset + index.to_u64() * 8u64,
+    }
+    match m.follow_pointer(loc, lr.depth)? {
+        .Null => .None,
+        .Capability { index: cap_idx } => .Some(cap_idx),
+        .Struct { .. } | .List { .. } => fail CapnpError.InvalidPointer { message: "expected capability element" },
+    }
+}
+
+pub fn ListReader.get_pointer_loc(lr: ListReader, index: u32) -> PointerLoc fails { CapnpError } {
+    if lr.elem_size != ELEM_POINTER {
+        fail CapnpError.InvalidPointer { message: "expected pointer list" }
+    }
+    if index >= lr.count {
+        fail CapnpError.OutOfBounds { message: "list index out of bounds" }
+    }
+    PointerLoc {
+        segment_id: lr.segment_id,
+        byte_offset: lr.byte_offset + index.to_u64() * 8u64,
+    }
+}
+
+pub struct MessageBuilder {
+    priv segments: Vec<Vec<u8>>,
+    priv max_segment_bytes: u64,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct StructBuilder {
+    pub segment_id: u32,
+    pub byte_offset: u64,
+    pub data_words: u16,
+    pub ptr_count: u16,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct ListBuilder {
+    pub segment_id: u32,
+    pub byte_offset: u64,
+    pub elem_size: u8,
+    pub count: u32,
+    pub elem_data_words: u16,
+    pub elem_ptr_count: u16,
+}
+
+pub fn MessageBuilder.new() -> MessageBuilder {
+    MessageBuilder.with_segment_limit(0u64)
+}
+
+pub fn MessageBuilder.with_segment_limit(max_segment_bytes: u64) -> MessageBuilder {
+    let seg0: Vec<u8> = Vec.zeroed_u8(8u64)
+    let segments: Vec<Vec<u8>> = Vec.with_capacity(1u64)
+    segments.push(move seg0)
+    MessageBuilder {
+        segments,
+        max_segment_bytes,
+    }
+}
+
+pub fn MessageBuilder.segment_count(b: MessageBuilder) -> u64 {
+    b.segments.len()
+}
+
+pub fn MessageBuilder.root_pointer(b: MessageBuilder) -> PointerLoc {
+    PointerLoc { segment_id: 0u32, byte_offset: 0u64 }
+}
+
+priv fn take_builder_seg(mut b: MessageBuilder, idx: u64) -> Vec<u8> fails { CapnpError } {
+    try {
+        b.segments.get(idx)?
+    } catch {
+        std.NotFound { .. } => fail CapnpError.OutOfBounds { message: "segment index out of bounds" },
+    }
+}
+
+priv fn put_builder_seg(mut b: MessageBuilder, idx: u64, move seg: Vec<u8>) fails { CapnpError } {
+    try {
+        b.segments.set(idx, move seg)?
+    } catch {
+        std.NotFound { .. } => fail CapnpError.OutOfBounds { message: "segment index out of bounds" },
+    }
+}
+
+priv fn set_seg_byte(mut seg: Vec<u8>, pos: u64, val: u8) fails { CapnpError } {
+    try {
+        seg.set(pos, val)?
+    } catch {
+        std.NotFound { .. } => fail CapnpError.OutOfBounds { message: "byte write offset out of bounds" },
+    }
+}
+
+priv fn alloc_words(mut b: MessageBuilder, preferred_seg: u32, words: u64) -> PointerLoc fails { CapnpError } {
+    let byte_len: u64 = words * 8u64
+    let pref_idx: u64 = preferred_seg.to_u64()
+    if pref_idx < b.segments.len() {
+        let cur_len: u64 = if b.segments.get_view(pref_idx) is .Some(v) { v.len() } else { 0u64 }
+        let fits: bool = b.max_segment_bytes == 0u64 || cur_len + byte_len <= b.max_segment_bytes
+        if fits {
+            let offset: u64 = cur_len
+            let seg: Vec<u8> = take_builder_seg(mut b, pref_idx)?
+            seg.resize_u8(cur_len + byte_len, 0u8)
+            put_builder_seg(mut b, pref_idx, move seg)?
+            return PointerLoc { segment_id: preferred_seg, byte_offset: offset }
+        }
+    }
+    if b.segments.len() >= MAX_SEGMENTS {
+        fail CapnpError.MalformedFrame { message: "message exceeds maximum segment count" }
+    }
+    let new_seg_id: u32 = b.segments.len().to_u32()
+    let new_seg: Vec<u8> = Vec.zeroed_u8(byte_len)
+    b.segments.push(move new_seg)
+    PointerLoc { segment_id: new_seg_id, byte_offset: 0u64 }
+}
+
+pub fn MessageBuilder.add_segment(mut b: MessageBuilder) -> u32 fails { CapnpError } {
+    if b.segments.len() >= MAX_SEGMENTS {
+        fail CapnpError.MalformedFrame { message: "message exceeds maximum segment count" }
+    }
+    let id: u32 = b.segments.len().to_u32()
+    b.segments.push(Vec.new())
+    id
+}
+
+priv fn write_word_at(mut b: MessageBuilder, loc: PointerLoc, word: u64) fails { CapnpError } {
+    let idx: u64 = loc.segment_id.to_u64()
+    if idx >= b.segments.len() {
+        fail CapnpError.OutOfBounds { message: "segment index out of bounds" }
+    }
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    if loc.byte_offset + 8u64 > seg.len() {
+        put_builder_seg(mut b, idx, move seg)?
+        fail CapnpError.OutOfBounds { message: "write offset out of bounds" }
+    }
+    seg.put_u64_le(loc.byte_offset, word)
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+priv fn write_bytes_at(mut b: MessageBuilder, loc: PointerLoc, data: [u8]) fails { CapnpError } {
+    let idx: u64 = loc.segment_id.to_u64()
+    if idx >= b.segments.len() {
+        fail CapnpError.OutOfBounds { message: "segment index out of bounds" }
+    }
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    if loc.byte_offset + data.len > seg.len() {
+        put_builder_seg(mut b, idx, move seg)?
+        fail CapnpError.OutOfBounds { message: "write slice out of bounds" }
+    }
+    if data.len > 0u64 {
+        seg.copy_from_slice(loc.byte_offset, data, 0u64, data.len)
+    }
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+priv fn write_pointer_to_target(
+    mut b: MessageBuilder,
+    ptr_loc: PointerLoc,
+    target_loc: PointerLoc,
+    is_struct: bool,
+    dw_or_elem: u16,
+    pc_or_count_lo: u32,
+) fails { CapnpError } {
+    if ptr_loc.segment_id == target_loc.segment_id {
+        let off_words: i64 = (target_loc.byte_offset.cast_signed() - ptr_loc.byte_offset.cast_signed()) / 8i64 - 1i64
+        let word: u64 = if is_struct {
+            encode_struct_pointer(off_words, dw_or_elem, pc_or_count_lo.to_u16())?
+        } else {
+            encode_list_pointer(off_words, dw_or_elem.to_u8(), pc_or_count_lo)?
+        }
+        write_word_at(mut b, ptr_loc, word)?
+    } else {
+        let pad_loc: PointerLoc = alloc_words(mut b, target_loc.segment_id, 1u64)?
+        if pad_loc.segment_id == target_loc.segment_id {
+            let off_words: i64 = (target_loc.byte_offset.cast_signed() - pad_loc.byte_offset.cast_signed()) / 8i64 - 1i64
+            let pad_word: u64 = if is_struct {
+                encode_struct_pointer(off_words, dw_or_elem, pc_or_count_lo.to_u16())?
+            } else {
+                encode_list_pointer(off_words, dw_or_elem.to_u8(), pc_or_count_lo)?
+            }
+            write_word_at(mut b, pad_loc, pad_word)?
+            let far_word: u64 = encode_far_pointer(false, (pad_loc.byte_offset / 8u64).to_u32(), pad_loc.segment_id)?
+            write_word_at(mut b, ptr_loc, far_word)?
+        } else {
+            let dbl_loc: PointerLoc = alloc_words(mut b, pad_loc.segment_id, 2u64)?
+            let inner_far: u64 = encode_far_pointer(false, (target_loc.byte_offset / 8u64).to_u32(), target_loc.segment_id)?
+            let tag_word: u64 = if is_struct {
+                encode_struct_pointer(0i64, dw_or_elem, pc_or_count_lo.to_u16())?
+            } else {
+                encode_list_pointer(0i64, dw_or_elem.to_u8(), pc_or_count_lo)?
+            }
+            write_word_at(mut b, dbl_loc, inner_far)?
+            write_word_at(mut b, PointerLoc { segment_id: dbl_loc.segment_id, byte_offset: dbl_loc.byte_offset + 8u64 }, tag_word)?
+            let outer_far: u64 = encode_far_pointer(true, (dbl_loc.byte_offset / 8u64).to_u32(), dbl_loc.segment_id)?
+            write_word_at(mut b, ptr_loc, outer_far)?
+        }
+    }
+}
+
+pub fn MessageBuilder.init_root_struct(mut b: MessageBuilder, data_words: u16, ptr_count: u16) -> StructBuilder fails { CapnpError } {
+    b.init_struct_at(PointerLoc { segment_id: 0u32, byte_offset: 0u64 }, data_words, ptr_count)?
+}
+
+pub fn MessageBuilder.set_root_cap(mut b: MessageBuilder, cap_index: u32) fails { CapnpError } {
+    write_word_at(mut b, PointerLoc { segment_id: 0u32, byte_offset: 0u64 }, encode_cap_pointer(cap_index))?
+}
+
+pub fn MessageBuilder.init_struct_at(mut b: MessageBuilder, ptr_loc: PointerLoc, data_words: u16, ptr_count: u16) -> StructBuilder fails { CapnpError } {
+    let total_words: u64 = data_words.to_u64() + ptr_count.to_u64()
+    let target_loc: PointerLoc = alloc_words(mut b, ptr_loc.segment_id, total_words)?
+    write_pointer_to_target(mut b, ptr_loc, target_loc, true, data_words, ptr_count.to_u32())?
+    StructBuilder {
+        segment_id: target_loc.segment_id,
+        byte_offset: target_loc.byte_offset,
+        data_words,
+        ptr_count,
+    }
+}
+
+pub fn MessageBuilder.init_struct_in_segment(
+    mut b: MessageBuilder,
+    ptr_loc: PointerLoc,
+    target_seg: u32,
+    data_words: u16,
+    ptr_count: u16,
+    force_double_far: bool,
+) -> StructBuilder fails { CapnpError } {
+    let total_words: u64 = data_words.to_u64() + ptr_count.to_u64()
+    let target_loc: PointerLoc = alloc_words(mut b, target_seg, total_words)?
+    if force_double_far {
+        let pad_seg: u32 = b.add_segment()?
+        let dbl_loc: PointerLoc = alloc_words(mut b, pad_seg, 2u64)?
+        let inner_far: u64 = encode_far_pointer(false, (target_loc.byte_offset / 8u64).to_u32(), target_loc.segment_id)?
+        let tag_word: u64 = encode_struct_pointer(0i64, data_words, ptr_count)?
+        write_word_at(mut b, dbl_loc, inner_far)?
+        write_word_at(mut b, PointerLoc { segment_id: dbl_loc.segment_id, byte_offset: dbl_loc.byte_offset + 8u64 }, tag_word)?
+        let outer_far: u64 = encode_far_pointer(true, (dbl_loc.byte_offset / 8u64).to_u32(), dbl_loc.segment_id)?
+        write_word_at(mut b, ptr_loc, outer_far)?
+    } else {
+        write_pointer_to_target(mut b, ptr_loc, target_loc, true, data_words, ptr_count.to_u32())?
+    }
+    StructBuilder {
+        segment_id: target_loc.segment_id,
+        byte_offset: target_loc.byte_offset,
+        data_words,
+        ptr_count,
+    }
+}
+
+pub fn MessageBuilder.set_text_at(mut b: MessageBuilder, ptr_loc: PointerLoc, text: str) fails { CapnpError } {
+    let raw_vec: Vec<u8> = std.bytes.of_str(text)
+    let raw: [u8] = raw_vec.view_of()
+    let byte_len_with_nul: u64 = raw.len + 1u64
+    if byte_len_with_nul > 0x1fff_ffffu64 {
+        fail CapnpError.InvalidArgument { message: "Text exceeds Cap'n Proto list length limit" }
+    }
+    let words: u64 = bytes_to_words_ceil(byte_len_with_nul)
+    let target_loc: PointerLoc = alloc_words(mut b, ptr_loc.segment_id, words)?
+    write_bytes_at(mut b, target_loc, raw)?
+    write_pointer_to_target(mut b, ptr_loc, target_loc, false, ELEM_BYTE.to_u16(), byte_len_with_nul.to_u32())?
+}
+
+pub fn MessageBuilder.set_data_at(mut b: MessageBuilder, ptr_loc: PointerLoc, data: [u8]) fails { CapnpError } {
+    if data.len > 0x1fff_ffffu64 {
+        fail CapnpError.InvalidArgument { message: "Data exceeds Cap'n Proto list length limit" }
+    }
+    let words: u64 = bytes_to_words_ceil(data.len)
+    let target_loc: PointerLoc = alloc_words(mut b, ptr_loc.segment_id, words)?
+    write_bytes_at(mut b, target_loc, data)?
+    write_pointer_to_target(mut b, ptr_loc, target_loc, false, ELEM_BYTE.to_u16(), data.len.to_u32())?
+}
+
+pub fn MessageBuilder.set_cap_at(mut b: MessageBuilder, ptr_loc: PointerLoc, cap_index: u32) fails { CapnpError } {
+    write_word_at(mut b, ptr_loc, encode_cap_pointer(cap_index))?
+}
+
+pub fn MessageBuilder.init_list_at(mut b: MessageBuilder, ptr_loc: PointerLoc, elem_size: u8, count: u32) -> ListBuilder fails { CapnpError } {
+    if elem_size >= ELEM_COMPOSITE {
+        fail CapnpError.InvalidArgument { message: "use init_composite_list_at for composite lists" }
+    }
+    let byte_len: u64 = list_data_bytes(elem_size, count)
+    let words: u64 = bytes_to_words_ceil(byte_len)
+    let target_loc: PointerLoc = alloc_words(mut b, ptr_loc.segment_id, words)?
+    write_pointer_to_target(mut b, ptr_loc, target_loc, false, elem_size.to_u16(), count)?
+    ListBuilder {
+        segment_id: target_loc.segment_id,
+        byte_offset: target_loc.byte_offset,
+        elem_size,
+        count,
+        elem_data_words: 0u16,
+        elem_ptr_count: 0u16,
+    }
+}
+
+pub fn MessageBuilder.init_composite_list_at(
+    mut b: MessageBuilder,
+    ptr_loc: PointerLoc,
+    count: u32,
+    elem_data_words: u16,
+    elem_ptr_count: u16,
+) -> ListBuilder fails { CapnpError } {
+    let stride_words: u64 = elem_data_words.to_u64() + elem_ptr_count.to_u64()
+    let body_words: u64 = count.to_u64() * stride_words
+    if body_words > 0x1fff_ffffu64 {
+        fail CapnpError.InvalidArgument { message: "composite list exceeds maximum word count" }
+    }
+    let tag_loc: PointerLoc = alloc_words(mut b, ptr_loc.segment_id, 1u64 + body_words)?
+    let tag_word: u64 = encode_composite_tag(count, elem_data_words, elem_ptr_count)?
+    write_word_at(mut b, tag_loc, tag_word)?
+    write_pointer_to_target(mut b, ptr_loc, tag_loc, false, ELEM_COMPOSITE.to_u16(), body_words.to_u32())?
+    ListBuilder {
+        segment_id: tag_loc.segment_id,
+        byte_offset: tag_loc.byte_offset + 8u64,
+        elem_size: ELEM_COMPOSITE,
+        count,
+        elem_data_words,
+        elem_ptr_count,
+    }
+}
+
+pub fn MessageBuilder.to_bytes(b: MessageBuilder) -> Vec<u8> {
+    let seg_count: u64 = b.segments.len()
+    let header_words: u64 = (seg_count + 2u64) / 2u64
+    let total_bytes: u64 = header_words * 8u64
+    for i in 0u64..seg_count {
+        if b.segments.get_view(i) is .Some(seg) {
+            total_bytes = total_bytes + seg.len()
+        }
+    }
+    let out: Vec<u8> = Vec.with_capacity(total_bytes)
+    out.push_u32_le((seg_count - 1u64).to_u32())
+    for i in 0u64..seg_count {
+        let seg_len: u64 = if b.segments.get_view(i) is .Some(seg) { seg.len() } else { 0u64 }
+        out.push_u32_le((seg_len / 8u64).to_u32())
+    }
+    if (seg_count % 2u64) == 0u64 {
+        out.push_u32_le(0u32)
+    }
+    for i in 0u64..seg_count {
+        if b.segments.get_view(i) is .Some(seg) {
+            out.push_bytes(seg.view_of())
+        }
+    }
+    out
+}
+
+pub fn StructBuilder.ptr_loc(sb: StructBuilder, ptr_index: u16) -> PointerLoc fails { CapnpError } {
+    if ptr_index >= sb.ptr_count {
+        fail CapnpError.OutOfBounds { message: "struct pointer index out of bounds" }
+    }
+    PointerLoc {
+        segment_id: sb.segment_id,
+        byte_offset: sb.byte_offset + sb.data_words.to_u64() * 8u64 + ptr_index.to_u64() * 8u64,
+    }
+}
+
+pub fn StructBuilder.set_bool_default_true(sb: StructBuilder, mut b: MessageBuilder, bit_offset: u64, value: bool) fails { CapnpError } {
+    set_bool_raw(sb, mut b, bit_offset, !value)?
+}
+
+pub fn StructBuilder.set_bool(sb: StructBuilder, mut b: MessageBuilder, bit_offset: u64, value: bool) fails { CapnpError } {
+    set_bool_raw(sb, mut b, bit_offset, value)?
+}
+
+priv fn set_bool_raw(sb: StructBuilder, mut b: MessageBuilder, bit_offset: u64, stored: bool) fails { CapnpError } {
+    let byte_index: u64 = bit_offset / 8u64
+    if byte_index >= sb.data_words.to_u64() * 8u64 {
+        fail CapnpError.OutOfBounds { message: "bool field offset out of bounds" }
+    }
+    let idx: u64 = sb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    let pos: u64 = sb.byte_offset + byte_index
+    let cur: u8 = seg.byte(pos)
+    let mask: u8 = (1u64 << (bit_offset & 7u64)).to_u8()
+    let next: u8 = if stored { cur | mask } else { cur & (255u8 ^ mask) }
+    set_seg_byte(mut seg, pos, next)?
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn StructBuilder.set_u8_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u8, default_val: u8) fails { CapnpError } {
+    if byte_offset >= sb.data_words.to_u64() * 8u64 {
+        fail CapnpError.OutOfBounds { message: "u8 field offset out of bounds" }
+    }
+    let idx: u64 = sb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    set_seg_byte(mut seg, sb.byte_offset + byte_offset, value ^ default_val)?
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn StructBuilder.set_u8(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u8) fails { CapnpError } {
+    sb.set_u8_with_default(mut b, byte_offset, value, 0u8)?
+}
+
+pub fn StructBuilder.set_i8_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i8, default_val: i8) fails { CapnpError } {
+    sb.set_u8_with_default(mut b, byte_offset, value.to_u8(), default_val.to_u8())?
+}
+
+pub fn StructBuilder.set_i8(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i8) fails { CapnpError } {
+    sb.set_i8_with_default(mut b, byte_offset, value, 0i8)?
+}
+
+pub fn StructBuilder.set_u16_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u16, default_val: u16) fails { CapnpError } {
+    if byte_offset + 2u64 > sb.data_words.to_u64() * 8u64 {
+        fail CapnpError.OutOfBounds { message: "u16 field offset out of bounds" }
+    }
+    let idx: u64 = sb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    seg.put_u16_le(sb.byte_offset + byte_offset, value ^ default_val)
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn StructBuilder.set_u16(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u16) fails { CapnpError } {
+    sb.set_u16_with_default(mut b, byte_offset, value, 0u16)?
+}
+
+pub fn StructBuilder.set_i16_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i16, default_val: i16) fails { CapnpError } {
+    sb.set_u16_with_default(mut b, byte_offset, value.to_u16(), default_val.to_u16())?
+}
+
+pub fn StructBuilder.set_i16(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i16) fails { CapnpError } {
+    sb.set_i16_with_default(mut b, byte_offset, value, 0i16)?
+}
+
+pub fn StructBuilder.set_u32_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u32, default_val: u32) fails { CapnpError } {
+    if byte_offset + 4u64 > sb.data_words.to_u64() * 8u64 {
+        fail CapnpError.OutOfBounds { message: "u32 field offset out of bounds" }
+    }
+    let idx: u64 = sb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    seg.put_u32_le(sb.byte_offset + byte_offset, value ^ default_val)
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn StructBuilder.set_u32(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u32) fails { CapnpError } {
+    sb.set_u32_with_default(mut b, byte_offset, value, 0u32)?
+}
+
+pub fn StructBuilder.set_i32_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i32, default_val: i32) fails { CapnpError } {
+    sb.set_u32_with_default(mut b, byte_offset, value.cast_unsigned(), default_val.cast_unsigned())?
+}
+
+pub fn StructBuilder.set_i32(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i32) fails { CapnpError } {
+    sb.set_i32_with_default(mut b, byte_offset, value, 0i32)?
+}
+
+pub fn StructBuilder.set_u64_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u64, default_val: u64) fails { CapnpError } {
+    if byte_offset + 8u64 > sb.data_words.to_u64() * 8u64 {
+        fail CapnpError.OutOfBounds { message: "u64 field offset out of bounds" }
+    }
+    let idx: u64 = sb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    seg.put_u64_le(sb.byte_offset + byte_offset, value ^ default_val)
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn StructBuilder.set_u64(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: u64) fails { CapnpError } {
+    sb.set_u64_with_default(mut b, byte_offset, value, 0u64)?
+}
+
+pub fn StructBuilder.set_i64_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i64, default_val: i64) fails { CapnpError } {
+    sb.set_u64_with_default(mut b, byte_offset, value.cast_unsigned(), default_val.cast_unsigned())?
+}
+
+pub fn StructBuilder.set_i64(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: i64) fails { CapnpError } {
+    sb.set_i64_with_default(mut b, byte_offset, value, 0i64)?
+}
+
+pub fn StructBuilder.set_f32_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: f32, default_val: f32) fails { CapnpError } {
+    sb.set_u32_with_default(mut b, byte_offset, std.f32.to_bits(value), std.f32.to_bits(default_val))?
+}
+
+pub fn StructBuilder.set_f32(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: f32) fails { CapnpError } {
+    sb.set_f32_with_default(mut b, byte_offset, value, 0.0f32)?
+}
+
+pub fn StructBuilder.set_f64_with_default(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: f64, default_val: f64) fails { CapnpError } {
+    sb.set_u64_with_default(mut b, byte_offset, std.f64.to_bits(value), std.f64.to_bits(default_val))?
+}
+
+pub fn StructBuilder.set_f64(sb: StructBuilder, mut b: MessageBuilder, byte_offset: u64, value: f64) fails { CapnpError } {
+    sb.set_f64_with_default(mut b, byte_offset, value, 0.0)?
+}
+
+pub fn StructBuilder.init_struct(sb: StructBuilder, mut b: MessageBuilder, ptr_index: u16, data_words: u16, ptr_count: u16) -> StructBuilder fails { CapnpError } {
+    let loc: PointerLoc = sb.ptr_loc(ptr_index)?
+    b.init_struct_at(loc, data_words, ptr_count)?
+}
+
+pub fn StructBuilder.set_text(sb: StructBuilder, mut b: MessageBuilder, ptr_index: u16, text: str) fails { CapnpError } {
+    let loc: PointerLoc = sb.ptr_loc(ptr_index)?
+    b.set_text_at(loc, text)?
+}
+
+pub fn StructBuilder.set_data(sb: StructBuilder, mut b: MessageBuilder, ptr_index: u16, data: [u8]) fails { CapnpError } {
+    let loc: PointerLoc = sb.ptr_loc(ptr_index)?
+    b.set_data_at(loc, data)?
+}
+
+pub fn StructBuilder.set_cap(sb: StructBuilder, mut b: MessageBuilder, ptr_index: u16, cap_index: u32) fails { CapnpError } {
+    let loc: PointerLoc = sb.ptr_loc(ptr_index)?
+    b.set_cap_at(loc, cap_index)?
+}
+
+pub fn StructBuilder.init_list(sb: StructBuilder, mut b: MessageBuilder, ptr_index: u16, elem_size: u8, count: u32) -> ListBuilder fails { CapnpError } {
+    let loc: PointerLoc = sb.ptr_loc(ptr_index)?
+    b.init_list_at(loc, elem_size, count)?
+}
+
+pub fn StructBuilder.init_composite_list(
+    sb: StructBuilder,
+    mut b: MessageBuilder,
+    ptr_index: u16,
+    count: u32,
+    elem_data_words: u16,
+    elem_ptr_count: u16,
+) -> ListBuilder fails { CapnpError } {
+    let loc: PointerLoc = sb.ptr_loc(ptr_index)?
+    b.init_composite_list_at(loc, count, elem_data_words, elem_ptr_count)?
+}
+
+pub fn ListBuilder.set_bool(lb: ListBuilder, mut b: MessageBuilder, index: u32, value: bool) fails { CapnpError } {
+    if lb.elem_size != ELEM_BIT || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "bit list set out of bounds" }
+    }
+    let bit_idx: u64 = index.to_u64()
+    let idx: u64 = lb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    let pos: u64 = lb.byte_offset + bit_idx / 8u64
+    let cur: u8 = seg.byte(pos)
+    let mask: u8 = (1u64 << (bit_idx & 7u64)).to_u8()
+    let next: u8 = if value { cur | mask } else { cur & (255u8 ^ mask) }
+    set_seg_byte(mut seg, pos, next)?
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn ListBuilder.set_u8(lb: ListBuilder, mut b: MessageBuilder, index: u32, value: u8) fails { CapnpError } {
+    if lb.elem_size != ELEM_BYTE || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "u8 list set out of bounds" }
+    }
+    let idx: u64 = lb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    set_seg_byte(mut seg, lb.byte_offset + index.to_u64(), value)?
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn ListBuilder.set_u16(lb: ListBuilder, mut b: MessageBuilder, index: u32, value: u16) fails { CapnpError } {
+    if lb.elem_size != ELEM_TWO_BYTES || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "u16 list set out of bounds" }
+    }
+    let idx: u64 = lb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    seg.put_u16_le(lb.byte_offset + index.to_u64() * 2u64, value)
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn ListBuilder.set_u32(lb: ListBuilder, mut b: MessageBuilder, index: u32, value: u32) fails { CapnpError } {
+    if lb.elem_size != ELEM_FOUR_BYTES || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "u32 list set out of bounds" }
+    }
+    let idx: u64 = lb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    seg.put_u32_le(lb.byte_offset + index.to_u64() * 4u64, value)
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn ListBuilder.set_u64(lb: ListBuilder, mut b: MessageBuilder, index: u32, value: u64) fails { CapnpError } {
+    if lb.elem_size != ELEM_EIGHT_BYTES || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "u64 list set out of bounds" }
+    }
+    let idx: u64 = lb.segment_id.to_u64()
+    let seg: Vec<u8> = take_builder_seg(mut b, idx)?
+    seg.put_u64_le(lb.byte_offset + index.to_u64() * 8u64, value)
+    put_builder_seg(mut b, idx, move seg)?
+}
+
+pub fn ListBuilder.get_struct(lb: ListBuilder, index: u32) -> StructBuilder fails { CapnpError } {
+    if lb.elem_size != ELEM_COMPOSITE || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "composite list index out of bounds" }
+    }
+    let stride: u64 = (lb.elem_data_words.to_u64() + lb.elem_ptr_count.to_u64()) * 8u64
+    StructBuilder {
+        segment_id: lb.segment_id,
+        byte_offset: lb.byte_offset + index.to_u64() * stride,
+        data_words: lb.elem_data_words,
+        ptr_count: lb.elem_ptr_count,
+    }
+}
+
+pub fn ListBuilder.set_text(lb: ListBuilder, mut b: MessageBuilder, index: u32, text: str) fails { CapnpError } {
+    if lb.elem_size != ELEM_POINTER || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "pointer list set_text out of bounds" }
+    }
+    b.set_text_at(PointerLoc { segment_id: lb.segment_id, byte_offset: lb.byte_offset + index.to_u64() * 8u64 }, text)?
+}
+
+pub fn ListBuilder.set_data(lb: ListBuilder, mut b: MessageBuilder, index: u32, data: [u8]) fails { CapnpError } {
+    if lb.elem_size != ELEM_POINTER || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "pointer list set_data out of bounds" }
+    }
+    b.set_data_at(PointerLoc { segment_id: lb.segment_id, byte_offset: lb.byte_offset + index.to_u64() * 8u64 }, data)?
+}
+
+pub fn ListBuilder.set_cap(lb: ListBuilder, mut b: MessageBuilder, index: u32, cap_index: u32) fails { CapnpError } {
+    if lb.elem_size != ELEM_POINTER || index >= lb.count {
+        fail CapnpError.OutOfBounds { message: "pointer list set_cap out of bounds" }
+    }
+    b.set_cap_at(PointerLoc { segment_id: lb.segment_id, byte_offset: lb.byte_offset + index.to_u64() * 8u64 }, cap_index)?
+}
+
+pub fn copy_pointer(
+    mut src: Message,
+    src_loc: PointerLoc,
+    depth: u64,
+    mut dst: MessageBuilder,
+    dst_loc: PointerLoc,
+) fails { CapnpError } {
+    let resolved: ResolvedPointer = src.follow_pointer(src_loc, depth)?
+    match resolved {
+        .Null => {
+            write_word_at(mut dst, dst_loc, 0u64)?
+        },
+        .Capability { index } => {
+            dst.set_cap_at(dst_loc, index)?
+        },
+        .Struct { reader } => {
+            let sb: StructBuilder = dst.init_struct_at(dst_loc, reader.data_words, reader.ptr_count)?
+            copy_struct_contents(mut src, reader, mut dst, sb)?
+        },
+        .List { reader } => {
+            if reader.elem_size == ELEM_COMPOSITE {
+                let lb: ListBuilder = dst.init_composite_list_at(dst_loc, reader.count, reader.elem_data_words, reader.elem_ptr_count)?
+                for i in 0u32..reader.count {
+                    let elem_r: StructReader = reader.get_struct(i)?
+                    let elem_b: StructBuilder = lb.get_struct(i)?
+                    copy_struct_contents(mut src, elem_r, mut dst, elem_b)?
+                }
+            } else if reader.elem_size == ELEM_POINTER {
+                let lb: ListBuilder = dst.init_list_at(dst_loc, ELEM_POINTER, reader.count)?
+                for i in 0u32..reader.count {
+                    let s_ptr: PointerLoc = reader.get_pointer_loc(i)?
+                    let d_ptr: PointerLoc = PointerLoc { segment_id: lb.segment_id, byte_offset: lb.byte_offset + i.to_u64() * 8u64 }
+                    copy_pointer(mut src, s_ptr, reader.depth, mut dst, d_ptr)?
+                }
+            } else {
+                let lb: ListBuilder = dst.init_list_at(dst_loc, reader.elem_size, reader.count)?
+                let byte_len: u64 = list_data_bytes(reader.elem_size, reader.count)
+                if byte_len > 0u64 {
+                    let seg: [u8] = src.segment_bytes(reader.segment_id)?
+                    let copied: Vec<u8> = Vec.with_capacity(byte_len)
+                    copied.push_bytes(seg[reader.byte_offset..reader.byte_offset + byte_len])
+                    write_bytes_at(mut dst, PointerLoc { segment_id: lb.segment_id, byte_offset: lb.byte_offset }, copied.view_of())?
+                }
+            }
+        },
+    }
+}
+
+priv fn copy_struct_contents(mut src: Message, sr: StructReader, mut dst: MessageBuilder, sb: StructBuilder) fails { CapnpError } {
+    let data_bytes: u64 = sr.data_words.to_u64() * 8u64
+    if data_bytes > 0u64 {
+        let seg: [u8] = src.segment_bytes(sr.segment_id)?
+        let copied: Vec<u8> = Vec.with_capacity(data_bytes)
+        copied.push_bytes(seg[sr.byte_offset..sr.byte_offset + data_bytes])
+        write_bytes_at(mut dst, PointerLoc { segment_id: sb.segment_id, byte_offset: sb.byte_offset }, copied.view_of())?
+    }
+    for i in 0u16..sr.ptr_count {
+        if sr.ptr_loc(i) is .Some(s_loc) {
+            let d_loc: PointerLoc = sb.ptr_loc(i)?
+            copy_pointer(mut src, s_loc, sr.depth, mut dst, d_loc)?
+        }
+    }
+}
+
+pub fn extract_pointer_as_frame(mut src: Message, loc: PointerLoc, depth: u64) -> Vec<u8> fails { CapnpError } {
+    let dst: MessageBuilder = MessageBuilder.new()
+    copy_pointer(mut src, loc, depth, mut dst, PointerLoc { segment_id: 0u32, byte_offset: 0u64 })?
+    dst.to_bytes()
+}
+
+pub fn embed_frame_at_pointer(frame: [u8], limits: Limits, mut dst: MessageBuilder, dst_loc: PointerLoc) fails { CapnpError } {
+    if frame.len == 0u64 {
+        write_word_at(mut dst, dst_loc, 0u64)?
+        return
+    }
+    let src: Message = Message.from_bytes(frame, limits)?
+    copy_pointer(mut src, PointerLoc { segment_id: 0u32, byte_offset: 0u64 }, limits.nesting_limit, mut dst, dst_loc)?
+}

@@ -1,0 +1,20 @@
+language: "unknown"
+layer: "library"
+
+project:
+  title: "acidcat.capnp"
+  description: "Pure-Blood Cap'n Proto wire format, framing, compression, and Level 1 two-party RPC runtime."
+
+tasks:
+  test:
+    deps: ["acid-cat:blood-fetch"]
+    description: "Run the Cap'n Proto wire format, framing, Zstandard, timestamp, and Level 1 RPC tests."
+    command: "blood"
+    args: ["--db", ".blood", "test", "acidcat.capnp"]
+    inputs:
+      - "src/**/*.blood"
+      - "package.blood"
+      - "/package.lock"
+      - "/workspace.blood"
+      - "/test-support/capnp-timestamps.json"
+    toolchains: ["system"]

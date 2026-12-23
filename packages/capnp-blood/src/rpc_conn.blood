@@ -1,0 +1,1211 @@
+namespace acidcat.capnp
+
+@derive(std.Eq)
+pub enum RpcCapHandle {
+    None,
+    Imported { import_id: u32 },
+    Exported { export_id: u32 },
+    Promised { question_id: u32, transform: Vec<u16> },
+    Broken { exception: RpcException },
+}
+
+@derive(std.Eq)
+pub enum RpcImportResolution {
+    Import { import_id: u32 },
+    Export { export_id: u32 },
+    Broken { exception: RpcException },
+}
+
+@derive(std.Eq)
+pub enum RpcReturnOutcome {
+    Results { content: Vec<u8>, caps: Vec<RpcCapHandle> },
+    Exception { exception: RpcException },
+    Canceled,
+    ResultsSentElsewhere,
+    TakeFromOtherQuestion { question_id: u32 },
+}
+
+@derive(std.Eq)
+pub enum RpcEvent {
+    IncomingCall {
+        answer_id: u32,
+        export_id: u32,
+        interface_id: u64,
+        method_id: u16,
+        params: Vec<u8>,
+        param_caps: Vec<RpcCapHandle>,
+        send_results_to: RpcSendResultsTo,
+    },
+    AnswerCanceled { answer_id: u32 },
+    ExportReleased { export_id: u32 },
+    QuestionReturned { question_id: u32, outcome: RpcReturnOutcome },
+    StreamAck { stream_id: u32, question_id: u32, error: Option<RpcException> },
+    PromiseResolved { import_id: u32, resolution: RpcImportResolution },
+    DisembargoCompleted { embargo_id: u32 },
+    Aborted { exception: RpcException },
+}
+
+@derive(std.Copy)
+priv struct ExportEntry {
+    id: u32,
+    ref_count: i64,
+    is_promise: bool,
+}
+
+priv struct ImportEntry {
+    id: u32,
+    remote_refs: u32,
+    local_refs: u32,
+    resolved: Option<RpcImportResolution>,
+}
+
+priv struct QuestionEntry {
+    id: u32,
+    sent_param_export_ids: Vec<u32>,
+    finished: bool,
+    returned: bool,
+    result_content: Vec<u8>,
+    result_caps: Vec<RpcCapHandle>,
+    error: Option<RpcException>,
+    stream_id: Option<u32>,
+}
+
+priv struct QueuedPipelinedCall {
+    answer_id: u32,
+    interface_id: u64,
+    method_id: u16,
+    params: Vec<u8>,
+    param_caps: Vec<RpcCapHandle>,
+    transform: Vec<u16>,
+    send_results_to: RpcSendResultsTo,
+}
+
+priv struct AnswerEntry {
+    id: u32,
+    done: bool,
+    canceled: bool,
+    exported_result_ids: Vec<u32>,
+    result_content: Vec<u8>,
+    result_caps: Vec<RpcCapHandle>,
+    error: Option<RpcException>,
+    queued: Vec<QueuedPipelinedCall>,
+}
+
+priv struct StreamState {
+    in_flight: u64,
+    error: Option<RpcException>,
+}
+
+pub struct RpcEndpoint {
+    pub limits: Limits,
+    priv next_question_id: u32,
+    priv next_export_id: u32,
+    priv next_embargo_id: u32,
+    priv next_stream_id: u32,
+    priv bootstrap_export_id: Option<u32>,
+    priv closed: bool,
+    priv close_exception: Option<RpcException>,
+    priv exports: Map<u32, ExportEntry>,
+    priv imports: Map<u32, ImportEntry>,
+    priv questions: Map<u32, QuestionEntry>,
+    priv answers: Map<u32, AnswerEntry>,
+    priv streams: Map<u32, StreamState>,
+    priv pending_embargoes: Map<u32, bool>,
+    priv outgoing: Vec<Vec<u8>>,
+    priv events: Vec<RpcEvent>,
+}
+
+pub fn RpcEndpoint.new(limits: Limits) -> RpcEndpoint {
+    RpcEndpoint {
+        limits,
+        next_question_id: 1u32,
+        next_export_id: 1u32,
+        next_embargo_id: 1u32,
+        next_stream_id: 1u32,
+        bootstrap_export_id: .None,
+        closed: false,
+        close_exception: .None,
+        exports: Map.new(),
+        imports: Map.new(),
+        questions: Map.new(),
+        answers: Map.new(),
+        streams: Map.new(),
+        pending_embargoes: Map.new(),
+        outgoing: Vec.new(),
+        events: Vec.new(),
+    }
+}
+
+pub fn RpcEndpoint.is_closed(ep: RpcEndpoint) -> bool {
+    ep.closed
+}
+
+pub fn RpcEndpoint.take_outgoing(mut ep: RpcEndpoint) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = Vec.with_capacity(ep.outgoing.len())
+    for item in ep.outgoing {
+        out.push(item.clone())
+    }
+    ep.outgoing.clear()
+    out
+}
+
+pub fn RpcEndpoint.take_events(mut ep: RpcEndpoint) -> Vec<RpcEvent> {
+    let out: Vec<RpcEvent> = Vec.with_capacity(ep.events.len())
+    for item in ep.events {
+        out.push(item.clone())
+    }
+    ep.events.clear()
+    out
+}
+
+pub fn RpcEndpoint.export_cap(mut ep: RpcEndpoint) -> u32 {
+    let id: u32 = ep.next_export_id
+    ep.next_export_id = ep.next_export_id + 1u32
+    ep.exports.insert(id, ExportEntry { id, ref_count: 1i64, is_promise: false })
+    id
+}
+
+pub fn RpcEndpoint.export_promise(mut ep: RpcEndpoint) -> u32 {
+    let id: u32 = ep.next_export_id
+    ep.next_export_id = ep.next_export_id + 1u32
+    ep.exports.insert(id, ExportEntry { id, ref_count: 1i64, is_promise: true })
+    id
+}
+
+pub fn RpcEndpoint.set_bootstrap(mut ep: RpcEndpoint, export_id: u32) {
+    ep.bootstrap_export_id = .Some(export_id)
+}
+
+pub fn RpcEndpoint.drop_export(mut ep: RpcEndpoint, export_id: u32) {
+    release_export(mut ep, export_id, 1i64)
+}
+
+pub fn RpcEndpoint.new_stream(mut ep: RpcEndpoint) -> u32 {
+    let id: u32 = ep.next_stream_id
+    ep.next_stream_id = ep.next_stream_id + 1u32
+    ep.streams.insert(id, StreamState { in_flight: 0u64, error: .None })
+    id
+}
+
+pub fn RpcEndpoint.stream_in_flight(ep: RpcEndpoint, stream_id: u32) -> u64 {
+    if ep.streams.get_view(stream_id) is .Some(st) {
+        st.in_flight
+    } else {
+        0u64
+    }
+}
+
+pub fn RpcEndpoint.stream_error(ep: RpcEndpoint, stream_id: u32) -> Option<RpcException> {
+    if ep.streams.get_cloned(stream_id) is .Some(st) {
+        st.error
+    } else {
+        .None
+    }
+}
+
+pub fn RpcEndpoint.has_export(ep: RpcEndpoint, export_id: u32) -> bool {
+    ep.exports.contains(export_id)
+}
+
+pub fn RpcEndpoint.has_import(ep: RpcEndpoint, import_id: u32) -> bool {
+    ep.imports.contains(import_id)
+}
+
+pub fn RpcEndpoint.pipeline(question_id: u32, pointer_field: u16) -> RpcCapHandle {
+    let transform: Vec<u16> = Vec.with_capacity(1u64)
+    transform.push(pointer_field)
+    RpcCapHandle.Promised { question_id, transform }
+}
+
+pub fn RpcEndpoint.pipeline_path(question_id: u32, transform: Vec<u16>) -> RpcCapHandle {
+    RpcCapHandle.Promised { question_id, transform: transform.clone() }
+}
+
+priv fn push_wire(mut ep: RpcEndpoint, msg: RpcMessage) fails { CapnpError } {
+    if ep.closed {
+        return
+    }
+    let bytes: Vec<u8> = encode_rpc_message(msg, ep.limits)?
+    ep.outgoing.push(move bytes)
+}
+
+priv fn retain_export(mut ep: RpcEndpoint, export_id: u32, delta: i64) {
+    if ep.exports.get_cloned(export_id) is .Some(entry) {
+        entry.ref_count = entry.ref_count + delta
+        ep.exports.insert(export_id, entry)
+    } else {
+        ep.exports.insert(export_id, ExportEntry { id: export_id, ref_count: delta, is_promise: false })
+    }
+}
+
+priv fn release_export(mut ep: RpcEndpoint, export_id: u32, delta: i64) {
+    let .Some(entry) = ep.exports.get_cloned(export_id) else { return }
+    entry.ref_count = entry.ref_count - delta
+    if entry.ref_count <= 0i64 {
+        let _ = ep.exports.remove(export_id)
+        ep.events.push(RpcEvent.ExportReleased { export_id })
+    } else {
+        ep.exports.insert(export_id, entry)
+    }
+}
+
+priv fn retain_import(mut ep: RpcEndpoint, import_id: u32) {
+    if ep.imports.get_cloned(import_id) is .Some(entry) {
+        entry.remote_refs = entry.remote_refs + 1u32
+        entry.local_refs = entry.local_refs + 1u32
+        ep.imports.insert(import_id, entry)
+    } else {
+        ep.imports.insert(import_id, ImportEntry {
+            id: import_id,
+            remote_refs: 1u32,
+            local_refs: 1u32,
+            resolved: .None,
+        })
+    }
+}
+
+pub fn RpcEndpoint.release_import(mut ep: RpcEndpoint, import_id: u32) fails { CapnpError } {
+    let .Some(entry) = ep.imports.get_cloned(import_id) else { return }
+    if entry.local_refs > 1u32 {
+        entry.local_refs = entry.local_refs - 1u32
+        ep.imports.insert(import_id, entry)
+        return
+    }
+    let refs_to_release: u32 = entry.remote_refs
+    let resolved: Option<RpcImportResolution> = entry.resolved
+    let _ = ep.imports.remove(import_id)
+    if refs_to_release > 0u32 && !ep.closed {
+        push_wire(mut ep, RpcMessage.Release {
+            release: RpcRelease { id: import_id, reference_count: refs_to_release },
+        })?
+    }
+    if resolved is .Some(.Import { import_id: next_id }) {
+        ep.release_import(next_id)?
+    }
+}
+
+priv fn resolve_import_chain(ep: RpcEndpoint, start_id: u32) -> RpcImportResolution {
+    let cur: u32 = start_id
+    let hops: u64 = 0u64
+    while hops < 64u64 {
+        let .Some(entry) = ep.imports.get_cloned(cur) else {
+            return RpcImportResolution.Import { import_id: cur }
+        }
+        let .Some(res) = entry.resolved else {
+            return RpcImportResolution.Import { import_id: cur }
+        }
+        match res {
+            .Import { import_id: next_id } => {
+                if next_id == cur {
+                    return RpcImportResolution.Broken { exception: RpcException.failed("cyclic capability resolution") }
+                }
+                cur = next_id
+                hops = hops + 1u64
+            },
+            .Export { export_id } => return RpcImportResolution.Export { export_id },
+            .Broken { exception } => return RpcImportResolution.Broken { exception },
+        }
+    }
+    RpcImportResolution.Broken { exception: RpcException.failed("capability resolution chain exceeded depth limit") }
+}
+
+priv fn transform_ops_to_indices(ops: Vec<RpcPromisedAnswerOp>) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(ops.len())
+    for op in ops {
+        if op is .GetPointerField { field } {
+            out.push(field)
+        }
+    }
+    out
+}
+
+priv fn indices_to_transform_ops(indices: Vec<u16>) -> Vec<RpcPromisedAnswerOp> {
+    let out: Vec<RpcPromisedAnswerOp> = Vec.with_capacity(indices.len())
+    for field in indices {
+        out.push(RpcPromisedAnswerOp.GetPointerField { field })
+    }
+    out
+}
+
+priv fn follow_transform_on_frame(
+    content_frame: [u8],
+    caps: Vec<RpcCapHandle>,
+    transform: Vec<u16>,
+    limits: Limits,
+) -> Option<RpcCapHandle> {
+    if content_frame.len == 0u64 {
+        return .None
+    }
+    try {
+        let m: Message = Message.from_bytes(content_frame, limits)?
+        let loc: PointerLoc = PointerLoc { segment_id: 0u32, byte_offset: 0u64 }
+        let depth: u64 = limits.nesting_limit
+        for field_idx in transform {
+            let resolved: ResolvedPointer = m.follow_pointer(loc, depth)?
+            let .Struct { reader } = resolved else { return .None }
+            let .Some(next_loc) = reader.ptr_loc(field_idx) else { return .None }
+            loc = next_loc
+            depth = reader.depth
+        }
+        let leaf: ResolvedPointer = m.follow_pointer(loc, depth)?
+        let .Capability { index } = leaf else { return .None }
+        let idx_u64: u64 = index.to_u64()
+        let .Some(found) = caps.get_view(idx_u64) else { return .None }
+        .Some(found.to_owned())
+    } catch {
+        CapnpError.MessageTooBig { .. }
+        | CapnpError.MalformedFrame { .. }
+        | CapnpError.OutOfBounds { .. }
+        | CapnpError.TraversalLimitExceeded
+        | CapnpError.NestingLimitExceeded
+        | CapnpError.InvalidPointer { .. }
+        | CapnpError.InvalidUtf8 { .. }
+        | CapnpError.InvalidArgument { .. }
+        | CapnpError.ZstdError { .. }
+        | CapnpError.IoError { .. }
+        | CapnpError.RpcError { .. } => .None,
+    }
+}
+
+priv fn encode_cap_handles(
+    mut ep: RpcEndpoint,
+    handles: Vec<RpcCapHandle>,
+    mut sent_export_ids: Vec<u32>,
+    answer_ref_bonus: bool,
+) -> Vec<RpcCapDescriptor> {
+    let descs: Vec<RpcCapDescriptor> = Vec.with_capacity(handles.len())
+    for h in handles {
+        match h {
+            .None | .Broken { .. } => {
+                descs.push(RpcCapDescriptor.None)
+            },
+            .Exported { export_id } => {
+                let is_promise: bool = if ep.exports.get_view(export_id) is .Some(e) { e.is_promise } else { false }
+                let delta: i64 = if answer_ref_bonus { 2i64 } else { 1i64 }
+                retain_export(mut ep, export_id, delta)
+                sent_export_ids.push(export_id)
+                if is_promise {
+                    descs.push(RpcCapDescriptor.SenderPromise { id: export_id })
+                } else {
+                    descs.push(RpcCapDescriptor.SenderHosted { id: export_id })
+                }
+            },
+            .Imported { import_id } => {
+                match resolve_import_chain(ep, import_id) {
+                    .Import { import_id: real_id } => {
+                        descs.push(RpcCapDescriptor.ReceiverHosted { id: real_id })
+                    },
+                    .Export { export_id } => {
+                        let delta: i64 = if answer_ref_bonus { 2i64 } else { 1i64 }
+                        retain_export(mut ep, export_id, delta)
+                        sent_export_ids.push(export_id)
+                        descs.push(RpcCapDescriptor.SenderHosted { id: export_id })
+                    },
+                    .Broken { .. } => {
+                        descs.push(RpcCapDescriptor.None)
+                    },
+                }
+            },
+            .Promised { question_id, transform } => {
+                descs.push(RpcCapDescriptor.ReceiverAnswer {
+                    answer: RpcPromisedAnswer {
+                        question_id,
+                        transform: indices_to_transform_ops(transform),
+                    },
+                })
+            },
+        }
+    }
+    descs
+}
+
+priv fn decode_cap_descriptors(mut ep: RpcEndpoint, descs: Vec<RpcCapDescriptor>) -> Vec<RpcCapHandle> {
+    let out: Vec<RpcCapHandle> = Vec.with_capacity(descs.len())
+    for d in descs {
+        match d {
+            .None => out.push(RpcCapHandle.None),
+            .SenderHosted { id } => {
+                retain_import(mut ep, id)
+                out.push(RpcCapHandle.Imported { import_id: id })
+            },
+            .SenderPromise { id } => {
+                retain_import(mut ep, id)
+                out.push(RpcCapHandle.Imported { import_id: id })
+            },
+            .ReceiverHosted { id } => {
+                if ep.exports.contains(id) {
+                    out.push(RpcCapHandle.Exported { export_id: id })
+                } else {
+                    out.push(RpcCapHandle.Broken { exception: RpcException.failed("unknown receiverHosted export") })
+                }
+            },
+            .ReceiverAnswer { answer } => {
+                let indices: Vec<u16> = transform_ops_to_indices(answer.transform)
+                if ep.answers.get_cloned(answer.question_id) is .Some(ans) {
+                    if ans.done {
+                        if ans.error is .Some(err) {
+                            out.push(RpcCapHandle.Broken { exception: err })
+                        } else if follow_transform_on_frame(ans.result_content.view_of(), ans.result_caps, indices, ep.limits) is .Some(cap) {
+                            out.push(cap)
+                        } else {
+                            out.push(RpcCapHandle.Broken { exception: RpcException.failed("null receiverAnswer capability") })
+                        }
+                    } else {
+                        out.push(RpcCapHandle.Promised { question_id: answer.question_id, transform: indices })
+                    }
+                } else {
+                    out.push(RpcCapHandle.Broken { exception: RpcException.failed("unknown receiverAnswer question") })
+                }
+            },
+            .ThirdPartyHosted { vine_id } => {
+                retain_import(mut ep, vine_id)
+                out.push(RpcCapHandle.Imported { import_id: vine_id })
+            },
+        }
+    }
+    out
+}
+
+pub fn RpcEndpoint.bootstrap(mut ep: RpcEndpoint) -> (u32, RpcCapHandle) fails { CapnpError } {
+    let qid: u32 = ep.next_question_id
+    ep.next_question_id = ep.next_question_id + 1u32
+    if ep.closed {
+        let exc: RpcException = ep.close_exception.clone() ?? RpcException.disconnected("connection closed")
+        ep.events.push(RpcEvent.QuestionReturned {
+            question_id: qid,
+            outcome: RpcReturnOutcome.Exception { exception: exc.clone() },
+        })
+        return (qid, RpcCapHandle.Broken { exception: exc })
+    }
+    ep.questions.insert(qid, QuestionEntry {
+        id: qid,
+        sent_param_export_ids: Vec.new(),
+        finished: false,
+        returned: false,
+        result_content: Vec.new(),
+        result_caps: Vec.new(),
+        error: .None,
+        stream_id: .None,
+    })
+    push_wire(mut ep, RpcMessage.Bootstrap { question_id: qid })?
+    (qid, RpcCapHandle.Promised { question_id: qid, transform: Vec.new() })
+}
+
+pub fn RpcEndpoint.call(
+    mut ep: RpcEndpoint,
+    target: RpcCapHandle,
+    interface_id: u64,
+    method_id: u16,
+    params: Vec<u8>,
+    param_caps: Vec<RpcCapHandle>,
+) -> u32 fails { CapnpError } {
+    send_call_internal(mut ep, target, interface_id, method_id, params, param_caps, RpcSendResultsTo.Caller, .None)?
+}
+
+pub fn RpcEndpoint.call_stream(
+    mut ep: RpcEndpoint,
+    stream_id: u32,
+    target: RpcCapHandle,
+    interface_id: u64,
+    method_id: u16,
+    params: Vec<u8>,
+    param_caps: Vec<RpcCapHandle>,
+) -> u32 fails { CapnpError } {
+    if ep.streams.get_cloned(stream_id) is .Some(st) {
+        if st.error is .Some(err) {
+            let qid: u32 = ep.next_question_id
+            ep.next_question_id = ep.next_question_id + 1u32
+            ep.events.push(RpcEvent.StreamAck { stream_id, question_id: qid, error: .Some(err.clone()) })
+            ep.events.push(RpcEvent.QuestionReturned {
+                question_id: qid,
+                outcome: RpcReturnOutcome.Exception { exception: err.clone() },
+            })
+            return qid
+        }
+        st.in_flight = st.in_flight + 1u64
+        ep.streams.insert(stream_id, st)
+    } else {
+        ep.streams.insert(stream_id, StreamState { in_flight: 1u64, error: .None })
+    }
+    send_call_internal(mut ep, target, interface_id, method_id, params, param_caps, RpcSendResultsTo.Caller, .Some(stream_id))?
+}
+
+priv fn send_call_internal(
+    mut ep: RpcEndpoint,
+    target: RpcCapHandle,
+    interface_id: u64,
+    method_id: u16,
+    params: Vec<u8>,
+    param_caps: Vec<RpcCapHandle>,
+    send_results_to: RpcSendResultsTo,
+    stream_id: Option<u32>,
+) -> u32 fails { CapnpError } {
+    let qid: u32 = ep.next_question_id
+    ep.next_question_id = ep.next_question_id + 1u32
+    if ep.closed {
+        let exc: RpcException = ep.close_exception.clone() ?? RpcException.disconnected("connection closed")
+        record_question_immediate_error(mut ep, qid, stream_id, exc)
+        return qid
+    }
+    let effective_target: RpcCapHandle = resolve_client_handle(ep, target)
+    let wire_target: RpcMessageTarget = match effective_target {
+        .Imported { import_id } => RpcMessageTarget.ImportedCap { id: import_id },
+        .Promised { question_id, transform } => RpcMessageTarget.PromisedAnswer {
+            answer: RpcPromisedAnswer {
+                question_id,
+                transform: indices_to_transform_ops(transform),
+            },
+        },
+        .Broken { exception } => {
+            record_question_immediate_error(mut ep, qid, stream_id, exception)
+            return qid
+        },
+        .None => {
+            record_question_immediate_error(mut ep, qid, stream_id, RpcException.failed("called null capability"))
+            return qid
+        },
+        .Exported { .. } => {
+            record_question_immediate_error(mut ep, qid, stream_id, RpcException.failed("cannot send wire call to local export directly"))
+            return qid
+        },
+    }
+    let sent_export_ids: Vec<u32> = Vec.new()
+    let cap_table: Vec<RpcCapDescriptor> = encode_cap_handles(mut ep, param_caps, mut sent_export_ids, false)
+    ep.questions.insert(qid, QuestionEntry {
+        id: qid,
+        sent_param_export_ids: sent_export_ids,
+        finished: false,
+        returned: false,
+        result_content: Vec.new(),
+        result_caps: Vec.new(),
+        error: .None,
+        stream_id,
+    })
+    push_wire(mut ep, RpcMessage.Call {
+        call: RpcCall {
+            question_id: qid,
+            target: wire_target,
+            interface_id,
+            method_id,
+            params: RpcPayload { content: params.clone(), cap_table },
+            send_results_to,
+            allow_third_party_tail_call: false,
+            no_promise_pipelining: false,
+            only_promise_pipeline: false,
+        },
+    })?
+    qid
+}
+
+priv fn record_question_immediate_error(mut ep: RpcEndpoint, qid: u32, stream_id: Option<u32>, exc: RpcException) {
+    if stream_id is .Some(sid) {
+        if ep.streams.get_cloned(sid) is .Some(st) {
+            if st.in_flight > 0u64 {
+                st.in_flight = st.in_flight - 1u64
+            }
+            if st.error is .None {
+                st.error = .Some(exc.clone())
+            }
+            ep.streams.insert(sid, st)
+        }
+        ep.events.push(RpcEvent.StreamAck { stream_id: sid, question_id: qid, error: .Some(exc.clone()) })
+    }
+    ep.events.push(RpcEvent.QuestionReturned {
+        question_id: qid,
+        outcome: RpcReturnOutcome.Exception { exception: exc.clone() },
+    })
+}
+
+priv fn resolve_client_handle(ep: RpcEndpoint, handle: RpcCapHandle) -> RpcCapHandle {
+    let cur: RpcCapHandle = handle.clone()
+    let hops: u64 = 0u64
+    while hops < 32u64 {
+        match cur {
+            .Imported { import_id } => {
+                match resolve_import_chain(ep, import_id) {
+                    .Import { import_id: real_id } => return RpcCapHandle.Imported { import_id: real_id },
+                    .Export { export_id } => return RpcCapHandle.Exported { export_id },
+                    .Broken { exception } => return RpcCapHandle.Broken { exception },
+                }
+            },
+            .Promised { question_id, transform } => {
+                let .Some(q) = ep.questions.get_cloned(question_id) else {
+                    return RpcCapHandle.Promised { question_id, transform: transform.clone() }
+                }
+                if !q.returned {
+                    return RpcCapHandle.Promised { question_id, transform: transform.clone() }
+                }
+                if q.error is .Some(err) {
+                    return RpcCapHandle.Broken { exception: err }
+                }
+                let .Some(resolved) = follow_transform_on_frame(q.result_content.view_of(), q.result_caps, transform, ep.limits) else {
+                    return RpcCapHandle.Broken { exception: RpcException.failed("called null capability") }
+                }
+                cur = resolved
+                hops = hops + 1u64
+            },
+            .None => return RpcCapHandle.None,
+            .Exported { export_id } => return RpcCapHandle.Exported { export_id },
+            .Broken { exception } => return RpcCapHandle.Broken { exception: exception.clone() },
+        }
+    }
+    RpcCapHandle.Broken { exception: RpcException.failed("capability handle resolution exceeded depth limit") }
+}
+
+pub fn RpcEndpoint.cancel_question(mut ep: RpcEndpoint, question_id: u32) fails { CapnpError } {
+    ep.finish_question(question_id, true)?
+}
+
+pub fn RpcEndpoint.finish_question(mut ep: RpcEndpoint, question_id: u32, release_result_caps: bool) fails { CapnpError } {
+    let .Some(q) = ep.questions.get_cloned(question_id) else { return }
+    if q.finished {
+        return
+    }
+    q.finished = true
+    ep.questions.insert(question_id, q)
+    if !ep.closed {
+        push_wire(mut ep, RpcMessage.Finish {
+            finish: RpcFinish {
+                question_id,
+                release_result_caps,
+                require_early_cancellation_workaround: false,
+            },
+        })?
+    }
+}
+
+pub fn RpcEndpoint.return_results(
+    mut ep: RpcEndpoint,
+    answer_id: u32,
+    content: Vec<u8>,
+    caps: Vec<RpcCapHandle>,
+    send_results_to: RpcSendResultsTo,
+) fails { CapnpError } {
+    let .Some(ans) = ep.answers.get_cloned(answer_id) else { return }
+    if ans.done {
+        return
+    }
+    ans.done = true
+    let exported_ids: Vec<u32> = Vec.new()
+    let cap_table: Vec<RpcCapDescriptor> = encode_cap_handles(mut ep, caps, mut exported_ids, true)
+    ans.exported_result_ids = exported_ids
+    ans.result_content = content.clone()
+    ans.result_caps = caps.clone()
+    let queued: Vec<QueuedPipelinedCall> = ans.queued
+    ans.queued = Vec.new()
+    ep.answers.insert(answer_id, ans)
+
+    if !ep.closed {
+        let body: RpcReturnBody = match send_results_to {
+            .Caller => RpcReturnBody.Results {
+                payload: RpcPayload { content: content.clone(), cap_table },
+            },
+            .Yourself | .ThirdParty => RpcReturnBody.ResultsSentElsewhere,
+        }
+        push_wire(mut ep, RpcMessage.Return {
+            ret: RpcReturn {
+                answer_id,
+                release_param_caps: false,
+                no_finish_needed: false,
+                body,
+            },
+        })?
+    }
+    dispatch_queued_pipelined(mut ep, answer_id, queued)?
+}
+
+pub fn RpcEndpoint.return_exception(mut ep: RpcEndpoint, answer_id: u32, exception: RpcException) fails { CapnpError } {
+    let .Some(ans) = ep.answers.get_cloned(answer_id) else { return }
+    if ans.done {
+        return
+    }
+    ans.done = true
+    ans.error = .Some(exception.clone())
+    let queued: Vec<QueuedPipelinedCall> = ans.queued
+    ans.queued = Vec.new()
+    ep.answers.insert(answer_id, ans)
+
+    if !ep.closed {
+        push_wire(mut ep, RpcMessage.Return {
+            ret: RpcReturn {
+                answer_id,
+                release_param_caps: false,
+                no_finish_needed: false,
+                body: RpcReturnBody.Exception { exception: exception.clone() },
+            },
+        })?
+    }
+    dispatch_queued_pipelined(mut ep, answer_id, queued)?
+}
+
+pub fn RpcEndpoint.return_canceled(mut ep: RpcEndpoint, answer_id: u32) fails { CapnpError } {
+    let .Some(ans) = ep.answers.get_cloned(answer_id) else { return }
+    if ans.done {
+        return
+    }
+    ans.done = true
+    ans.error = .Some(RpcException.failed("call canceled"))
+    let queued: Vec<QueuedPipelinedCall> = ans.queued
+    ans.queued = Vec.new()
+    ep.answers.insert(answer_id, ans)
+
+    if !ep.closed {
+        push_wire(mut ep, RpcMessage.Return {
+            ret: RpcReturn {
+                answer_id,
+                release_param_caps: false,
+                no_finish_needed: false,
+                body: RpcReturnBody.Canceled,
+            },
+        })?
+    }
+    dispatch_queued_pipelined(mut ep, answer_id, queued)?
+}
+
+pub fn RpcEndpoint.resolve_promise_cap(mut ep: RpcEndpoint, promise_id: u32, cap: RpcCapHandle) fails { CapnpError } {
+    let dummy: Vec<u32> = Vec.new()
+    let handles: Vec<RpcCapHandle> = Vec.with_capacity(1u64)
+    handles.push(cap.clone())
+    let descs: Vec<RpcCapDescriptor> = encode_cap_handles(mut ep, handles, mut dummy, false)
+    let desc: RpcCapDescriptor = if descs.get_view(0u64) is .Some(d) { d.to_owned() } else { RpcCapDescriptor.None }
+    push_wire(mut ep, RpcMessage.Resolve {
+        resolve: RpcResolve {
+            promise_id,
+            body: RpcResolveBody.Cap { descriptor: desc },
+        },
+    })?
+}
+
+pub fn RpcEndpoint.resolve_promise_exception(mut ep: RpcEndpoint, promise_id: u32, exception: RpcException) fails { CapnpError } {
+    push_wire(mut ep, RpcMessage.Resolve {
+        resolve: RpcResolve {
+            promise_id,
+            body: RpcResolveBody.Exception { exception: exception.clone() },
+        },
+    })?
+}
+
+pub fn RpcEndpoint.send_disembargo(mut ep: RpcEndpoint, target: RpcMessageTarget) -> u32 fails { CapnpError } {
+    let embargo_id: u32 = ep.next_embargo_id
+    ep.next_embargo_id = ep.next_embargo_id + 1u32
+    ep.pending_embargoes.insert(embargo_id, true)
+    push_wire(mut ep, RpcMessage.Disembargo {
+        disembargo: RpcDisembargo {
+            target: target.clone(),
+            context: RpcDisembargoContext.SenderLoopback { embargo_id },
+        },
+    })?
+    embargo_id
+}
+
+pub fn RpcEndpoint.send_abort(mut ep: RpcEndpoint, exception: RpcException) {
+    if ep.closed {
+        return
+    }
+    let queued: bool = try {
+        push_wire(mut ep, RpcMessage.Abort { exception: exception.clone() })?
+        true
+    } catch {
+        CapnpError.MessageTooBig { .. }
+        | CapnpError.MalformedFrame { .. }
+        | CapnpError.OutOfBounds { .. }
+        | CapnpError.TraversalLimitExceeded
+        | CapnpError.NestingLimitExceeded
+        | CapnpError.InvalidPointer { .. }
+        | CapnpError.InvalidUtf8 { .. }
+        | CapnpError.InvalidArgument { .. }
+        | CapnpError.ZstdError { .. }
+        | CapnpError.IoError { .. }
+        | CapnpError.RpcError { .. } => false,
+    }
+    let _ = queued
+    close_endpoint(mut ep, exception)
+}
+
+priv fn close_endpoint(mut ep: RpcEndpoint, exception: RpcException) {
+    if ep.closed {
+        return
+    }
+    ep.closed = true
+    ep.close_exception = .Some(exception.clone())
+    let q_keys: Vec<u32> = ep.questions.keys()
+    for qid in q_keys {
+        if ep.questions.get_view(qid) is .Some(q) {
+            if !q.returned {
+                ep.events.push(RpcEvent.QuestionReturned {
+                    question_id: qid,
+                    outcome: RpcReturnOutcome.Exception { exception: exception.clone() },
+                })
+            }
+        }
+    }
+    let a_keys: Vec<u32> = ep.answers.keys()
+    for aid in a_keys {
+        if ep.answers.get_view(aid) is .Some(a) {
+            if !a.done {
+                ep.events.push(RpcEvent.AnswerCanceled { answer_id: aid })
+            }
+        }
+    }
+    ep.events.push(RpcEvent.Aborted { exception: exception.clone() })
+}
+
+pub fn RpcEndpoint.receive_frame(mut ep: RpcEndpoint, frame: [u8]) {
+    if ep.closed {
+        return
+    }
+    let msg: RpcMessage = try {
+        decode_rpc_message(frame, ep.limits)?
+    } catch {
+        err => {
+            ep.send_abort(RpcException.failed(err.message()))
+            return
+        },
+    }
+    try {
+        dispatch_rpc_message(mut ep, msg)?
+    } catch {
+        err => {
+            ep.send_abort(RpcException.failed(err.message()))
+        },
+    }
+}
+
+priv fn dispatch_rpc_message(mut ep: RpcEndpoint, msg: RpcMessage) fails { CapnpError } {
+    match msg {
+        .Bootstrap { question_id } => handle_bootstrap(mut ep, question_id)?,
+        .Call { call } => handle_call(mut ep, call)?,
+        .Return { ret } => handle_return(mut ep, ret)?,
+        .Finish { finish } => handle_finish(mut ep, finish),
+        .Release { release } => release_export(mut ep, release.id, release.reference_count.to_i64()),
+        .Resolve { resolve } => handle_resolve(mut ep, resolve)?,
+        .Disembargo { disembargo } => handle_disembargo(mut ep, disembargo)?,
+        .Abort { exception } => close_endpoint(mut ep, exception),
+        .Unimplemented { .. } => {},
+        .Unknown { raw_message, .. } => {
+            push_wire(mut ep, RpcMessage.Unimplemented { raw_message: raw_message.clone() })?
+        },
+    }
+}
+
+priv fn handle_bootstrap(mut ep: RpcEndpoint, question_id: u32) fails { CapnpError } {
+    let ans: AnswerEntry = AnswerEntry {
+        id: question_id,
+        done: false,
+        canceled: false,
+        exported_result_ids: Vec.new(),
+        result_content: Vec.new(),
+        result_caps: Vec.new(),
+        error: .None,
+        queued: Vec.new(),
+    }
+    ep.answers.insert(question_id, ans)
+    let .Some(boot_id) = ep.bootstrap_export_id else {
+        ep.return_exception(question_id, RpcException.unimplemented("no bootstrap capability exported"))?
+        return
+    }
+    let b: MessageBuilder = MessageBuilder.new()
+    b.set_root_cap(0u32)?
+    let content: Vec<u8> = b.to_bytes()
+    let caps: Vec<RpcCapHandle> = Vec.with_capacity(1u64)
+    caps.push(RpcCapHandle.Exported { export_id: boot_id })
+    ep.return_results(question_id, content, caps, RpcSendResultsTo.Caller)?
+}
+
+priv fn handle_call(mut ep: RpcEndpoint, call: RpcCall) fails { CapnpError } {
+    let param_caps: Vec<RpcCapHandle> = decode_cap_descriptors(mut ep, call.params.cap_table)
+    let answer_id: u32 = call.question_id
+    ep.answers.insert(answer_id, AnswerEntry {
+        id: answer_id,
+        done: false,
+        canceled: false,
+        exported_result_ids: Vec.new(),
+        result_content: Vec.new(),
+        result_caps: Vec.new(),
+        error: .None,
+        queued: Vec.new(),
+    })
+    match call.target {
+        .ImportedCap { id } => {
+            if !ep.exports.contains(id) {
+                ep.return_exception(answer_id, RpcException.failed("unknown export id"))?
+                return
+            }
+            ep.events.push(RpcEvent.IncomingCall {
+                answer_id,
+                export_id: id,
+                interface_id: call.interface_id,
+                method_id: call.method_id,
+                params: call.params.content.clone(),
+                param_caps,
+                send_results_to: call.send_results_to,
+            })
+        },
+        .PromisedAnswer { answer: pa } => {
+            let transform: Vec<u16> = transform_ops_to_indices(pa.transform)
+            let .Some(source) = ep.answers.get_cloned(pa.question_id) else {
+                ep.return_exception(answer_id, RpcException.failed("unknown promised answer"))?
+                return
+            }
+            let queued_call: QueuedPipelinedCall = QueuedPipelinedCall {
+                answer_id,
+                interface_id: call.interface_id,
+                method_id: call.method_id,
+                params: call.params.content.clone(),
+                param_caps,
+                transform,
+                send_results_to: call.send_results_to,
+            }
+            if source.done {
+                dispatch_single_pipelined(mut ep, source, queued_call)?
+            } else {
+                source.queued.push(queued_call)
+                ep.answers.insert(pa.question_id, source)
+            }
+        },
+    }
+}
+
+priv fn dispatch_queued_pipelined(mut ep: RpcEndpoint, source_answer_id: u32, queued: Vec<QueuedPipelinedCall>) fails { CapnpError } {
+    let .Some(source) = ep.answers.get_cloned(source_answer_id) else { return }
+    for q in queued {
+        dispatch_single_pipelined(mut ep, source, q)?
+    }
+}
+
+priv fn dispatch_single_pipelined(mut ep: RpcEndpoint, source: AnswerEntry, q: QueuedPipelinedCall) fails { CapnpError } {
+    if !ep.answers.contains(q.answer_id) {
+        return
+    }
+    if source.error is .Some(err) {
+        ep.return_exception(q.answer_id, err)?
+        return
+    }
+    let .Some(target_cap) = follow_transform_on_frame(source.result_content.view_of(), source.result_caps, q.transform, ep.limits) else {
+        ep.return_exception(q.answer_id, RpcException.failed("called null capability"))?
+        return
+    }
+    match target_cap {
+        .Exported { export_id } => {
+            if !ep.exports.contains(export_id) {
+                ep.return_exception(q.answer_id, RpcException.failed("pipelined export was released"))?
+                return
+            }
+            ep.events.push(RpcEvent.IncomingCall {
+                answer_id: q.answer_id,
+                export_id,
+                interface_id: q.interface_id,
+                method_id: q.method_id,
+                params: q.params.clone(),
+                param_caps: q.param_caps.clone(),
+                send_results_to: q.send_results_to,
+            })
+        },
+        .Imported { import_id } => {
+            let fwd_qid: u32 = send_call_internal(
+                mut ep,
+                RpcCapHandle.Imported { import_id },
+                q.interface_id,
+                q.method_id,
+                q.params,
+                q.param_caps,
+                RpcSendResultsTo.Yourself,
+                .None,
+            )?
+            if ep.answers.get_cloned(q.answer_id) is .Some(ans) {
+                ans.done = true
+                ep.answers.insert(q.answer_id, ans)
+            }
+            push_wire(mut ep, RpcMessage.Return {
+                ret: RpcReturn {
+                    answer_id: q.answer_id,
+                    release_param_caps: false,
+                    no_finish_needed: false,
+                    body: RpcReturnBody.TakeFromOtherQuestion { question_id: fwd_qid },
+                },
+            })?
+        },
+        .Broken { exception } => {
+            ep.return_exception(q.answer_id, exception)?
+        },
+        .None | .Promised { .. } => {
+            ep.return_exception(q.answer_id, RpcException.failed("pipelined target did not resolve to a capability"))?
+        },
+    }
+}
+
+priv fn handle_finish(mut ep: RpcEndpoint, finish: RpcFinish) {
+    let .Some(ans) = ep.answers.remove(finish.question_id) else { return }
+    if !ans.done {
+        ep.events.push(RpcEvent.AnswerCanceled { answer_id: finish.question_id })
+    }
+    let release_count: i64 = if finish.release_result_caps { 2i64 } else { 1i64 }
+    for exp_id in ans.exported_result_ids {
+        release_export(mut ep, exp_id, release_count)
+    }
+}
+
+priv fn handle_resolve(mut ep: RpcEndpoint, resolve: RpcResolve) fails { CapnpError } {
+    let .Some(entry) = ep.imports.get_cloned(resolve.promise_id) else {
+        if resolve.body is .Cap { descriptor: .SenderHosted { id } } {
+            push_wire(mut ep, RpcMessage.Release { release: RpcRelease { id, reference_count: 1u32 } })?
+        } else if resolve.body is .Cap { descriptor: .SenderPromise { id } } {
+            push_wire(mut ep, RpcMessage.Release { release: RpcRelease { id, reference_count: 1u32 } })?
+        }
+        return
+    }
+    let previous: Option<RpcImportResolution> = entry.resolved
+    let resolution: RpcImportResolution = match resolve.body {
+        .Exception { exception } => RpcImportResolution.Broken { exception: exception.clone() },
+        .Cap { descriptor } => match descriptor {
+            .SenderHosted { id } => {
+                if id != entry.id {
+                    retain_import(mut ep, id)
+                }
+                RpcImportResolution.Import { import_id: id }
+            },
+            .SenderPromise { id } => {
+                if id != entry.id {
+                    retain_import(mut ep, id)
+                }
+                RpcImportResolution.Import { import_id: id }
+            },
+            .ReceiverHosted { id } => RpcImportResolution.Export { export_id: id },
+            .None => RpcImportResolution.Broken { exception: RpcException.failed("promise resolved to null capability") },
+            .ThirdPartyHosted { vine_id } => {
+                if vine_id != entry.id {
+                    retain_import(mut ep, vine_id)
+                }
+                RpcImportResolution.Import { import_id: vine_id }
+            },
+            .ReceiverAnswer { answer } => {
+                let indices: Vec<u16> = transform_ops_to_indices(answer.transform)
+                if ep.answers.get_cloned(answer.question_id) is .Some(ans) {
+                    if ans.done {
+                        if ans.error is .Some(err) {
+                            RpcImportResolution.Broken { exception: err }
+                        } else if follow_transform_on_frame(ans.result_content.view_of(), ans.result_caps, indices, ep.limits) is .Some(.Exported { export_id }) {
+                            RpcImportResolution.Export { export_id }
+                        } else {
+                            RpcImportResolution.Broken { exception: RpcException.failed("promise receiverAnswer resolved to non-export") }
+                        }
+                    } else {
+                        RpcImportResolution.Broken { exception: RpcException.failed("pending receiverAnswer resolution not supported") }
+                    }
+                } else {
+                    RpcImportResolution.Broken { exception: RpcException.failed("unknown receiverAnswer in Resolve") }
+                }
+            },
+        },
+    }
+    entry.resolved = .Some(resolution.clone())
+    ep.imports.insert(resolve.promise_id, entry)
+    if previous is .Some(.Import { import_id: prev_id }) {
+        if prev_id != resolve.promise_id {
+            ep.release_import(prev_id)?
+        }
+    }
+    ep.events.push(RpcEvent.PromiseResolved {
+        import_id: resolve.promise_id,
+        resolution,
+    })
+}
+
+priv fn handle_disembargo(mut ep: RpcEndpoint, disembargo: RpcDisembargo) fails { CapnpError } {
+    match disembargo.context {
+        .SenderLoopback { embargo_id } => {
+            push_wire(mut ep, RpcMessage.Disembargo {
+                disembargo: RpcDisembargo {
+                    target: disembargo.target.clone(),
+                    context: RpcDisembargoContext.ReceiverLoopback { embargo_id },
+                },
+            })?
+        },
+        .ReceiverLoopback { embargo_id } => {
+            if ep.pending_embargoes.remove(embargo_id) is .Some(_) {
+                ep.events.push(RpcEvent.DisembargoCompleted { embargo_id })
+            }
+        },
+        .Accept | .Provide { .. } => {},
+    }
+}
+
+priv fn handle_return(mut ep: RpcEndpoint, ret: RpcReturn) fails { CapnpError } {
+    let qid: u32 = ret.answer_id
+    let .Some(q) = ep.questions.get_cloned(qid) else { return }
+    if q.returned {
+        return
+    }
+    q.returned = true
+    if ret.release_param_caps {
+        for exp_id in q.sent_param_export_ids {
+            release_export(mut ep, exp_id, 1i64)
+        }
+    }
+    let finish_release_caps: bool = false
+    let stream_err: Option<RpcException> = .None
+    let outcome: RpcReturnOutcome = match ret.body {
+        .Results { payload } => {
+            let caps: Vec<RpcCapHandle> = decode_cap_descriptors(mut ep, payload.cap_table)
+            q.result_content = payload.content.clone()
+            q.result_caps = caps.clone()
+            RpcReturnOutcome.Results { content: payload.content.clone(), caps }
+        },
+        .Exception { exception } => {
+            finish_release_caps = true
+            q.error = .Some(exception.clone())
+            stream_err = .Some(exception.clone())
+            RpcReturnOutcome.Exception { exception: exception.clone() }
+        },
+        .Canceled => {
+            finish_release_caps = true
+            let exc: RpcException = RpcException.failed("call canceled")
+            q.error = .Some(exc.clone())
+            stream_err = .Some(exc)
+            RpcReturnOutcome.Canceled
+        },
+        .ResultsSentElsewhere => {
+            RpcReturnOutcome.ResultsSentElsewhere
+        },
+        .TakeFromOtherQuestion { question_id } => {
+            RpcReturnOutcome.TakeFromOtherQuestion { question_id }
+        },
+        .AcceptFromThirdParty => {
+            finish_release_caps = true
+            let exc: RpcException = RpcException.unimplemented("third-party return not supported")
+            q.error = .Some(exc.clone())
+            stream_err = .Some(exc.clone())
+            RpcReturnOutcome.Exception { exception: exc }
+        },
+    }
+    let need_finish: bool = !q.finished && !ret.no_finish_needed
+    if need_finish {
+        q.finished = true
+    }
+    let stream_id_opt: Option<u32> = q.stream_id
+    ep.questions.insert(qid, q)
+    if need_finish && !ep.closed {
+        push_wire(mut ep, RpcMessage.Finish {
+            finish: RpcFinish {
+                question_id: qid,
+                release_result_caps: finish_release_caps,
+                require_early_cancellation_workaround: false,
+            },
+        })?
+    }
+    if stream_id_opt is .Some(sid) {
+        if ep.streams.get_cloned(sid) is .Some(st) {
+            if st.in_flight > 0u64 {
+                st.in_flight = st.in_flight - 1u64
+            }
+            if stream_err is .Some(err) {
+                if st.error is .None {
+                    st.error = .Some(err.clone())
+                }
+            }
+            ep.streams.insert(sid, st)
+        }
+        ep.events.push(RpcEvent.StreamAck { stream_id: sid, question_id: qid, error: stream_err })
+    }
+    ep.events.push(RpcEvent.QuestionReturned { question_id: qid, outcome })
+}

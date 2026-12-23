@@ -1,0 +1,1197 @@
+namespace acidcat.capnp
+
+priv fn hex_to_bytes(hex: str) -> Vec<u8> fails { std.Malformed } {
+    let out: Vec<u8> = Vec.with_capacity(hex.len() / 2u64)
+    let _ = out.push_hex_decoded(hex)?
+    out
+}
+
+priv fn read_repo_file(rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(rel) ?? false {
+        std.sys.Fs.read_text(rel)?
+    } else {
+        std.sys.Fs.read_text("../../${rel}")?
+    }
+}
+
+priv fn pump_loopback(mut a: RpcEndpoint, mut b: RpcEndpoint) {
+    for _ in 0u64..16u64 {
+        let out_a: Vec<Vec<u8>> = a.take_outgoing()
+        let out_b: Vec<Vec<u8>> = b.take_outgoing()
+        if out_a.len() == 0u64 && out_b.len() == 0u64 {
+            break
+        }
+        for frame in out_a {
+            b.receive_frame(frame.view_of())
+        }
+        for frame in out_b {
+            a.receive_frame(frame.view_of())
+        }
+    }
+}
+
+test "wire primitives, defaults, text, data, nested structs, and lists round-trip" {
+    let b: MessageBuilder = MessageBuilder.new()
+    let root: StructBuilder = b.init_root_struct(5u16, 10u16)?
+    root.set_bool(mut b, 0u64, true)?
+    root.set_bool(mut b, 1u64, false)?
+    root.set_bool_default_true(mut b, 2u64, false)?
+    root.set_bool_default_true(mut b, 3u64, true)?
+    root.set_u8(mut b, 1u64, 200u8)?
+    root.set_i8(mut b, 2u64, -42i8)?
+    root.set_u8_with_default(mut b, 3u64, 7u8, 255u8)?
+    root.set_u16(mut b, 4u64, 51_234u16)?
+    root.set_i16(mut b, 6u64, -12_345i16)?
+    root.set_u32(mut b, 8u64, 0xdead_beefu32)?
+    root.set_i32(mut b, 12u64, -1_234_567i32)?
+    root.set_u64(mut b, 16u64, 0x0123_4567_89ab_cdefu64)?
+    root.set_i64(mut b, 24u64, -9_876_543_210i64)?
+    root.set_f32(mut b, 32u64, 3.25f32)?
+    root.set_f64_with_default(mut b, 32u64, 1.5, 0.0)?
+    root.set_f32(mut b, 32u64, -12.5f32)?
+    root.set_u32_with_default(mut b, 36u64, 99u32, 42u32)?
+
+    root.set_text(mut b, 0u16, "hello acidcat UTF-8 café")?
+    let payload_bytes: [u8; 4] = [0u8, 1u8, 255u8, 42u8]
+    root.set_data(mut b, 1u16, payload_bytes)?
+    let child: StructBuilder = root.init_struct(mut b, 2u16, 1u16, 1u16)?
+    child.set_u64(mut b, 0u64, 777u64)?
+    child.set_text(mut b, 0u16, "nested")?
+
+    let bits: ListBuilder = root.init_list(mut b, 3u16, ELEM_BIT, 10u32)?
+    bits.set_bool(mut b, 0u32, true)?
+    bits.set_bool(mut b, 7u32, true)?
+    bits.set_bool(mut b, 9u32, true)?
+
+    let u32s: ListBuilder = root.init_list(mut b, 4u16, ELEM_FOUR_BYTES, 3u32)?
+    u32s.set_u32(mut b, 0u32, 10u32)?
+    u32s.set_u32(mut b, 1u32, 20u32)?
+    u32s.set_u32(mut b, 2u32, 30u32)?
+
+    let comp: ListBuilder = root.init_composite_list(mut b, 5u16, 2u32, 1u16, 1u16)?
+    let c0: StructBuilder = comp.get_struct(0u32)?
+    c0.set_u32(mut b, 0u64, 101u32)?
+    c0.set_text(mut b, 0u16, "first")?
+    let c1: StructBuilder = comp.get_struct(1u32)?
+    c1.set_u32(mut b, 0u64, 202u32)?
+    c1.set_text(mut b, 0u16, "second")?
+
+    let texts: ListBuilder = root.init_list(mut b, 6u16, ELEM_POINTER, 2u32)?
+    texts.set_text(mut b, 0u32, "alpha")?
+    texts.set_text(mut b, 1u32, "beta")?
+
+    let datas: ListBuilder = root.init_list(mut b, 7u16, ELEM_POINTER, 1u32)?
+    let d0: [u8; 3] = [9u8, 8u8, 7u8]
+    datas.set_data(mut b, 0u32, d0)?
+
+    let caps: ListBuilder = root.init_list(mut b, 8u16, ELEM_POINTER, 2u32)?
+    caps.set_cap(mut b, 0u32, 4u32)?
+    caps.set_cap(mut b, 1u32, 9u32)?
+
+    root.set_cap(mut b, 9u16, 12u32)?
+
+    let wire: Vec<u8> = b.to_bytes()
+    let m: Message = Message.from_bytes(wire.view_of(), Limits.default())?
+    let sr: StructReader = m.read_root_struct()?
+    assert sr.get_bool(m, 0u64)?
+    assert !sr.get_bool(m, 1u64)?
+    assert !sr.get_bool_with_default(m, 2u64, true)?
+    assert sr.get_bool_with_default(m, 3u64, true)?
+    assert sr.get_bool_with_default(m, 999u64, true)?
+    assert sr.get_u8(m, 1u64)? == 200u8
+    assert sr.get_i8(m, 2u64)? == -42i8
+    assert sr.get_u8_with_default(m, 3u64, 255u8)? == 7u8
+    assert sr.get_u16(m, 4u64)? == 51_234u16
+    assert sr.get_i16(m, 6u64)? == -12_345i16
+    assert sr.get_u32(m, 8u64)? == 0xdead_beefu32
+    assert sr.get_i32(m, 12u64)? == -1_234_567i32
+    assert sr.get_u64(m, 16u64)? == 0x0123_4567_89ab_cdefu64
+    assert sr.get_i64(m, 24u64)? == -9_876_543_210i64
+    assert sr.get_f32(m, 32u64)? == -12.5f32
+    assert sr.get_u32_with_default(m, 36u64, 42u32)? == 99u32
+    assert sr.get_u64_with_default(m, 128u64, 555u64)? == 555u64
+
+    assert sr.get_text(mut m, 0u16)? == "hello acidcat UTF-8 café"
+    let got_data: Vec<u8> = sr.get_data(mut m, 1u16)?
+    assert got_data.len() == 4u64
+    assert got_data.byte(0u64) == 0u8
+    assert got_data.byte(2u64) == 255u8
+    assert got_data.byte(3u64) == 42u8
+
+    let child_r: StructReader = sr.get_struct(mut m, 2u16)?
+    assert child_r.get_u64(m, 0u64)? == 777u64
+    assert child_r.get_text(mut m, 0u16)? == "nested"
+
+    let bits_r: ListReader = sr.get_list(mut m, 3u16, ELEM_BIT)?
+    assert bits_r.len() == 10u32
+    assert bits_r.get_bool(m, 0u32)?
+    assert !bits_r.get_bool(m, 1u32)?
+    assert bits_r.get_bool(m, 7u32)?
+    assert bits_r.get_bool(m, 9u32)?
+
+    let u32s_r: ListReader = sr.get_list(mut m, 4u16, ELEM_FOUR_BYTES)?
+    assert u32s_r.len() == 3u32
+    assert u32s_r.get_u32(m, 0u32)? == 10u32
+    assert u32s_r.get_u32(m, 2u32)? == 30u32
+
+    let comp_r: ListReader = sr.get_list(mut m, 5u16, ELEM_COMPOSITE)?
+    assert comp_r.len() == 2u32
+    let rc0: StructReader = comp_r.get_struct(0u32)?
+    assert rc0.get_u32(m, 0u64)? == 101u32
+    assert rc0.get_text(mut m, 0u16)? == "first"
+    let rc1: StructReader = comp_r.get_struct(1u32)?
+    assert rc1.get_u32(m, 0u64)? == 202u32
+    assert rc1.get_text(mut m, 0u16)? == "second"
+
+    let texts_r: ListReader = sr.get_list(mut m, 6u16, ELEM_POINTER)?
+    assert texts_r.get_text(mut m, 0u32)? == "alpha"
+    assert texts_r.get_text(mut m, 1u32)? == "beta"
+
+    let datas_r: ListReader = sr.get_list(mut m, 7u16, ELEM_POINTER)?
+    let rd0: Vec<u8> = datas_r.get_data(mut m, 0u32)?
+    assert rd0.len() == 3u64
+    assert rd0.byte(0u64) == 9u8
+    assert rd0.byte(2u64) == 7u8
+
+    let caps_r: ListReader = sr.get_list(mut m, 8u16, ELEM_POINTER)?
+    assert caps_r.get_cap(mut m, 0u32)? == .Some(4u32)
+    assert caps_r.get_cap(mut m, 1u32)? == .Some(9u32)
+    assert sr.get_cap(mut m, 9u16)? == .Some(12u32)
+    assert sr.get_text(mut m, 99u16)? == ""
+}
+
+test "multi-segment messages with single-hop and double-hop far pointers" {
+    let b: MessageBuilder = MessageBuilder.new()
+    let root: StructBuilder = b.init_root_struct(1u16, 2u16)?
+    root.set_u64(mut b, 0u64, 42u64)?
+
+    let seg1: u32 = b.add_segment()?
+    let p0: PointerLoc = root.ptr_loc(0u16)?
+    let single_far_child: StructBuilder = b.init_struct_in_segment(p0, seg1, 1u16, 1u16, false)?
+    single_far_child.set_u64(mut b, 0u64, 1111u64)?
+    single_far_child.set_text(mut b, 0u16, "single-hop far")?
+
+    let seg2: u32 = b.add_segment()?
+    let p1: PointerLoc = root.ptr_loc(1u16)?
+    let double_far_child: StructBuilder = b.init_struct_in_segment(p1, seg2, 1u16, 1u16, true)?
+    double_far_child.set_u64(mut b, 0u64, 2222u64)?
+    double_far_child.set_text(mut b, 0u16, "double-hop far")?
+
+    assert b.segment_count() == 4u64
+    let wire: Vec<u8> = b.to_bytes()
+    let m: Message = Message.from_bytes(wire.view_of(), Limits.default())?
+    assert m.segment_count() == 4u64
+    let sr: StructReader = m.read_root_struct()?
+    assert sr.get_u64(m, 0u64)? == 42u64
+
+    let c0: StructReader = sr.get_struct(mut m, 0u16)?
+    assert c0.get_u64(m, 0u64)? == 1111u64
+    assert c0.get_text(mut m, 0u16)? == "single-hop far"
+
+    let c1: StructReader = sr.get_struct(mut m, 1u16)?
+    assert c1.get_u64(m, 0u64)? == 2222u64
+    assert c1.get_text(mut m, 0u16)? == "double-hop far"
+
+    let auto_b: MessageBuilder = MessageBuilder.with_segment_limit(24u64)
+    let ar: StructBuilder = auto_b.init_root_struct(1u16, 2u16)?
+    ar.set_text(mut auto_b, 0u16, "segment overflow string 1")?
+    ar.set_text(mut auto_b, 1u16, "segment overflow string 2")?
+    assert auto_b.segment_count() >= 3u64
+    let auto_wire: Vec<u8> = auto_b.to_bytes()
+    let auto_m: Message = Message.from_bytes(auto_wire.view_of(), Limits.default())?
+    let asr: StructReader = auto_m.read_root_struct()?
+    assert asr.get_text(mut auto_m, 0u16)? == "segment overflow string 1"
+    assert asr.get_text(mut auto_m, 1u16)? == "segment overflow string 2"
+}
+
+test "hostile wire inputs fail cleanly without trapping" {
+    let cyclic: Vec<u8> = Vec.new()
+    cyclic.push_u32_le(0u32)
+    cyclic.push_u32_le(2u32)
+    cyclic.push_u64_le(encode_struct_pointer(0i64, 0u16, 1u16)?)
+    cyclic.push_u64_le(encode_struct_pointer(-1i64, 0u16, 1u16)?)
+
+    let m_cyc: Message = Message.from_bytes(cyclic.view_of(), Limits {
+        max_message_bytes: 1024u64,
+        traversal_limit_words: 10_000u64,
+        nesting_limit: 8u64,
+    })?
+    let hit_nesting: bool = try {
+        let cur: StructReader = m_cyc.read_root_struct()?
+        for _ in 0u64..20u64 {
+            cur = cur.get_struct(mut m_cyc, 0u16)?
+        }
+        false
+    } catch {
+        CapnpError.NestingLimitExceeded => true,
+        other => fail other,
+    }
+    assert hit_nesting
+
+    let m_trav: Message = Message.from_bytes(cyclic.view_of(), Limits {
+        max_message_bytes: 1024u64,
+        traversal_limit_words: 4u64,
+        nesting_limit: 64u64,
+    })?
+    let hit_traversal: bool = try {
+        let cur: StructReader = m_trav.read_root_struct()?
+        for _ in 0u64..20u64 {
+            cur = cur.get_struct(mut m_trav, 0u16)?
+        }
+        false
+    } catch {
+        CapnpError.TraversalLimitExceeded => true,
+        other => fail other,
+    }
+    assert hit_traversal
+
+    let void_dos: Vec<u8> = Vec.new()
+    void_dos.push_u32_le(0u32)
+    void_dos.push_u32_le(2u32)
+    void_dos.push_u64_le(encode_struct_pointer(0i64, 0u16, 1u16)?)
+    void_dos.push_u64_le(encode_list_pointer(0i64, ELEM_VOID, 100_000u32)?)
+    let m_void: Message = Message.from_bytes(void_dos.view_of(), Limits {
+        max_message_bytes: 1024u64,
+        traversal_limit_words: 1000u64,
+        nesting_limit: 64u64,
+    })?
+    let void_rejected: bool = try {
+        let sr: StructReader = m_void.read_root_struct()?
+        let _ = sr.get_list(mut m_void, 0u16, ELEM_VOID)?
+        false
+    } catch {
+        CapnpError.TraversalLimitExceeded => true,
+        other => fail other,
+    }
+    assert void_rejected
+
+    let oob_neg: Vec<u8> = Vec.new()
+    oob_neg.push_u32_le(0u32)
+    oob_neg.push_u32_le(1u32)
+    oob_neg.push_u64_le(encode_struct_pointer(-5i64, 1u16, 0u16)?)
+    let m_oob: Message = Message.from_bytes(oob_neg.view_of(), Limits.default())?
+    let oob_err: bool = try {
+        let _ = m_oob.read_root_struct()?
+        false
+    } catch {
+        CapnpError.OutOfBounds { .. } => true,
+        other => fail other,
+    }
+    assert oob_err
+
+    let bad_utf8: Vec<u8> = Vec.new()
+    bad_utf8.push_u32_le(0u32)
+    bad_utf8.push_u32_le(3u32)
+    bad_utf8.push_u64_le(encode_struct_pointer(0i64, 0u16, 1u16)?)
+    bad_utf8.push_u64_le(encode_list_pointer(0i64, ELEM_BYTE, 3u32)?)
+    bad_utf8.push(0xffu8)
+    bad_utf8.push(0xfeu8)
+    bad_utf8.push(0u8)
+    for _ in 0u64..5u64 {
+        bad_utf8.push(0u8)
+    }
+    let m_utf8: Message = Message.from_bytes(bad_utf8.view_of(), Limits.default())?
+    let utf8_err: bool = try {
+        let sr: StructReader = m_utf8.read_root_struct()?
+        let _ = sr.get_text(mut m_utf8, 0u16)?
+        false
+    } catch {
+        CapnpError.InvalidUtf8 { .. } => true,
+        other => fail other,
+    }
+    assert utf8_err
+
+    let huge_hdr: Vec<u8> = Vec.new()
+    huge_hdr.push_u32_le(0u32)
+    huge_hdr.push_u32_le(10_000_000u32)
+    let too_big: bool = try {
+        let _ = inspect_frame_len(huge_hdr.view_of(), DEFAULT_MAX_MESSAGE_BYTES)?
+        false
+    } catch {
+        CapnpError.MessageTooBig { .. } => true,
+        other => fail other,
+    }
+    assert too_big
+
+    let too_many_segs: Vec<u8> = Vec.new()
+    too_many_segs.push_u32_le(512u32)
+    too_many_segs.push_u32_le(1u32)
+    let seg_err: bool = try {
+        let _ = inspect_frame_len(too_many_segs.view_of(), DEFAULT_MAX_MESSAGE_BYTES)?
+        false
+    } catch {
+        CapnpError.MalformedFrame { .. } => true,
+        other => fail other,
+    }
+    assert seg_err
+}
+
+test "unpacked, packed, and WebSocket framing including pre-allocation limits" {
+    let b: MessageBuilder = MessageBuilder.new()
+    let root: StructBuilder = b.init_root_struct(4u16, 2u16)?
+    root.set_u64(mut b, 0u64, 0x0102_0304_0506_0708u64)?
+    root.set_u64(mut b, 8u64, 0x1112_1314_1516_1718u64)?
+    root.set_u64(mut b, 16u64, 0u64)?
+    root.set_u64(mut b, 24u64, 0u64)?
+    root.set_text(mut b, 0u16, "packed literal words ABCDEFGHIJKLMNOPQRSTUVWXYZ")?
+    let frame: Vec<u8> = b.to_bytes()
+
+    let ur: UnpackedFrameReader = UnpackedFrameReader.new(DEFAULT_MAX_MESSAGE_BYTES)
+    let got_unpacked: Vec<Vec<u8>> = Vec.new()
+    for i in 0u64..frame.len() {
+        let one: Vec<Vec<u8>> = ur.push(frame.view_range(i, i + 1u64))?
+        for f in move one {
+            got_unpacked.push(move f)
+        }
+    }
+    assert got_unpacked.len() == 1u64
+    assert got_unpacked.get(0u64)? == frame
+
+    let packed: Vec<u8> = pack_frame(frame.view_of())?
+    let unpacked: Vec<u8> = unpack_frame(packed.view_of(), DEFAULT_MAX_MESSAGE_BYTES)?
+    assert unpacked == frame
+
+    let pr: PackedFrameReader = PackedFrameReader.new(DEFAULT_MAX_MESSAGE_BYTES)
+    let got_packed: Vec<Vec<u8>> = Vec.new()
+    for i in 0u64..packed.len() {
+        let one: Vec<Vec<u8>> = pr.push(packed.view_range(i, i + 1u64))?
+        for f in move one {
+            got_packed.push(move f)
+        }
+    }
+    assert got_packed.len() == 1u64
+    assert got_packed.get(0u64)? == frame
+    assert !pr.has_pending_bytes()
+
+    let bomb: Vec<u8> = Vec.new()
+    bomb.push(0x80u8)
+    bomb.push(0x01u8)
+    let pr_small: PackedFrameReader = PackedFrameReader.new(64u64)
+    let bomb_rejected: bool = try {
+        let _ = pr_small.push(bomb.view_of())?
+        false
+    } catch {
+        CapnpError.MessageTooBig { .. } => true,
+        other => fail other,
+    }
+    assert bomb_rejected
+
+    let ws_bin: Vec<u8> = ws_encode_binary_frame(frame.view_of(), true, DEFAULT_MAX_MESSAGE_BYTES)?
+    let ws_dec: Vec<u8> = ws_decode_binary_frame(ws_bin.view_of(), true, DEFAULT_MAX_MESSAGE_BYTES)?
+    assert ws_dec == frame
+    assert ws_reject_text_frame().close_code == WS_CLOSE_UNSUPPORTED_DATA
+    assert WS_SUBPROTOCOL == "acidcat.capnp.v1"
+    let ws_big_code: u16 = try {
+        let _ = ws_decode_binary_frame(frame.view_of(), false, 16u64)?
+        0u16
+    } catch {
+        WsFrameError { close_code, .. } => close_code,
+    }
+    assert ws_big_code == WS_CLOSE_MESSAGE_TOO_BIG
+}
+
+test "stateless Zstandard framing, word-delta filter, and hostile rejections" {
+    let b_small: MessageBuilder = MessageBuilder.new()
+    let rs: StructBuilder = b_small.init_root_struct(1u16, 1u16)?
+    rs.set_u64(mut b_small, 0u64, 123u64)?
+    rs.set_text(mut b_small, 0u16, "small")?
+    let small_frame: Vec<u8> = b_small.to_bytes()
+    let small_wire: Vec<u8> = encode_zstd_frame(small_frame.view_of(), DEFAULT_MAX_MESSAGE_BYTES)?
+    assert std.bytes.load_u32_le(small_wire.view_of(), 0u64).to_u64() == small_frame.len()
+    assert std.bytes.load_u32_le(small_wire.view_of(), 4u64).to_u64() == small_frame.len()
+    assert decode_zstd_frame(small_wire.view_of(), DEFAULT_MAX_MESSAGE_BYTES)? == small_frame
+
+    let b_large: MessageBuilder = MessageBuilder.new()
+    let rl: StructBuilder = b_large.init_root_struct(1u16, 1u16)?
+    let rows: ListBuilder = rl.init_composite_list(mut b_large, 0u16, 256u32, 2u16, 1u16)?
+    for i in 0u32..256u32 {
+        let row: StructBuilder = rows.get_struct(i)?
+        row.set_u64(mut b_large, 0u64, 1_000_000u64 + i.to_u64() * 8u64)?
+        row.set_u64(mut b_large, 8u64, 42u64)?
+        row.set_text(mut b_large, 0u16, "aircon.temperature.reading")?
+    }
+    let large_frame: Vec<u8> = b_large.to_bytes()
+    assert large_frame.len() >= ZSTD_DELTA_MIN_BYTES
+
+    let delta_only: Vec<u8> = encode_delta_words(large_frame.view_of())?
+    decode_delta_words_in_place(mut delta_only)?
+    assert delta_only == large_frame
+
+    let large_wire: Vec<u8> = encode_zstd_frame(large_frame.view_of(), DEFAULT_MAX_MESSAGE_BYTES)?
+    let body_len: u64 = std.bytes.load_u32_le(large_wire.view_of(), 0u64).to_u64()
+    let second_u32: u32 = std.bytes.load_u32_le(large_wire.view_of(), 4u64)
+    assert body_len < large_frame.len()
+    assert (second_u32 & ZSTD_DELTA_FLAG) == ZSTD_DELTA_FLAG
+    assert decode_zstd_frame(large_wire.view_of(), DEFAULT_MAX_MESSAGE_BYTES)? == large_frame
+
+    let zr: ZstdFrameReader = ZstdFrameReader.new(DEFAULT_MAX_MESSAGE_BYTES)
+    let got_z: Vec<Vec<u8>> = Vec.new()
+    let at: u64 = 0u64
+    while at < large_wire.len() {
+        let end: u64 = std.num.min<u64>(at + 19u64, large_wire.len())
+        let produced: Vec<Vec<u8>> = zr.push(large_wire.view_range(at, end))?
+        for f in move produced {
+            got_z.push(move f)
+        }
+        at = end
+    }
+    assert got_z.len() == 1u64
+    assert got_z.get(0u64)? == large_frame
+
+    let bad_delta_uncomp: Vec<u8> = small_wire.clone()
+    let orig_second: u32 = std.bytes.load_u32_le(bad_delta_uncomp.view_of(), 4u64)
+    bad_delta_uncomp.put_u32_le(4u64, orig_second | ZSTD_DELTA_FLAG)
+    let delta_flag_rejected: bool = try {
+        let _ = decode_zstd_frame(bad_delta_uncomp.view_of(), DEFAULT_MAX_MESSAGE_BYTES)?
+        false
+    } catch {
+        CapnpError.ZstdError { .. } => true,
+        other => fail other,
+    }
+    assert delta_flag_rejected
+
+    let bad_big_win_enc: std.compress.zstd.Encoder = std.compress.zstd.Encoder.with_options(std.compress.zstd.EncodeOptions {
+        window_log: 17u64,
+        checksum: false,
+        content_size: .None,
+    })
+    let big_win_body: Vec<u8> = Vec.new()
+    bad_big_win_enc.push(large_frame.view_of(), mut big_win_body)
+    bad_big_win_enc.finish(mut big_win_body)?
+    let big_win_wire: Vec<u8> = Vec.with_capacity(8u64 + big_win_body.len())
+    big_win_wire.push_u32_le(big_win_body.len().to_u32())
+    big_win_wire.push_u32_le(large_frame.len().to_u32())
+    big_win_wire.push_bytes(big_win_body.view_of())
+    let win_rejected: bool = try {
+        let _ = decode_zstd_frame(big_win_wire.view_of(), large_frame.len())?
+        false
+    } catch {
+        CapnpError.ZstdError { .. } => true,
+        other => fail other,
+    }
+    assert win_rejected
+}
+
+test "connection-scoped streaming Zstandard multi-message flushes and rejections" {
+    let sw: ZstdStreamWriter = ZstdStreamWriter.new(DEFAULT_MAX_MESSAGE_BYTES)
+    let sr: ZstdStreamReader = ZstdStreamReader.new(DEFAULT_MAX_MESSAGE_BYTES)
+
+    let b1: MessageBuilder = MessageBuilder.new()
+    let r1: StructBuilder = b1.init_root_struct(1u16, 1u16)?
+    r1.set_u64(mut b1, 0u64, 1u64)?
+    r1.set_text(mut b1, 0u16, "streaming message one with repeated context payload")?
+    let f1: Vec<u8> = b1.to_bytes()
+
+    let b2: MessageBuilder = MessageBuilder.new()
+    let r2: StructBuilder = b2.init_root_struct(1u16, 1u16)?
+    r2.set_u64(mut b2, 0u64, 2u64)?
+    r2.set_text(mut b2, 0u16, "streaming message two with repeated context payload")?
+    let f2: Vec<u8> = b2.to_bytes()
+
+    let wire1: Vec<u8> = sw.write_message(f1.view_of())?
+    let got1: Vec<Vec<u8>> = Vec.new()
+    let at: u64 = 0u64
+    while at < wire1.len() {
+        let end: u64 = std.num.min<u64>(at + 7u64, wire1.len())
+        let out: Vec<Vec<u8>> = sr.push(wire1.view_range(at, end))?
+        for f in move out {
+            got1.push(move f)
+        }
+        at = end
+    }
+    assert got1.len() == 1u64
+    assert got1.get(0u64)? == f1
+
+    let wire2: Vec<u8> = sw.write_message(f2.view_of())?
+    let got2: Vec<Vec<u8>> = sr.push(wire2.view_of())?
+    assert got2.len() == 1u64
+    assert got2.get(0u64)? == f2
+
+    let tail: Vec<u8> = sw.finish()?
+    let got_tail: Vec<Vec<u8>> = sr.push(tail.view_of())?
+    assert got_tail.len() == 0u64
+    assert sr.is_frame_done()
+
+    let extra: [u8; 1] = [0x00u8]
+    let trailing_rejected: bool = try {
+        let _ = sr.push(extra)?
+        false
+    } catch {
+        CapnpError.ZstdError { .. } => true,
+        other => fail other,
+    }
+    assert trailing_rejected
+
+    let skippable: [u8; 8] = [0x50u8, 0x2au8, 0x4du8, 0x18u8, 0u8, 0u8, 0u8, 0u8]
+    let sr_skip: ZstdStreamReader = ZstdStreamReader.new(DEFAULT_MAX_MESSAGE_BYTES)
+    let skip_rejected: bool = try {
+        let _ = sr_skip.push(skippable)?
+        false
+    } catch {
+        CapnpError.ZstdError { .. } => true,
+        other => fail other,
+    }
+    assert skip_rejected
+
+    let dict_hdr: Vec<u8> = Vec.new()
+    std.compress.zstd.write_frame_header(
+        std.compress.zstd.EncodeOptions { window_log: 16u64, checksum: false, content_size: .None },
+        42u32,
+        false,
+        mut dict_hdr,
+    )
+    let sr_dict: ZstdStreamReader = ZstdStreamReader.new(DEFAULT_MAX_MESSAGE_BYTES)
+    let dict_rejected: bool = try {
+        let _ = sr_dict.push(dict_hdr.view_of())?
+        false
+    } catch {
+        CapnpError.ZstdError { .. } => true,
+        other => fail other,
+    }
+    assert dict_rejected
+
+    let sr_small_limit: ZstdStreamReader = ZstdStreamReader.new(32u64)
+    let limit_rejected: bool = try {
+        let _ = sr_small_limit.push(wire1.view_of())?
+        false
+    } catch {
+        CapnpError.MessageTooBig { .. } => true,
+        other => fail other,
+    }
+    assert limit_rejected
+
+    let big_enc: std.compress.zstd.Encoder = std.compress.zstd.Encoder.with_options(std.compress.zstd.EncodeOptions {
+        window_log: 17u64,
+        checksum: true,
+        content_size: .None,
+    })
+    let big_buf: Vec<u8> = Vec.new()
+    big_enc.push(f1.view_of(), mut big_buf)
+    big_enc.flush(mut big_buf)
+    let sr_win: ZstdStreamReader = ZstdStreamReader.new(DEFAULT_MAX_MESSAGE_BYTES)
+    let win_rejected: bool = try {
+        let _ = sr_win.push(big_buf.view_of())?
+        false
+    } catch {
+        CapnpError.ZstdError { .. } => true,
+        other => fail other,
+    }
+    assert win_rejected
+
+    let bad_combo: bool = try {
+        let _ = validate_framing_config(FramingOptions { packed: true, zstd: true, zstd_stream: false, websocket: false })?
+        false
+    } catch {
+        CapnpError.InvalidArgument { .. } => true,
+        other => fail other,
+    }
+    assert bad_combo
+    let bad_combo2: bool = try {
+        let _ = validate_framing_config(FramingOptions { packed: false, zstd: false, zstd_stream: true, websocket: true })?
+        false
+    } catch {
+        CapnpError.InvalidArgument { .. } => true,
+        other => fail other,
+    }
+    assert bad_combo2
+}
+
+test "compact timestamps match test-support/capnp-timestamps.json" {
+    provide { std.sys.Host } {
+        let raw: str = read_repo_file("test-support/capnp-timestamps.json")?
+        let doc: std.json.Value = std.json.Value.parse(raw)?
+        let .Some(ms_obj) = doc.get_view("milliseconds") else {
+            assert false
+            return
+        }
+        match ms_obj.to_owned() {
+            .Object { keys, values } => {
+                assert keys.len() == 6u64
+                for i in 0u64..keys.len() {
+                    let ts_str: str = keys.get(i).clone()
+                    let .Some(expected) = values.get(i).as_i64() else {
+                        assert false
+                        return
+                    }
+                    assert parse_timestamp_ms(ts_str) == .Some(expected)
+                    assert format_timestamp_ms(expected)? == ts_str
+                }
+            },
+            _ => assert false,
+        }
+        let .Some(text_arr) = doc.get_view("text") else {
+            assert false
+            return
+        }
+        match text_arr.to_owned() {
+            .List { items } => {
+                assert items.len() == 9u64
+                for i in 0u64..items.len() {
+                    let .Some(s_view) = items.get(i).as_str() else {
+                        assert false
+                        return
+                    }
+                    assert parse_timestamp_ms(s_view) is .None
+                }
+            },
+            _ => assert false,
+        }
+        let .Some(inv_arr) = doc.get_view("invalid") else {
+            assert false
+            return
+        }
+        match inv_arr.to_owned() {
+            .List { items } => {
+                assert items.len() == 2u64
+                for i in 0u64..items.len() {
+                    let .Some(bad_ms) = items.get(i).as_i64() else {
+                        assert false
+                        return
+                    }
+                    let failed: bool = try {
+                        let _ = format_timestamp_ms(bad_ms)?
+                        false
+                    } catch {
+                        CapnpError.InvalidArgument { .. } => true,
+                        other => fail other,
+                    }
+                    assert failed
+                }
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "cross-language wire compatibility with capnp-ts golden vectors" {
+    let limits: Limits = Limits.default()
+
+    let boot_unpacked: Vec<u8> = hex_to_bytes("000000000500000000000000010001000800000000000000000000000100010001000000000000000000000000000000")?
+    let boot_packed: Vec<u8> = hex_to_bytes("1005500101010850010101010000")?
+    assert unpack_frame(boot_packed.view_of(), DEFAULT_MAX_MESSAGE_BYTES)? == boot_unpacked
+    assert pack_frame(boot_unpacked.view_of())? == boot_packed
+    let boot_msg: RpcMessage = decode_rpc_message(boot_unpacked.view_of(), limits)?
+    assert boot_msg == RpcMessage.Bootstrap { question_id: 1u32 }
+    assert encode_rpc_message(boot_msg, limits)? == boot_unpacked
+
+    let call_unpacked: Vec<u8> = hex_to_bytes("000000001c0000000000000001000100020000000000000000000000030003000200000002000000f0debc9a78563412000000000000000008000000010001001c000000000002000000000000000000000000000100000000000000010001000100000000000000010000000f0000000400000001000000010000000000000004000000010003002100000017000000efbeadde00000000090000008a00000011000000120000000300000000000000616972636f6e2e706f7765722e73657400000000000000007b7d000000000000040000000100010001000000070000000000000000000000")?
+    let call_packed: Vec<u8> = hex_to_bytes("101c5001010102500303110202fff0debc9a7856341200000051080101411c0200001001500101010111010f1104010101510401031121170fefbeadde11098a1111120103ff616972636f6e2e70016f7765722e7365740000037b7d510401011101070000")?
+    assert unpack_frame(call_packed.view_of(), DEFAULT_MAX_MESSAGE_BYTES)? == call_unpacked
+    assert pack_frame(call_unpacked.view_of())? == call_packed
+    let call_msg: RpcMessage = decode_rpc_message(call_unpacked.view_of(), limits)?
+    match call_msg {
+        .Call { call } => {
+            assert call.question_id == 2u32
+            assert call.interface_id == 0x1234_5678_9abc_def0u64
+            assert call.method_id == 2u16
+            assert call.send_results_to == RpcSendResultsTo.Caller
+            match call.target {
+                .PromisedAnswer { answer } => {
+                    assert answer.question_id == 1u32
+                    assert answer.transform.len() == 1u64
+                    assert answer.transform.get(0u64)? == RpcPromisedAnswerOp.GetPointerField { field: 0u16 }
+                },
+                _ => assert false,
+            }
+            assert call.params.cap_table.len() == 1u64
+            assert call.params.cap_table.get(0u64)? == RpcCapDescriptor.SenderHosted { id: 7u32 }
+            let pm: Message = Message.from_bytes(call.params.content.view_of(), limits)?
+            let ps: StructReader = pm.read_root_struct()?
+            assert ps.get_u32(pm, 0u64)? == 0xdead_beefu32
+            assert ps.get_text(mut pm, 0u16)? == "aircon.power.set"
+            let pdata: Vec<u8> = ps.get_data(mut pm, 1u16)?
+            assert pdata.len() == 2u64
+            assert pdata.byte(0u64) == 0x7bu8
+            assert pdata.byte(1u64) == 0x7du8
+            assert ps.get_cap(mut pm, 2u16)? == .Some(0u32)
+        },
+        _ => assert false,
+    }
+    let reencoded_call: Vec<u8> = encode_rpc_message(call_msg, limits)?
+    assert reencoded_call == call_unpacked
+    assert pack_frame(reencoded_call.view_of())? == call_packed
+
+    let ret_unpacked: Vec<u8> = hex_to_bytes("000000000b00000000000000010001000300000000000000000000000200010002000000030000000000000000000000000000000000020003000000000000000100000017000000040000000100010001000000090000000000000000000000")?
+    let ret_msg: RpcMessage = decode_rpc_message(ret_unpacked.view_of(), limits)?
+    match ret_msg {
+        .Return { ret } => {
+            assert ret.answer_id == 2u32
+            assert !ret.release_param_caps
+            assert ret.no_finish_needed
+            match ret.body {
+                .Results { payload } => {
+                    assert payload.cap_table.len() == 1u64
+                    assert payload.cap_table.get(0u64)? == RpcCapDescriptor.SenderHosted { id: 9u32 }
+                    let rm: Message = Message.from_bytes(payload.content.view_of(), limits)?
+                    let root_res: ResolvedPointer = rm.follow_pointer(rm.root_pointer(), limits.nesting_limit)?
+                    assert root_res == ResolvedPointer.Capability { index: 0u32 }
+                },
+                _ => assert false,
+            }
+        },
+        _ => assert false,
+    }
+    assert encode_rpc_message(ret_msg, limits)? == ret_unpacked
+
+    let fin_unpacked: Vec<u8> = hex_to_bytes("00000000040000000000000001000100040000000000000000000000010000000200000003000000")?
+    let fin_msg: RpcMessage = decode_rpc_message(fin_unpacked.view_of(), limits)?
+    assert fin_msg == RpcMessage.Finish {
+        finish: RpcFinish {
+            question_id: 2u32,
+            release_result_caps: false,
+            require_early_cancellation_workaround: false,
+        },
+    }
+    assert encode_rpc_message(fin_msg, limits)? == fin_unpacked
+
+    let res_unpacked: Vec<u8> = hex_to_bytes("000000000700000000000000010001000500000000000000000000000100010005000000000000000000000001000100010000000b0000000000000000000000")?
+    let res_msg: RpcMessage = decode_rpc_message(res_unpacked.view_of(), limits)?
+    assert res_msg == RpcMessage.Resolve {
+        resolve: RpcResolve {
+            promise_id: 5u32,
+            body: RpcResolveBody.Cap { descriptor: RpcCapDescriptor.SenderHosted { id: 11u32 } },
+        },
+    }
+    assert encode_rpc_message(res_msg, limits)? == res_unpacked
+
+    let rel_unpacked: Vec<u8> = hex_to_bytes("00000000040000000000000001000100060000000000000000000000010000000b00000003000000")?
+    let rel_msg: RpcMessage = decode_rpc_message(rel_unpacked.view_of(), limits)?
+    assert rel_msg == RpcMessage.Release { release: RpcRelease { id: 11u32, reference_count: 3u32 } }
+    assert encode_rpc_message(rel_msg, limits)? == rel_unpacked
+
+    let dis_unpacked: Vec<u8> = hex_to_bytes("000000000700000000000000010001000d0000000000000000000000010001002a0000000000000000000000010001000b000000000000000000000000000000")?
+    let dis_msg: RpcMessage = decode_rpc_message(dis_unpacked.view_of(), limits)?
+    assert dis_msg == RpcMessage.Disembargo {
+        disembargo: RpcDisembargo {
+            target: RpcMessageTarget.ImportedCap { id: 11u32 },
+            context: RpcDisembargoContext.SenderLoopback { embargo_id: 42u32 },
+        },
+    }
+    assert encode_rpc_message(dis_msg, limits)? == dis_unpacked
+
+    let abort_unpacked: Vec<u8> = hex_to_bytes("00000000070000000000000001000100010000000000000000000000010002000000000002000000050000002200000000000000000000006279650000000000")?
+    let abort_msg: RpcMessage = decode_rpc_message(abort_unpacked.view_of(), limits)?
+    assert abort_msg == RpcMessage.Abort {
+        exception: RpcException { reason: "bye", kind: RpcExceptionType.Disconnected, trace: "" },
+    }
+    assert encode_rpc_message(abort_msg, limits)? == abort_unpacked
+}
+
+test "RPC 1-RTT 3-hop promise pipelining (Gate -> Session -> ActiveCall -> wait)" {
+    let client: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let server: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let gate_id: u32 = server.export_cap()
+    server.set_bootstrap(gate_id)
+
+    let (_, gate_cap): (u32, RpcCapHandle) = client.bootstrap()?
+
+    let auth_params_b: MessageBuilder = MessageBuilder.new()
+    let auth_ps: StructBuilder = auth_params_b.init_root_struct(0u16, 1u16)?
+    auth_ps.set_text(mut auth_params_b, 0u16, "secret-token")?
+    let q_auth: u32 = client.call(gate_cap, 0x1001u64, 0u16, auth_params_b.to_bytes(), Vec.new())?
+
+    let session_promised: RpcCapHandle = RpcEndpoint.pipeline(q_auth, 0u16)
+    let start_params_b: MessageBuilder = MessageBuilder.new()
+    let start_ps: StructBuilder = start_params_b.init_root_struct(0u16, 1u16)?
+    start_ps.set_text(mut start_params_b, 0u16, "aircon.power.set")?
+    let q_start: u32 = client.call(session_promised, 0x1002u64, 2u16, start_params_b.to_bytes(), Vec.new())?
+
+    let active_call_promised: RpcCapHandle = RpcEndpoint.pipeline(q_start, 0u16)
+    let q_wait: u32 = client.call(active_call_promised, 0x1003u64, 0u16, Vec.new(), Vec.new())?
+
+    let burst: Vec<Vec<u8>> = client.take_outgoing()
+    assert burst.len() == 4u64
+    for frame in burst {
+        server.receive_frame(frame.view_of())
+    }
+
+    let session_id: u32 = server.export_cap()
+    let active_call_id: u32 = server.export_cap()
+    let handled_auth: bool = false
+    let handled_start: bool = false
+    let handled_wait: bool = false
+
+    for _ in 0u64..4u64 {
+        let srv_events: Vec<RpcEvent> = server.take_events()
+        if srv_events.len() == 0u64 {
+            break
+        }
+        for ev in srv_events {
+            if ev is .IncomingCall { answer_id, export_id, method_id, params, send_results_to, .. } {
+                if export_id == gate_id && method_id == 0u16 {
+                    let pm: Message = Message.from_bytes(params.view_of(), Limits.default())?
+                    assert pm.read_root_struct()?.get_text(mut pm, 0u16)? == "secret-token"
+                    handled_auth = true
+                    let rb: MessageBuilder = MessageBuilder.new()
+                    let rs: StructBuilder = rb.init_root_struct(1u16, 1u16)?
+                    rs.set_cap(mut rb, 0u16, 0u32)?
+                    let rcaps: Vec<RpcCapHandle> = Vec.with_capacity(1u64)
+                    rcaps.push(RpcCapHandle.Exported { export_id: session_id })
+                    server.return_results(answer_id, rb.to_bytes(), rcaps, send_results_to)?
+                } else if export_id == session_id && method_id == 2u16 {
+                    let pm: Message = Message.from_bytes(params.view_of(), Limits.default())?
+                    assert pm.read_root_struct()?.get_text(mut pm, 0u16)? == "aircon.power.set"
+                    handled_start = true
+                    let rb: MessageBuilder = MessageBuilder.new()
+                    let rs: StructBuilder = rb.init_root_struct(0u16, 1u16)?
+                    rs.set_cap(mut rb, 0u16, 0u32)?
+                    let rcaps: Vec<RpcCapHandle> = Vec.with_capacity(1u64)
+                    rcaps.push(RpcCapHandle.Exported { export_id: active_call_id })
+                    server.return_results(answer_id, rb.to_bytes(), rcaps, send_results_to)?
+                } else if export_id == active_call_id && method_id == 0u16 {
+                    handled_wait = true
+                    let rb: MessageBuilder = MessageBuilder.new()
+                    let rs: StructBuilder = rb.init_root_struct(0u16, 1u16)?
+                    rs.set_text(mut rb, 0u16, "{\"ok\":true}")?
+                    server.return_results(answer_id, rb.to_bytes(), Vec.new(), send_results_to)?
+                }
+            }
+        }
+    }
+    assert handled_auth
+    assert handled_start
+    assert handled_wait
+
+    let replies: Vec<Vec<u8>> = server.take_outgoing()
+    assert replies.len() == 4u64
+    for frame in replies {
+        client.receive_frame(frame.view_of())
+    }
+    let got_wait_result: bool = false
+    for ev in client.take_events() {
+        if ev is .QuestionReturned { question_id, outcome } {
+            if question_id == q_wait {
+                if outcome is .Results { content, .. } {
+                    let rm: Message = Message.from_bytes(content.view_of(), Limits.default())?
+                    assert rm.read_root_struct()?.get_text(mut rm, 0u16)? == "{\"ok\":true}"
+                    got_wait_result = true
+                }
+            }
+        }
+    }
+    assert got_wait_result
+}
+
+test "RPC Finish cancellation, Release, Resolve, Disembargo, stream, and Abort" {
+    let client: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let server: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let root_id: u32 = server.export_cap()
+    server.set_bootstrap(root_id)
+
+    let (_, root_cap): (u32, RpcCapHandle) = client.bootstrap()?
+    pump_loopback(mut client, mut server)
+    let _ = client.take_events()
+    let _ = server.take_events()
+
+    let q_cancel: u32 = client.call(root_cap, 0x2001u64, 1u16, Vec.new(), Vec.new())?
+    pump_loopback(mut client, mut server)
+    let got_call: bool = false
+    for ev in server.take_events() {
+        if ev is .IncomingCall { answer_id, .. } {
+            if answer_id == q_cancel {
+                got_call = true
+            }
+        }
+    }
+    assert got_call
+
+    client.cancel_question(q_cancel)?
+    pump_loopback(mut client, mut server)
+    let got_cancel: bool = false
+    for ev in server.take_events() {
+        if ev is .AnswerCanceled { answer_id } {
+            if answer_id == q_cancel {
+                got_cancel = true
+            }
+        }
+    }
+    assert got_cancel
+
+    let promise_id: u32 = server.export_promise()
+    let real_id: u32 = server.export_cap()
+    let q_get_prom: u32 = client.call(root_cap, 0x2001u64, 2u16, Vec.new(), Vec.new())?
+    pump_loopback(mut client, mut server)
+    for ev in server.take_events() {
+        if ev is .IncomingCall { answer_id, send_results_to, .. } {
+            let rb: MessageBuilder = MessageBuilder.new()
+            rb.set_root_cap(0u32)?
+            let rcaps: Vec<RpcCapHandle> = Vec.with_capacity(1u64)
+            rcaps.push(RpcCapHandle.Exported { export_id: promise_id })
+            server.return_results(answer_id, rb.to_bytes(), rcaps, send_results_to)?
+        }
+    }
+    pump_loopback(mut client, mut server)
+    let imported_promise_id: u32 = 0u32
+    for ev in client.take_events() {
+        if ev is .QuestionReturned { question_id, outcome } {
+            if question_id == q_get_prom {
+                if outcome is .Results { caps, .. } {
+                    if caps.get(0u64)? is .Imported { import_id } {
+                        imported_promise_id = import_id
+                    }
+                }
+            }
+        }
+    }
+    assert imported_promise_id == promise_id
+
+    server.resolve_promise_cap(promise_id, RpcCapHandle.Exported { export_id: real_id })?
+    pump_loopback(mut client, mut server)
+    let resolved_ok: bool = false
+    for ev in client.take_events() {
+        if ev is .PromiseResolved { import_id, resolution } {
+            let expected_res: RpcImportResolution = RpcImportResolution.Import { import_id: real_id }
+            if import_id == promise_id && resolution == expected_res {
+                resolved_ok = true
+            }
+        }
+    }
+    assert resolved_ok
+
+    let q_after_resolve: u32 = client.call(RpcCapHandle.Imported { import_id: promise_id }, 0x2001u64, 3u16, Vec.new(), Vec.new())?
+    pump_loopback(mut client, mut server)
+    let routed_to_real: bool = false
+    for ev in server.take_events() {
+        if ev is .IncomingCall { answer_id, export_id, send_results_to, .. } {
+            if answer_id == q_after_resolve && export_id == real_id {
+                routed_to_real = true
+                server.return_results(answer_id, Vec.new(), Vec.new(), send_results_to)?
+            }
+        }
+    }
+    assert routed_to_real
+    pump_loopback(mut client, mut server)
+    let _ = client.take_events()
+
+    let emb_id: u32 = client.send_disembargo(RpcMessageTarget.ImportedCap { id: real_id })?
+    pump_loopback(mut client, mut server)
+    let emb_done: bool = false
+    for ev in client.take_events() {
+        if ev is .DisembargoCompleted { embargo_id } {
+            if embargo_id == emb_id {
+                emb_done = true
+            }
+        }
+    }
+    assert emb_done
+
+    let sid: u32 = client.new_stream()
+    let sq1: u32 = client.call_stream(sid, root_cap, 0x2001u64, 4u16, Vec.new(), Vec.new())?
+    let sq2: u32 = client.call_stream(sid, root_cap, 0x2001u64, 4u16, Vec.new(), Vec.new())?
+    assert client.stream_in_flight(sid) == 2u64
+    pump_loopback(mut client, mut server)
+    for ev in server.take_events() {
+        if ev is .IncomingCall { answer_id, send_results_to, .. } {
+            if answer_id == sq1 {
+                server.return_results(answer_id, Vec.new(), Vec.new(), send_results_to)?
+            } else if answer_id == sq2 {
+                server.return_exception(answer_id, RpcException.failed("sink full"))?
+            }
+        }
+    }
+    pump_loopback(mut client, mut server)
+    assert client.stream_in_flight(sid) == 0u64
+    assert client.stream_error(sid) == .Some(RpcException.failed("sink full"))
+    let _ = client.take_events()
+
+    let temp_id: u32 = server.export_cap()
+    let q_rel_test: u32 = client.call(RpcCapHandle.Imported { import_id: root_id }, 0x2001u64, 5u16, Vec.new(), Vec.new())?
+    pump_loopback(mut client, mut server)
+    for ev in server.take_events() {
+        if ev is .IncomingCall { answer_id, send_results_to, .. } {
+            if answer_id == q_rel_test {
+                let rb: MessageBuilder = MessageBuilder.new()
+                rb.set_root_cap(0u32)?
+                let rcaps: Vec<RpcCapHandle> = Vec.with_capacity(1u64)
+                rcaps.push(RpcCapHandle.Exported { export_id: temp_id })
+                server.return_results(answer_id, rb.to_bytes(), rcaps, send_results_to)?
+                server.drop_export(temp_id)
+            }
+        }
+    }
+    pump_loopback(mut client, mut server)
+    let _ = client.take_events()
+    let _ = server.take_events()
+    assert server.has_export(temp_id)
+    client.release_import(temp_id)?
+    pump_loopback(mut client, mut server)
+    assert !server.has_export(temp_id)
+    let got_released: bool = false
+    for ev in server.take_events() {
+        if ev is .ExportReleased { export_id } {
+            if export_id == temp_id {
+                got_released = true
+            }
+        }
+    }
+    assert got_released
+
+    client.send_abort(RpcException.disconnected("shutdown"))
+    pump_loopback(mut client, mut server)
+    assert client.is_closed()
+    assert server.is_closed()
+    let srv_aborted: bool = false
+    for ev in server.take_events() {
+        if ev is .Aborted { exception } {
+            if exception.reason == "shutdown" {
+                srv_aborted = true
+            }
+        }
+    }
+    assert srv_aborted
+}
+
+test "RPC echoes Unimplemented for unknown message tags" {
+    let server: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let b: MessageBuilder = MessageBuilder.new()
+    let root: StructBuilder = b.init_root_struct(1u16, 1u16)?
+    root.set_u16(mut b, 0u64, 10u16)?
+    let provide_sb: StructBuilder = root.init_struct(mut b, 0u16, 1u16, 2u16)?
+    provide_sb.set_u32(mut b, 0u64, 77u32)?
+    server.receive_frame(b.to_bytes().view_of())
+    let out: Vec<Vec<u8>> = server.take_outgoing()
+    assert out.len() == 1u64
+    let reply: RpcMessage = decode_rpc_message(out.get(0u64)?.view_of(), Limits.default())?
+    match reply {
+        .Unimplemented { raw_message } => {
+            let echoed: RpcMessage = decode_rpc_message(raw_message.view_of(), Limits.default())?
+            assert echoed is .Unknown { tag: 10u16, .. }
+        },
+        _ => assert false,
+    }
+}
+
+priv fn run_socketpair_rpc_roundtrip_inner(mut ta: FdTransport, mut tb: FdTransport) needs { std.sys.Net } fails { CapnpError } {
+    let client: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let server: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let boot_id: u32 = server.export_cap()
+    server.set_bootstrap(boot_id)
+
+    let (_, boot_cap): (u32, RpcCapHandle) = client.bootstrap()?
+    let pb: MessageBuilder = MessageBuilder.new()
+    let ps: StructBuilder = pb.init_root_struct(1u16, 1u16)?
+    ps.set_u64(mut pb, 0u64, 99u64)?
+    ps.set_text(mut pb, 0u16, "unix socketpair rpc message")?
+    let q_call: u32 = client.call(boot_cap, 0x9999u64, 0u16, pb.to_bytes(), Vec.new())?
+
+    ta.flush_endpoint(mut client)?
+    let .Some(f_boot) = tb.read_frame()? else {
+        fail CapnpError.RpcError { message: "missing bootstrap frame" }
+    }
+    server.receive_frame(f_boot.view_of())
+    let .Some(f_call) = tb.read_frame()? else {
+        fail CapnpError.RpcError { message: "missing pipelined call frame" }
+    }
+    server.receive_frame(f_call.view_of())
+
+    for ev in server.take_events() {
+        if ev is .IncomingCall { answer_id, params, send_results_to, .. } {
+            let pm: Message = Message.from_bytes(params.view_of(), Limits.default())?
+            let sr: StructReader = pm.read_root_struct()?
+            if sr.get_u64(pm, 0u64)? != 99u64 {
+                fail CapnpError.RpcError { message: "unexpected param u64" }
+            }
+            let rb: MessageBuilder = MessageBuilder.new()
+            let rs: StructBuilder = rb.init_root_struct(0u16, 1u16)?
+            rs.set_text(mut rb, 0u16, "pong")?
+            server.return_results(answer_id, rb.to_bytes(), Vec.new(), send_results_to)?
+        }
+    }
+    tb.flush_endpoint(mut server)?
+
+    let .Some(r_boot) = ta.read_frame()? else {
+        fail CapnpError.RpcError { message: "missing bootstrap return" }
+    }
+    client.receive_frame(r_boot.view_of())
+    let .Some(r_call) = ta.read_frame()? else {
+        fail CapnpError.RpcError { message: "missing call return" }
+    }
+    client.receive_frame(r_call.view_of())
+
+    let got_pong: bool = false
+    for ev in client.take_events() {
+        if ev is .QuestionReturned { question_id, outcome } {
+            if question_id == q_call {
+                if outcome is .Results { content, .. } {
+                    let rm: Message = Message.from_bytes(content.view_of(), Limits.default())?
+                    if rm.read_root_struct()?.get_text(mut rm, 0u16)? == "pong" {
+                        got_pong = true
+                    }
+                }
+            }
+        }
+    }
+    assert got_pong
+}
+
+priv fn run_socketpair_rpc_roundtrip(mode: FramingMode) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, CapnpError } {
+    let (fd_a, fd_b): (std.os.Fd, std.os.Fd) = std.sys.Unix.pair()?
+    let ta: FdTransport = FdTransport.new(move fd_a, mode, DEFAULT_MAX_MESSAGE_BYTES)
+    let tb: FdTransport = FdTransport.new(move fd_b, mode, DEFAULT_MAX_MESSAGE_BYTES)
+    let err_opt: Option<CapnpError> = try {
+        run_socketpair_rpc_roundtrip_inner(mut ta, mut tb)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    FdTransport.close(move ta)
+    FdTransport.close(move tb)
+    if err_opt is .Some(err) {
+        fail err
+    }
+}
+
+test "RPC pipelined calls fail cleanly when Gate refuses with null session" {
+    let client: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let server: RpcEndpoint = RpcEndpoint.new(Limits.default())
+    let gate_id: u32 = server.export_cap()
+    server.set_bootstrap(gate_id)
+
+    let (_, gate_cap): (u32, RpcCapHandle) = client.bootstrap()?
+    let q_auth: u32 = client.call(gate_cap, 0x1001u64, 0u16, Vec.new(), Vec.new())?
+    let q_start: u32 = client.call(RpcEndpoint.pipeline(q_auth, 0u16), 0x1002u64, 2u16, Vec.new(), Vec.new())?
+    let q_wait: u32 = client.call(RpcEndpoint.pipeline(q_start, 0u16), 0x1003u64, 0u16, Vec.new(), Vec.new())?
+
+    for frame in client.take_outgoing() {
+        server.receive_frame(frame.view_of())
+    }
+    let call_count: u64 = 0u64
+    for ev in server.take_events() {
+        if ev is .IncomingCall { answer_id, send_results_to, .. } {
+            call_count = call_count + 1u64
+            let rb: MessageBuilder = MessageBuilder.new()
+            let rs: StructBuilder = rb.init_root_struct(1u16, 1u16)?
+            rs.set_bool(mut rb, 0u64, true)?
+            server.return_results(answer_id, rb.to_bytes(), Vec.new(), send_results_to)?
+        }
+    }
+    assert call_count == 1u64
+    assert server.take_events().len() == 0u64
+
+    for frame in server.take_outgoing() {
+        client.receive_frame(frame.view_of())
+    }
+    let start_failed: bool = false
+    let wait_failed: bool = false
+    for ev in client.take_events() {
+        if ev is .QuestionReturned { question_id, outcome } {
+            if question_id == q_start && (outcome is .Exception { .. }) {
+                start_failed = true
+            }
+            if question_id == q_wait && (outcome is .Exception { .. }) {
+                wait_failed = true
+            }
+        }
+    }
+    assert start_failed
+    assert wait_failed
+}
+
+test "RPC over std.sys.Unix.pair() works in Unpacked, Packed, Zstd, and ZstdStream modes" {
+    provide { std.sys.Host } {
+        run_socketpair_rpc_roundtrip(FramingMode.Unpacked)?
+        run_socketpair_rpc_roundtrip(FramingMode.Packed)?
+        run_socketpair_rpc_roundtrip(FramingMode.Zstd)?
+        run_socketpair_rpc_roundtrip(FramingMode.ZstdStream)?
+    }
+}

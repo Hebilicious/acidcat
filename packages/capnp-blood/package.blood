@@ -1,0 +1,5 @@
+Package {
+    name: "acidcat.capnp"
+    version: "0.1.0"
+    deps: []
+}

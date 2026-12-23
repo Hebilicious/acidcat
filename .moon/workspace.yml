@@ -16,6 +16,7 @@ projects:
   catalog-rust: "packages/catalog/rust"
   catalog-blood: "packages/catalog/blood"
   jsonschema-blood: "packages/jsonschema-blood"
+  capnp-blood: "packages/capnp-blood"
   core-rust: "packages/core-rust"
   core-go: "packages/core-go"
   catalog-pkl: "packages/catalog/pkl"

@@ -51,6 +51,10 @@ test("single-language core changes run only affected jobs", () => {
     ...allFalse,
     blood: true,
   });
+  assert.deepEqual(decide(["packages/capnp-blood/src/wire.blood"]), {
+    ...allFalse,
+    blood: true,
+  });
   assert.deepEqual(decide(["packages/core-rust/src/http.rs"]), {
     ...allFalse,
     cli_generate: true,
