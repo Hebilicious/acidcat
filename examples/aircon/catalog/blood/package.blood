@@ -1,0 +1,7 @@
+Package {
+    name: "aircon.catalog"
+    entry: "aircon.catalog.main"
+    deps: [
+        Dep { name: "acidcat.catalog", source: .Path { path: "../../../../packages/catalog/blood" } }
+    ]
+}

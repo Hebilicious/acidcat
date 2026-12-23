@@ -14,6 +14,7 @@ projects:
   catalog-python: "packages/catalog/python"
   catalog-go: "packages/catalog/go"
   catalog-rust: "packages/catalog/rust"
+  catalog-blood: "packages/catalog/blood"
   core-rust: "packages/core-rust"
   core-go: "packages/core-go"
   catalog-pkl: "packages/catalog/pkl"
@@ -41,6 +42,7 @@ hasher:
     - "examples/aircon/core-rust/target/**"
     - "explore/target/**"
     - "explore/.ephyra/**"
+    - "**/.blood/**"
 
 pipeline:
   installDependencies:

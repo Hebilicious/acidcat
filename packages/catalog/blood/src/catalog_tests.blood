@@ -1,0 +1,500 @@
+namespace acidcat.catalog
+
+priv fn read_pkg_file(rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(rel) ?? false {
+        std.sys.Fs.read_text(rel)?
+    } else {
+        std.sys.Fs.read_text("packages/catalog/blood/${rel}")?
+    }
+}
+
+priv fn read_testdata(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let local = "../testdata/${name}"
+    if std.sys.Fs.exists(local) ?? false {
+        std.sys.Fs.read_text(local)?
+    } else {
+        std.sys.Fs.read_text("packages/catalog/testdata/${name}")?
+    }
+}
+
+priv fn extract_strings(v: std.json.Value) -> Vec<str> {
+    match v {
+        .List { items } => {
+            let out: Vec<str> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } {
+                    out.push(value.clone())
+                }
+            }
+            out
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => [],
+    }
+}
+
+priv fn build_catalog_from_document(document: std.json.Value) -> Catalog {
+    let c = Catalog.new(.None, .None)
+    if document.get_view("scopes") is .Some(scopes_val) {
+        c.scopes(extract_strings(scopes_val.to_owned()))
+    }
+    if document.get_view("targets") is .Some(targets_val) {
+        let targets_obj = targets_val.to_owned()
+        for name in obj_sorted_keys(targets_obj) {
+            let .Some(tv) = targets_obj.get_view(name) else { continue }
+            let surfaces = match tv.get_view("surfaces") {
+                .Some(sv) => extract_strings(sv.to_owned()),
+                .None => [],
+            }
+            let options: Option<std.json.Value> = match tv.get_view("options") {
+                .Some(ov) => .Some(ov.to_owned()),
+                .None => .None,
+            }
+            c.target(name, Target { surfaces, options })
+        }
+    }
+    if document.get_view("$$defs") is .Some(defs_val) {
+        let defs_obj = defs_val.to_owned()
+        for name in obj_sorted_keys(defs_obj) {
+            let .Some(sv) = defs_obj.get_view(name) else { continue }
+            let _ = c.def_type(name, sv.to_owned())
+        }
+    }
+    if document.get_view("capabilities") is .Some(caps_val) {
+        let caps_obj = caps_val.to_owned()
+        for id in obj_sorted_keys(caps_obj) {
+            let .Some(cv) = caps_obj.get_view(id) else { continue }
+            let description = match cv.get_view("description") {
+                .Some(dv) => match dv.as_str() {
+                    .Some(s) => s,
+                    .None => "",
+                },
+                .None => "",
+            }
+            let audience = match cv.get_view("audience") {
+                .Some(av) => extract_strings(av.to_owned()),
+                .None => [],
+            }
+            let access: Option<Access> = match cv.get_view("access") {
+                .Some(av) => Access.from_json(av.to_owned()),
+                .None => .None,
+            }
+            let input: Option<std.json.Value> = match cv.get_view("input") {
+                .Some(iv) => .Some(iv.to_owned()),
+                .None => .None,
+            }
+            let output: Option<std.json.Value> = match cv.get_view("output") {
+                .Some(ov) => .Some(ov.to_owned()),
+                .None => .None,
+            }
+            let state: Option<std.json.Value> = match cv.get_view("state") {
+                .Some(sv) => .Some(sv.to_owned()),
+                .None => .None,
+            }
+            let failures: Map<str, std.json.Value> = Map.new()
+            if cv.get_view("failures") is .Some(fv) {
+                let f_obj = fv.to_owned()
+                for tag in obj_sorted_keys(f_obj) {
+                    if f_obj.get_view(tag) is .Some(fs) {
+                        failures.insert(tag.clone(), fs.to_owned())
+                    }
+                }
+            }
+            let views: Option<Map<str, OutputView>> = match cv.get_view("views") {
+                .Some(vv) => {
+                    let v_obj = vv.to_owned()
+                    let vm: Map<str, OutputView> = Map.new()
+                    for vname in obj_sorted_keys(v_obj) {
+                        if v_obj.get_view(vname) is .Some(entry) {
+                            let select = match entry.get_view("select") {
+                                .Some(sv) => sv.as_str() ?? "",
+                                .None => "",
+                            }
+                            let media = match entry.get_view("contentMediaType") {
+                                .Some(mv) => mv.as_str() ?? "",
+                                .None => "",
+                            }
+                            vm.insert(vname.clone(), OutputView { select, content_media_type: media })
+                        }
+                    }
+                    .Some(move vm)
+                },
+                .None => .None,
+            }
+            let ipa: Map<str, Vec<str>> = Map.new()
+            if cv.get_view("inputPropertyAudience") is .Some(iv) {
+                let i_obj = iv.to_owned()
+                for field in obj_sorted_keys(i_obj) {
+                    if i_obj.get_view(field) is .Some(tv) {
+                        ipa.insert(field.clone(), extract_strings(tv.to_owned()))
+                    }
+                }
+            }
+            c.capability(id, Capability {
+                description,
+                audience,
+                access,
+                input,
+                output,
+                views,
+                failures,
+                state,
+                input_property_audience: ipa,
+            })
+        }
+    }
+    if document.get_view("events") is .Some(evs_val) {
+        let evs_obj = evs_val.to_owned()
+        for id in obj_sorted_keys(evs_obj) {
+            let .Some(ev) = evs_obj.get_view(id) else { continue }
+            let description = match ev.get_view("description") {
+                .Some(dv) => dv.as_str() ?? "",
+                .None => "",
+            }
+            let audience = match ev.get_view("audience") {
+                .Some(av) => extract_strings(av.to_owned()),
+                .None => [],
+            }
+            let access: Option<Access> = match ev.get_view("access") {
+                .Some(av) => Access.from_json(av.to_owned()),
+                .None => .None,
+            }
+            let input: Option<std.json.Value> = match ev.get_view("input") {
+                .Some(iv) => .Some(iv.to_owned()),
+                .None => .None,
+            }
+            let payload: Option<std.json.Value> = match ev.get_view("payload") {
+                .Some(pv) => .Some(pv.to_owned()),
+                .None => .None,
+            }
+            c.event(id, Event { description, audience, access, input, payload })
+        }
+    }
+    c
+}
+
+priv fn build_catalog_from_ops(ops_val: std.json.Value) -> Catalog {
+    let c = Catalog.new(.None, .None)
+    if ops_val is .List { items } {
+        for i in 0..items.len() {
+            let op = items.get(i)
+            let kind = match op.get_view("kind") {
+                .Some(kv) => kv.as_str() ?? "",
+                .None => "",
+            }
+            let name = match op.get_view("name") {
+                .Some(nv) => nv.as_str() ?? "",
+                .None => "",
+            }
+            if kind == "target" {
+                let surfaces = match op.get_view("surfaces") {
+                    .Some(sv) => extract_strings(sv.to_owned()),
+                    .None => [],
+                }
+                c.target(name, Target { surfaces })
+            } else if kind == "type" {
+                let schema = match op.get_view("schema") {
+                    .Some(sv) => sv.to_owned(),
+                    .None => json_null(),
+                }
+                let _ = c.def_type(name, move schema)
+            } else if kind == "capability" {
+                let description = match op.get_view("description") {
+                    .Some(dv) => dv.as_str() ?? "",
+                    .None => "",
+                }
+                let audience = match op.get_view("audience") {
+                    .Some(av) => extract_strings(av.to_owned()),
+                    .None => [],
+                }
+                c.capability(name, Capability { description, audience })
+            } else if kind == "event" {
+                let description = match op.get_view("description") {
+                    .Some(dv) => dv.as_str() ?? "",
+                    .None => "",
+                }
+                let audience = match op.get_view("audience") {
+                    .Some(av) => extract_strings(av.to_owned()),
+                    .None => [],
+                }
+                c.event(name, Event { description, audience })
+            }
+        }
+    }
+    c
+}
+
+test "writes every value of the shared test catalog" {
+    provide { std.sys.Host } {
+        let raw = read_testdata("canonical.json")?
+        let expected = read_testdata("acidcatgen/canonical.acidcat.json")?
+        let parsed = std.json.Value.parse(raw)?
+        let got = canonical_text(parsed)?
+        assert got == expected
+    }
+}
+
+test "writes the observatory catalog in canonical form" {
+    provide { std.sys.Host } {
+        let rendered = acidcat.catalog.examples.observatory_catalog().render()?
+        let expected = read_pkg_file("examples/acidcatgen/observatory.acidcat.json")?
+        assert rendered == expected
+    }
+}
+
+test "writes the hints of a capability in canonical order" {
+    provide { std.sys.Host } {
+        let c = Catalog.new(.None, .None)
+        c.target("agents", Target { surfaces: ["mcp"] })
+        c.capability("notes.count.read", Capability {
+            description: "Read the number of notes.",
+            audience: ["agents"],
+            read_only: true,
+            destructive: .Some(false),
+            idempotent: .Some(true),
+            state: .Some(json_object([("type", json_str("integer"))])),
+        })
+        let expected = read_testdata("acidcatgen/hints.acidcat.json")?
+        assert c.render()? == expected
+    }
+}
+
+test "writes the filters of an item schema" {
+    provide { std.sys.Host } {
+        let c = Catalog.new(.None, .None)
+        c.target("agents", Target { surfaces: ["mcp"] })
+        let size = c.def_type("Size", json_object([
+            ("type", json_str("string")),
+            ("enum", json_strings(["small", "large"])),
+        ]))
+        let sizes = c.def_type("Sizes", json_object([
+            ("type", json_str("array")),
+            ("items", size.clone()),
+        ]))
+        let nullable_count = c.def_type("NullableCount", json_object([
+            ("type", json_strings(["null", "integer"])),
+        ]))
+        let part = c.def_type("Part", json_object([
+            ("type", json_str("object")),
+            ("properties", json_object([
+                ("name", json_object([("type", json_str("string"))])),
+                ("size", size.clone()),
+                ("sizes", move sizes),
+                ("finish", json_object([("enum", json_strings(["matte", "gloss"]))])),
+                ("count", json_object([("type", json_str("integer"))])),
+                ("weight", json_object([("type", json_str("number"))])),
+                ("stocked", json_object([("type", json_str("boolean"))])),
+                ("code", json_object([("type", json_strings(["string", "null"]))])),
+                ("label", json_object([("anyOf", json_array([
+                    json_object([("type", json_str("string"))]),
+                    json_object([("type", json_str("null"))]),
+                ]))])),
+                ("rank", json_object([("oneOf", json_array([
+                    json_object([("type", json_str("integer"))]),
+                    json_object([("type", json_str("null"))]),
+                ]))])),
+                ("backupSize", json_object([("anyOf", json_array([
+                    move size,
+                    json_object([("type", json_str("null"))]),
+                ]))])),
+                ("nullableFinish", json_object([("enum", json_array([
+                    json_str("matte"),
+                    json_str("gloss"),
+                    json_null(),
+                ]))])),
+                ("nullableCount", move nullable_count),
+                ("dimensions", json_object([("type", json_str("object"))])),
+                ("meta", json_object([("anyOf", json_array([
+                    json_object([("type", json_str("object"))]),
+                    json_object([("type", json_str("null"))]),
+                ]))])),
+                ("mixed", json_object([("type", json_strings(["string", "integer"]))])),
+                ("nothing", json_object([("type", json_str("null"))])),
+                ("tags", json_object([
+                    ("type", json_str("array")),
+                    ("items", json_object([("type", json_str("string"))])),
+                ])),
+                ("notes", json_object([
+                    ("type", json_str("array")),
+                    ("items", json_object([("type", json_str("object"))])),
+                ])),
+                ("matrix", json_object([
+                    ("type", json_str("array")),
+                    ("items", json_object([
+                        ("type", json_str("array")),
+                        ("items", json_object([("type", json_str("integer"))])),
+                    ])),
+                ])),
+            ])),
+        ]))
+        let filters = c.where_schema(part)
+        c.capability("parts.list", Capability {
+            description: "List the parts that match the filters.",
+            audience: ["agents"],
+            read_only: true,
+            input: .Some(json_object([
+                ("type", json_str("object")),
+                ("properties", json_object([("where", move filters)])),
+            ])),
+            output: .Some(json_object([
+                ("type", json_str("array")),
+                ("items", move part),
+            ])),
+        })
+        let expected = read_testdata("acidcatgen/where.acidcat.json")?
+        assert c.render()? == expected
+    }
+}
+
+test "refuses filters for an item schema with no filterable field" {
+    let c = Catalog.new(.None, .None)
+    let _ = c.where_schema(json_object([
+        ("type", json_str("object")),
+        ("properties", json_object([
+            ("tags", json_object([("type", json_str("array"))])),
+        ])),
+    ]))
+    let err: Option<CatalogError> = try {
+        let _ = c.render()?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err is .Some(_)
+    if err is .Some(ce) {
+        assert ce.format().contains("no filterable field")
+    }
+}
+
+test "writes options cli flagSets in canonical form" {
+    provide { std.sys.Host } {
+        let c = Catalog.new(.None, .None)
+        c.target("cli", Target {
+            surfaces: ["cli"],
+            options: .Some(json_object([
+                ("cli", json_object([
+                    ("flagSets", json_object([
+                        ("implementation.conform", json_object([
+                            ("webhook", json_object([])),
+                            ("capnp", json_object([("primary", json_str("address"))])),
+                        ])),
+                    ])),
+                ])),
+            ])),
+        })
+        c.capability("implementation.conform", Capability {
+            description: "Run conformance checks.",
+            audience: ["cli"],
+            input: .Some(json_object([
+                ("type", json_str("object")),
+                ("properties", json_object([
+                    ("capnp", json_object([
+                        ("type", json_str("object")),
+                        ("title", json_str("Cap'n Proto")),
+                        ("required", json_strings(["address"])),
+                        ("properties", json_object([
+                            ("address", json_object([("type", json_str("string"))])),
+                            ("tls", json_object([("type", json_str("boolean"))])),
+                        ])),
+                    ])),
+                    ("webhook", json_object([
+                        ("type", json_str("object")),
+                        ("title", json_str("Webhook")),
+                        ("required", json_strings(["cert"])),
+                        ("properties", json_object([
+                            ("cert", json_object([("type", json_str("string"))])),
+                            ("minTtlMs", json_object([("type", json_str("integer"))])),
+                        ])),
+                    ])),
+                ])),
+            ])),
+        })
+        let expected = read_testdata("acidcatgen/flagsets.acidcat.json")?
+        assert c.render()? == expected
+    }
+}
+
+test "reports the shared invalid catalog cases" {
+    provide { std.sys.Host } {
+        let raw = read_testdata("invalid.json")?
+        let file = std.json.Value.parse(raw)?
+        let .Some(cases_view) = file.get_view("cases") else {
+            assert false
+            return
+        }
+        let cases_val = cases_view.to_owned()
+        let checked: u64 = 0
+        if cases_val is .List { items } {
+            for i in 0..items.len() {
+                let entry = items.get(i)
+                let .Some(errors_view) = entry.get_view("libraryErrors") else { continue }
+                let raw_errors = extract_strings(errors_view.to_owned())
+                if raw_errors.len() == 0 { continue }
+                let expected: Vec<str> = Vec.with_capacity(raw_errors.len())
+                for msg in raw_errors {
+                    expected.push(msg.replace("{typeFn}", "def_type()"))
+                }
+                let catalog = if entry.get_view("ops") is .Some(ops_view) {
+                    build_catalog_from_ops(ops_view.to_owned())
+                } else if entry.get_view("document") is .Some(doc_view) {
+                    build_catalog_from_document(doc_view.to_owned())
+                } else {
+                    Catalog.new(.None, .None)
+                }
+                let got = catalog.validate()
+                assert got == expected
+                let rendered_ok = try {
+                    let _ = catalog.render()?
+                    true
+                } catch {
+                    CatalogError { .. } => false,
+                }
+                assert !rendered_ok
+                checked = checked + 1
+            }
+        }
+        assert checked == 37
+    }
+}
+
+test "writes native i64 and u64 integers including above 2 to 53" {
+    let doc = json_object([
+        ("x-integers", json_array([
+            json_int(9007199254740991i64),
+            json_int(9007199254740992i64),
+            json_int(9007199254740993i64),
+            json_int(-9007199254740993i64),
+            json_int(std.i64.MAX),
+            json_int(std.i64.MIN),
+            json_uint(9007199254740992u64),
+            json_uint(9007199254740993u64),
+            json_uint(std.u64.MAX),
+        ])),
+    ])
+    let got = canonical_text(doc)?
+    let want = "{\n  \"x-integers\": [\n    9007199254740991,\n    9007199254740992,\n    9007199254740992,\n    -9007199254740992,\n    9223372036854776000,\n    -9223372036854776000,\n    9007199254740992,\n    9007199254740992,\n    18446744073709552000\n  ]\n}\n"
+    assert got == want
+}
+
+test "writes canonical json with no spaces and sorted keys" {
+    let value = json_object([
+        ("b", json_array([json_float(1.0), json_str("x\u{0001}\"\n")])),
+        ("a", json_object([("d", json_null()), ("c", json_bool(true))])),
+    ])
+    assert canonical_json(value)? == "{\"a\":{\"c\":true,\"d\":null},\"b\":[1,\"x\\u0001\\\"\\n\"]}"
+}
+
+test "projects output view and encodes compound access rules" {
+    let view = OutputView { select: "/a~1b/1", content_media_type: "application/json" }
+    let value = json_object([
+        ("a/b", json_array([json_str("zero"), json_str("one")])),
+    ])
+    assert view.project(value) == .Some(json_str("one"))
+
+    let rule = Access.All {
+        rules: [
+            Access.Scope { name: "member" },
+            Access.Any { rules: [Access.Scope { name: "editor" }, Access.Scope { name: "owner" }] },
+        ],
+    }
+    assert Access.from_json(rule.to_json()) == .Some(rule)
+}

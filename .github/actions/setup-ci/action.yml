@@ -102,6 +102,14 @@ runs:
           proto install --yes --quiet "$tool"
         done
 
+    - name: Ensure clang is installed for Blood
+      if: contains(format(' {0} ', inputs.tools), ' blood ')
+      shell: bash
+      run: |
+        if ! command -v clang > /dev/null 2>&1; then
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang
+        fi
+
     - name: Add wasm32 target
       if: inputs.wasm == 'true' && steps.rustup-cache.outputs.cache-hit != 'true'
       shell: bash

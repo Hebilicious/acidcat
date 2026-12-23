@@ -1,0 +1,487 @@
+namespace aircon.catalog
+
+priv fn setting(name: str, move property: std.json.Value) -> std.json.Value {
+    acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+        ("required", acidcat.catalog.json_strings([name.clone()])),
+        ("properties", acidcat.catalog.json_object([(name.clone(), move property)])),
+    ])
+}
+
+pub fn aircon_catalog() -> acidcat.catalog.Catalog {
+    let c = acidcat.catalog.Catalog.new(
+        .Some("Living-room air conditioner"),
+        .Some("Control and monitor one split-unit air conditioner on the home network."),
+    )
+
+    c.scope("admin")
+    c.target("app", acidcat.catalog.Target {
+        description: .Some("The phone, desktop and web apps that people use."),
+        surfaces: ["typescript", "rust", "go", "webmcp", "acme:swift", "acme:kotlin"],
+    })
+    c.target("taskbar", acidcat.catalog.Target {
+        description: .Some("A desktop taskbar widget showing the status and a power toggle."),
+        surfaces: ["typescript"],
+    })
+    c.target("cli", acidcat.catalog.Target {
+        surfaces: ["cli"],
+        options: .Some(acidcat.catalog.json_object([
+            ("cli", acidcat.catalog.json_object([
+                ("aliases", acidcat.catalog.json_object([
+                    ("status", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.status.get"))])),
+                    ("--on", acidcat.catalog.json_object([
+                        ("capability", acidcat.catalog.json_str("aircon.power.set")),
+                        ("input", acidcat.catalog.json_object([("on", acidcat.catalog.json_bool(true))])),
+                    ])),
+                    ("--off", acidcat.catalog.json_object([
+                        ("capability", acidcat.catalog.json_str("aircon.power.set")),
+                        ("input", acidcat.catalog.json_object([("on", acidcat.catalog.json_bool(false))])),
+                    ])),
+                    ("aircon power", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.power.set"))])),
+                    ("follow", acidcat.catalog.json_object([("event", acidcat.catalog.json_str("aircon.status.changed"))])),
+                    ("fan", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.fan.set"))])),
+                    ("fan auto", acidcat.catalog.json_object([
+                        ("capability", acidcat.catalog.json_str("aircon.fan.set")),
+                        ("input", acidcat.catalog.json_object([("speed", acidcat.catalog.json_str("auto"))])),
+                    ])),
+                    ("fan high", acidcat.catalog.json_object([
+                        ("capability", acidcat.catalog.json_str("aircon.fan.set")),
+                        ("input", acidcat.catalog.json_object([("speed", acidcat.catalog.json_str("high"))])),
+                    ])),
+                    ("serve", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.server.run"))])),
+                    ("mcp", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.mcp.serve"))])),
+                    ("export", acidcat.catalog.json_object([
+                        ("capability", acidcat.catalog.json_str("aircon.status.export")),
+                        ("arguments", acidcat.catalog.json_strings(["path"])),
+                    ])),
+                    ("report", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.status.report"))])),
+                    ("export report", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.status.report"))])),
+                    ("restore", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.status.restore"))])),
+                    ("readings", acidcat.catalog.json_object([("capability", acidcat.catalog.json_str("aircon.readings.list"))])),
+                ])),
+                ("default", acidcat.catalog.json_str("status")),
+                ("generic", acidcat.catalog.json_object([("help", acidcat.catalog.json_bool(false))])),
+                ("flagSets", acidcat.catalog.json_object([
+                    ("aircon.server.run", acidcat.catalog.json_object([
+                        ("admin", acidcat.catalog.json_object([("primary", acidcat.catalog.json_str("token"))])),
+                    ])),
+                ])),
+                ("preferredViews", acidcat.catalog.json_object([
+                    ("aircon.status.report", acidcat.catalog.json_strings(["source"])),
+                ])),
+            ])),
+        ])),
+    })
+    c.target("mcp", acidcat.catalog.Target {
+        description: .Some("Agents, through an MCP server."),
+        surfaces: ["mcp"],
+        options: .Some(acidcat.catalog.json_object([
+            ("mcp", acidcat.catalog.json_object([
+                ("skills", acidcat.catalog.json_strings(["aircon"])),
+            ])),
+        ])),
+    })
+    c.target("api", acidcat.catalog.Target {
+        description: .Some("Home-automation systems and scripts."),
+        surfaces: ["http", "capnp"],
+    })
+
+    let mode = c.def_type("Mode", acidcat.catalog.json_object([
+        ("enum", acidcat.catalog.json_strings(["cool", "heat", "dry", "fan", "auto"])),
+    ]))
+    let fan_speed = c.def_type("FanSpeed", acidcat.catalog.json_object([
+        ("enum", acidcat.catalog.json_strings(["auto", "low", "medium", "high"])),
+    ]))
+    let day = c.def_type("Day", acidcat.catalog.json_object([
+        ("enum", acidcat.catalog.json_strings(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])),
+    ]))
+    let alert = c.def_type("Alert", acidcat.catalog.json_object([
+        ("enum", acidcat.catalog.json_strings(["filter", "frost"])),
+    ]))
+    let hour = acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("integer")),
+        ("minimum", acidcat.catalog.json_int(0)),
+        ("maximum", acidcat.catalog.json_int(23)),
+    ])
+    let listen_port = acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("integer")),
+        ("minimum", acidcat.catalog.json_int(0)),
+        ("maximum", acidcat.catalog.json_int(65535)),
+    ])
+    let attachment_handle = acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("string")),
+        ("minLength", acidcat.catalog.json_int(1)),
+        ("maxLength", acidcat.catalog.json_int(128)),
+        ("format", acidcat.catalog.json_str("acidcat-attachment")),
+    ])
+    let status = c.def_type("Status", acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+        ("required", acidcat.catalog.json_strings(["power", "mode", "fan", "targetCelsius", "roomCelsius"])),
+        ("properties", acidcat.catalog.json_object([
+            ("power", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("boolean"))])),
+            ("mode", mode.clone()),
+            ("fan", fan_speed.clone()),
+            ("targetCelsius", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("number"))])),
+            ("roomCelsius", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("number"))])),
+        ])),
+    ]))
+    let schedule = c.def_type("Schedule", acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+        ("required", acidcat.catalog.json_strings(["days", "hours"])),
+        ("properties", acidcat.catalog.json_object([
+            ("days", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("array")),
+                ("items", day.clone()),
+            ])),
+            ("hours", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("array")),
+                ("items", hour.clone()),
+            ])),
+        ])),
+    ]))
+    let offline = c.def_type("Offline", acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+        ("properties", acidcat.catalog.json_object([
+            ("since", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("string")),
+                ("format", acidcat.catalog.json_str("date-time")),
+            ])),
+        ])),
+    ]))
+    let reading = c.def_type("Reading", acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+        ("required", acidcat.catalog.json_strings(["at", "celsius", "mode", "fan", "alerts", "note"])),
+        ("properties", acidcat.catalog.json_object([
+            ("at", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("string")),
+                ("format", acidcat.catalog.json_str("date-time")),
+            ])),
+            ("celsius", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("number"))])),
+            ("mode", mode.clone()),
+            ("fan", fan_speed.clone()),
+            ("alerts", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("array")),
+                ("items", move alert),
+            ])),
+            ("note", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_strings(["string", "null"])),
+            ])),
+        ])),
+    ]))
+
+    let everywhere: Vec<str> = ["app", "taskbar", "cli", "mcp", "api"]
+    let controls: Vec<str> = ["app", "cli", "mcp", "api"]
+    let offline_only = acidcat.catalog.schema_map([("Offline", offline.clone())])
+
+    c.capability("aircon.status.get", acidcat.catalog.Capability {
+        description: "Read the unit's power, mode, fan speed, target temperature and room temperature.",
+        audience: everywhere.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        output: .Some(status.clone()),
+        views: .Some(acidcat.catalog.view_map([
+            ("power", acidcat.catalog.OutputView {
+                select: "/power",
+                content_media_type: "application/json",
+            }),
+        ])),
+        failures: offline_only.clone(),
+        read_only: true,
+        state: .Some(status.clone()),
+    })
+    c.capability("aircon.power.set", acidcat.catalog.Capability {
+        description: "Turn the unit on or off.",
+        audience: everywhere.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(setting("on", acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("boolean")),
+            ("x-mcp-header", acidcat.catalog.json_str("On")),
+        ]))),
+        failures: offline_only.clone(),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+    })
+    c.capability("aircon.mode.set", acidcat.catalog.Capability {
+        description: "Choose how the unit runs.",
+        audience: controls.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(setting("mode", move mode)),
+        failures: acidcat.catalog.schema_map([
+            ("Offline", offline.clone()),
+            ("PoweredOff", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("object")),
+                ("description", acidcat.catalog.json_str("The unit must be on before its mode can change.")),
+            ])),
+        ]),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+    })
+    c.capability("aircon.temperature.check", acidcat.catalog.Capability {
+        description: "Check whether the unit can use a target temperature.",
+        audience: controls.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        read_only: true,
+        input: .Some(setting("celsius", acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("number")),
+        ]))),
+        output: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["passed", "celsius"])),
+            ("properties", acidcat.catalog.json_object([
+                ("passed", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("boolean"))])),
+                ("celsius", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("number"))])),
+            ])),
+        ])),
+    })
+    c.capability("aircon.temperature.set", acidcat.catalog.Capability {
+        description: "Set the target temperature in degrees Celsius.",
+        audience: controls.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(setting("celsius", acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("number")),
+            ("minimum", acidcat.catalog.json_int(16)),
+            ("maximum", acidcat.catalog.json_int(31)),
+        ]))),
+        failures: offline_only.clone(),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+    })
+    c.capability("aircon.fan.set", acidcat.catalog.Capability {
+        description: "Set the fan speed.",
+        audience: controls.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(setting("speed", move fan_speed)),
+        failures: offline_only.clone(),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+    })
+    c.capability("aircon.schedule.set", acidcat.catalog.Capability {
+        description: "Turn the unit on at each given hour, on each given day. The default hour is 7.",
+        audience: controls.clone(),
+        access: .Some(acidcat.catalog.Access.Scope { name: "admin" }),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["days"])),
+            ("properties", acidcat.catalog.json_object([
+                ("days", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("array")),
+                    ("items", move day),
+                ])),
+                ("hours", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("array")),
+                    ("items", move hour),
+                ])),
+            ])),
+        ])),
+        output: .Some(move schedule),
+        failures: offline_only.clone(),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+        input_property_audience: acidcat.catalog.audience_map([("hours", ["app", "cli", "api"])]),
+    })
+    c.capability("aircon.status.export", acidcat.catalog.Capability {
+        description: "Write the status to a JSON file. A cancelled call can still write the file.",
+        audience: ["cli"],
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["path"])),
+            ("properties", acidcat.catalog.json_object([
+                ("path", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("string"))])),
+            ])),
+        ])),
+        failures: acidcat.catalog.schema_map([
+            ("Offline", offline.clone()),
+            ("WriteFailed", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("object"))])),
+        ]),
+    })
+    c.capability("aircon.status.report", acidcat.catalog.Capability {
+        description: "Give the status as plain text, one setting on each line.",
+        audience: ["cli", "api"],
+        access: .Some(acidcat.catalog.Access.Public),
+        read_only: true,
+        output: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("string")),
+            ("contentMediaType", acidcat.catalog.json_str("text/plain")),
+        ])),
+        views: .Some(acidcat.catalog.view_map([
+            ("source", acidcat.catalog.OutputView {
+                select: "",
+                content_media_type: "text/plain",
+            }),
+        ])),
+        failures: offline_only.clone(),
+    })
+    c.capability("aircon.status.restore", acidcat.catalog.Capability {
+        description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+        audience: ["cli", "api"],
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(setting("status", status.clone())),
+        failures: offline_only.clone(),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+    })
+    let reading_filters = c.where_schema(reading)
+    c.capability("aircon.readings.list", acidcat.catalog.Capability {
+        description: "List the readings of the unit, one each hour of the last day, the oldest first.",
+        audience: controls.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        read_only: true,
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("properties", acidcat.catalog.json_object([
+                ("limit", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("integer")),
+                    ("minimum", acidcat.catalog.json_int(1)),
+                    ("maximum", acidcat.catalog.json_int(10)),
+                ])),
+                ("cursor", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("string")),
+                    ("pattern", acidcat.catalog.json_str("^[0-9]+$$")),
+                ])),
+                ("where", move reading_filters),
+            ])),
+        ])),
+        output: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["items", "nextCursor"])),
+            ("properties", acidcat.catalog.json_object([
+                ("items", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("array")),
+                    ("maxItems", acidcat.catalog.json_int(10)),
+                    ("items", move reading),
+                ])),
+                ("nextCursor", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_strings(["string", "null"])),
+                ])),
+            ])),
+        ])),
+    })
+    c.capability("aircon.diagnostics.attach", acidcat.catalog.Capability {
+        description: "Attach a binary diagnostic bundle to the unit and return its metadata.",
+        audience: controls.clone(),
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["file"])),
+            ("properties", acidcat.catalog.json_object([
+                ("file", attachment_handle.clone()),
+            ])),
+        ])),
+        output: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["name", "mediaType", "size", "sha256"])),
+            ("properties", acidcat.catalog.json_object([
+                ("name", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("string"))])),
+                ("mediaType", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("string"))])),
+                ("size", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("integer")),
+                    ("minimum", acidcat.catalog.json_int(0)),
+                ])),
+                ("sha256", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("string"))])),
+            ])),
+        ])),
+        failures: acidcat.catalog.schema_map([
+            ("AttachmentUnavailable", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("object"))])),
+            ("Offline", offline.clone()),
+        ]),
+    })
+    c.capability("aircon.diagnostics.capture", acidcat.catalog.Capability {
+        description: "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+        audience: controls,
+        access: .Some(acidcat.catalog.Access.Public),
+        read_only: true,
+        output: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["file"])),
+            ("properties", acidcat.catalog.json_object([
+                ("file", move attachment_handle),
+            ])),
+        ])),
+        failures: move offline_only,
+    })
+    c.capability("aircon.server.run", acidcat.catalog.Capability {
+        description: "Serve the unit to the command lines of other machines, until the program stops.",
+        audience: ["cli"],
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("properties", acidcat.catalog.json_object([
+                ("admin", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("object")),
+                    ("title", acidcat.catalog.json_str("Admin")),
+                    ("required", acidcat.catalog.json_strings(["token"])),
+                    ("properties", acidcat.catalog.json_object([
+                        ("token", acidcat.catalog.json_object([
+                            ("type", acidcat.catalog.json_str("string")),
+                            ("description", acidcat.catalog.json_str("Bearer token required for admin capabilities.")),
+                        ])),
+                        ("powerLimit", acidcat.catalog.json_object([
+                            ("type", acidcat.catalog.json_str("integer")),
+                            ("minimum", acidcat.catalog.json_int(1)),
+                            ("description", acidcat.catalog.json_str("Maximum power changes per session.")),
+                        ])),
+                    ])),
+                ])),
+                ("capnp", listen_port.clone()),
+                ("port", move listen_port),
+            ])),
+        ])),
+    })
+    c.capability("aircon.mcp.serve", acidcat.catalog.Capability {
+        description: "Serve the unit to one agent through standard input and output.",
+        audience: ["cli"],
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("properties", acidcat.catalog.json_object([
+                ("textOnly", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("boolean"))])),
+            ])),
+        ])),
+    })
+    c.capability("aircon.firmware.update", acidcat.catalog.Capability {
+        description: "Install the latest firmware. The unit restarts and is offline for about a minute.",
+        audience: ["app"],
+        access: .Some(acidcat.catalog.Access.Public),
+        failures: acidcat.catalog.schema_map([
+            ("Offline", move offline),
+            ("UpToDate", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("object")),
+                ("required", acidcat.catalog.json_strings(["version"])),
+                ("properties", acidcat.catalog.json_object([
+                    ("version", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("string"))])),
+                ])),
+            ])),
+        ]),
+    })
+    c.event("aircon.status.changed", acidcat.catalog.Event {
+        description: "The status of the unit changed.",
+        audience: move everywhere,
+        access: .Some(acidcat.catalog.Access.Scope { name: "admin" }),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("properties", acidcat.catalog.json_object([])),
+        ])),
+        payload: .Some(move status),
+    })
+
+    c
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let text = aircon_catalog().render()?
+            std.sys.Stdio.write_out(std.bytes.of_str(text))?
+            0u8
+        } catch {
+            acidcat.catalog.CatalogError { problems } => {
+                std.sys.Stdio.eprintln(acidcat.catalog.CatalogError { problems }.format())
+                1u8
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("failed to write aircon catalog")
+                1u8
+            },
+        }
+    }
+}

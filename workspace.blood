@@ -1,0 +1,6 @@
+Workspace {
+    members: [
+        "packages/catalog/blood",
+        "examples/aircon/catalog/blood",
+    ]
+}

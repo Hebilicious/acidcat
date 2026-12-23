@@ -25,3 +25,7 @@ test("the Go catalog library writes the same catalog as Pkl", () => {
 test("the Rust catalog library writes the same catalog as Pkl", () => {
   assert.equal(output("cargo", ["run", "--quiet", "--locked"], { cwd: `${directory}rust` }), expected);
 });
+
+test("the Blood catalog library writes the same catalog as Pkl", () => {
+  assert.equal(output("blood", ["--db", ".blood", "run", "aircon.catalog.main"], { cwd: `${directory}blood` }), expected);
+});

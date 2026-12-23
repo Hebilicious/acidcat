@@ -236,6 +236,8 @@ tasks:
       - "/packages/catalog/go/**/*.go"
       - "/packages/catalog/rust/src/**/*.rs"
       - "/packages/catalog/rust/Cargo.toml"
+      - "/packages/catalog/blood/**/*"
+      - "/workspace.blood"
       - "/packages/core-rust/src/**/*.rs"
       - "/packages/core-go/**/*.go"
       - "/packages/core-ts/src/**/*.ts"

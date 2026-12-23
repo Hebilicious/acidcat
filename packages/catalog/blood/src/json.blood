@@ -1,0 +1,138 @@
+namespace acidcat.catalog
+
+pub fn json_null() -> std.json.Value {
+    std.json.Value.Null
+}
+
+pub fn json_bool(value: bool) -> std.json.Value {
+    std.json.Value.Bool { value }
+}
+
+pub fn json_int(n: i64) -> std.json.Value {
+    std.json.Value.from_i64(n)
+}
+
+pub fn json_uint(n: u64) -> std.json.Value {
+    std.json.Value.from_u64(n)
+}
+
+pub fn json_float(n: f64) -> std.json.Value {
+    std.json.Value.from_f64(n)
+}
+
+pub fn json_str(value: str) -> std.json.Value {
+    std.json.Value.Str { value: value.clone() }
+}
+
+pub fn json_array(move items: Vec<std.json.Value>) -> std.json.Value {
+    std.json.Value.List { items: items.items }
+}
+
+pub fn json_strings(items: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+    for item in items {
+        out.push(json_str(item))
+    }
+    std.json.Value.List { items: out.items }
+}
+
+pub fn json_object(move entries: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys: Vec<str> = Vec.with_capacity(entries.len())
+    let values: Vec<std.json.Value> = Vec.with_capacity(entries.len())
+    for entry in move entries {
+        keys.push(move entry.0)
+        values.push(move entry.1)
+    }
+    std.json.Value.Object { keys: keys.items, values: values.items }
+}
+
+pub fn schema_map(move entries: Vec<(str, std.json.Value)>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for entry in move entries {
+        out.insert(move entry.0, move entry.1)
+    }
+    out
+}
+
+pub fn view_map(move entries: Vec<(str, OutputView)>) -> Map<str, OutputView> {
+    let out: Map<str, OutputView> = Map.new()
+    for entry in move entries {
+        out.insert(move entry.0, move entry.1)
+    }
+    out
+}
+
+pub fn audience_map(move entries: Vec<(str, Vec<str>)>) -> Map<str, Vec<str>> {
+    let out: Map<str, Vec<str>> = Map.new()
+    for entry in move entries {
+        out.insert(move entry.0, move entry.1)
+    }
+    out
+}
+
+priv fn obj_entries(v: std.json.Value) -> Option<Vec<(str, std.json.Value)>> {
+    match v {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            let m: Map<str, std.json.Value> = Map.new()
+            for i in 0..n {
+                m.insert(keys.get(i).clone(), values.get(i).clone())
+            }
+            let out: Vec<(str, std.json.Value)> = Vec.with_capacity(m.len())
+            m.for_each { k, val => out.push((k.clone(), val.clone())) }
+            .Some(out)
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => .None,
+    }
+}
+
+priv fn obj_sorted_keys(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            let seen: Set<str> = Set.new()
+            for i in 0..n {
+                let k = keys.get(i)
+                if seen.insert(k.clone()) {
+                    out.push(k.clone())
+                }
+            }
+            out.sort_by { a, b => std.text.cmp(a, b) }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => {},
+    }
+    out
+}
+
+priv fn sorted_map_keys<V>(m: Map<str, V>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(m.len())
+    for k in m.keys_view() {
+        out.push(k.clone())
+    }
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+priv fn json_as_string_list(v: std.json.Value) -> Option<Vec<str>> {
+    match v {
+        .List { items } => {
+            let out: Vec<str> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } {
+                    out.push(value.clone())
+                } else {
+                    return .None
+                }
+            }
+            .Some(out)
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => .None,
+    }
+}
+
+priv fn json_get_path(v: std.json.Value, a: str, b: str) -> Option<std.json.Value> {
+    let .Some(first) = v.get_view(a) else { return .None }
+    let .Some(second) = first.get_view(b) else { return .None }
+    .Some(second.to_owned())
+}

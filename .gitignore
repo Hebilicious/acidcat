@@ -16,3 +16,6 @@ CLAUDE.local.md
 
 # Task worktrees, one for each branch.
 .worktrees/
+
+# Blood compiler stores and build outputs.
+.blood/

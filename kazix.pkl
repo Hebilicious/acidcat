@@ -99,6 +99,22 @@ packages {
     }
   }
 
+  ["catalog-blood"] {
+    displayName = "acidcat.catalog (Blood)"
+    paths { "packages/catalog/blood/**" }
+    tag = "packages/catalog/blood/v{version}"
+    changelog = "packages/catalog/blood/CHANGELOG.md"
+    version {
+      bump = "release"
+      files {
+        new PatternVersionFile {
+          path = "packages/catalog/blood/package.blood"
+          pattern = #"version:\s*"(?<version>[^"]+)""#
+        }
+      }
+    }
+  }
+
   ["tooling"] = module.toolingPackage(new Listing {
     ".agents/**"
     ".claude/**"
@@ -110,6 +126,7 @@ packages {
     "model/**"
     "packages/README.md"
     "packages/core-suite/**"
+    "proto/**"
     "schemas/**"
     "scripts/**"
     "site/**"
@@ -125,6 +142,7 @@ packages {
     ".prototools"
     "LICENSE"
     "kazix.pkl"
+    "workspace.blood"
   })
 }
 

@@ -1,0 +1,156 @@
+{
+  "acidcat": "0.1",
+  "title": "Observatory",
+  "description": "Control and monitor one backyard telescope dome and camera.",
+  "targets": {
+    "assistant": {
+      "surfaces": [
+        "mcp"
+      ],
+      "description": "Assistants, through an MCP server."
+    },
+    "console": {
+      "surfaces": [
+        "typescript"
+      ],
+      "description": "The desktop control console."
+    },
+    "shell": {
+      "surfaces": [
+        "cli"
+      ],
+      "description": "Shell scripts and cron jobs.",
+      "options": {
+        "cli": {
+          "preferredViews": {
+            "observatory.status.get": [
+              "summary"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "scopes": [
+    "operator"
+  ],
+  "$defs": {
+    "DomeState": {
+      "properties": {
+        "azimuthDeg": {
+          "maximum": 360,
+          "minimum": 0,
+          "type": "number"
+        },
+        "shutterOpen": {
+          "type": "boolean"
+        },
+        "sky": {
+          "$ref": "#/$defs/SkyCondition"
+        }
+      },
+      "required": [
+        "shutterOpen",
+        "azimuthDeg",
+        "sky"
+      ],
+      "type": "object"
+    },
+    "SkyCondition": {
+      "enum": [
+        "clear",
+        "partly-cloudy",
+        "overcast"
+      ]
+    },
+    "WeatherLock": {
+      "description": "The weather sensor locked the dome closed.",
+      "properties": {
+        "sky": {
+          "$ref": "#/$defs/SkyCondition"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "capabilities": {
+    "observatory.dome.slew": {
+      "description": "Rotate the dome to a target azimuth in degrees.",
+      "audience": [
+        "console",
+        "shell"
+      ],
+      "access": "operator",
+      "input": {
+        "properties": {
+          "azimuthDeg": {
+            "maximum": 360,
+            "minimum": 0,
+            "type": "number"
+          },
+          "openShutter": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "azimuthDeg"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/DomeState"
+      },
+      "failures": {
+        "WeatherLock": {
+          "$ref": "#/$defs/WeatherLock"
+        }
+      },
+      "destructive": true,
+      "idempotent": true,
+      "inputPropertyAudience": {
+        "openShutter": [
+          "console"
+        ]
+      }
+    },
+    "observatory.status.get": {
+      "description": "Read the dome shutter state, azimuth and sky condition.",
+      "audience": [
+        "console",
+        "shell",
+        "assistant"
+      ],
+      "access": "public",
+      "output": {
+        "$ref": "#/$defs/DomeState"
+      },
+      "views": {
+        "summary": {
+          "contentMediaType": "text/plain",
+          "select": "/sky"
+        }
+      },
+      "readOnly": true,
+      "state": {
+        "$ref": "#/$defs/DomeState"
+      }
+    }
+  },
+  "events": {
+    "observatory.dome.moved": {
+      "description": "The dome finished moving or changed shutter state.",
+      "audience": [
+        "console",
+        "assistant"
+      ],
+      "access": "public",
+      "input": {
+        "properties": {},
+        "type": "object"
+      },
+      "payload": {
+        "$ref": "#/$defs/DomeState"
+      }
+    }
+  }
+}

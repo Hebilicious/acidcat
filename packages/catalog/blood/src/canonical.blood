@@ -1,0 +1,388 @@
+namespace acidcat.catalog
+
+priv const EXACT_INTEGER_LIMIT: u64 = 9007199254740992u64
+
+priv fn catalog_order() -> Vec<str> {
+    ["acidcat", "title", "description", "targets", "scopes", "$$defs", "capabilities", "events"]
+}
+
+priv fn target_order() -> Vec<str> {
+    ["surfaces", "description", "options"]
+}
+
+priv fn capability_order() -> Vec<str> {
+    [
+        "description",
+        "audience",
+        "access",
+        "input",
+        "output",
+        "views",
+        "failures",
+        "readOnly",
+        "destructive",
+        "idempotent",
+        "state",
+        "inputPropertyAudience",
+    ]
+}
+
+priv fn event_order() -> Vec<str> {
+    ["description", "audience", "access", "input", "payload"]
+}
+
+pub fn canonical_text(catalog: std.json.Value) -> str fails { CatalogError } {
+    let out = std.bytes.Bytes.new()
+    write_pretty(mut out, canonical_catalog(catalog), "")?
+    out.push_byte(10u8)
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => fail CatalogError { problems: ["canonical output is not valid UTF-8"] },
+    }
+}
+
+pub fn canonical_json(value: std.json.Value) -> str fails { CatalogError } {
+    let out = std.bytes.Bytes.new()
+    write_compact(mut out, sort_value(value))?
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => fail CatalogError { problems: ["canonical output is not valid UTF-8"] },
+    }
+}
+
+priv fn canonical_catalog(catalog: std.json.Value) -> std.json.Value {
+    let .Some(entries) = obj_entries(catalog) else { return catalog.clone() }
+    let by_key: Map<str, std.json.Value> = Map.new()
+    for entry in move entries {
+        by_key.insert(move entry.0, move entry.1)
+    }
+    let keys = ordered_keys(by_key, catalog_order())
+    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
+    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
+    for key in keys {
+        let .Some(v) = by_key.get_view(key) else { continue }
+        let val = v.to_owned()
+        let next = if key == "targets" {
+            canonical_targets(val)
+        } else if key == "$$defs" {
+            sort_object_members(val)
+        } else if key == "capabilities" {
+            canonical_capabilities(val)
+        } else if key == "events" {
+            canonical_events(val)
+        } else {
+            sort_value(val)
+        }
+        out_keys.push(key.clone())
+        out_values.push(move next)
+    }
+    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
+}
+
+priv fn canonical_targets(value: std.json.Value) -> std.json.Value {
+    let .Some(entries) = obj_entries(value) else { return value.clone() }
+    let by_key: Map<str, std.json.Value> = Map.new()
+    for entry in move entries {
+        by_key.insert(move entry.0, move entry.1)
+    }
+    let keys = sorted_map_keys(by_key)
+    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
+    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
+    for key in keys {
+        let .Some(v) = by_key.get_view(key) else { continue }
+        out_keys.push(key.clone())
+        out_values.push(order_and_sort_object(v.to_owned(), target_order()))
+    }
+    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
+}
+
+priv fn canonical_capabilities(value: std.json.Value) -> std.json.Value {
+    let .Some(entries) = obj_entries(value) else { return value.clone() }
+    let by_key: Map<str, std.json.Value> = Map.new()
+    for entry in move entries {
+        by_key.insert(move entry.0, move entry.1)
+    }
+    let keys = sorted_map_keys(by_key)
+    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
+    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
+    for key in keys {
+        let .Some(v) = by_key.get_view(key) else { continue }
+        out_keys.push(key.clone())
+        out_values.push(order_and_sort_object(v.to_owned(), capability_order()))
+    }
+    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
+}
+
+priv fn canonical_events(value: std.json.Value) -> std.json.Value {
+    let .Some(entries) = obj_entries(value) else { return value.clone() }
+    let by_key: Map<str, std.json.Value> = Map.new()
+    for entry in move entries {
+        by_key.insert(move entry.0, move entry.1)
+    }
+    let keys = sorted_map_keys(by_key)
+    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
+    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
+    for key in keys {
+        let .Some(v) = by_key.get_view(key) else { continue }
+        out_keys.push(key.clone())
+        out_values.push(order_and_sort_object(v.to_owned(), event_order()))
+    }
+    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
+}
+
+priv fn ordered_keys(by_key: Map<str, std.json.Value>, order: Vec<str>) -> Vec<str> {
+    let keys: Vec<str> = Vec.with_capacity(by_key.len())
+    for key in order {
+        if by_key.contains(key) {
+            keys.push(key.clone())
+        }
+    }
+    let others: Vec<str> = []
+    for k in by_key.keys_view() {
+        if !order.contains(k) {
+            others.push(k.clone())
+        }
+    }
+    others.sort_by { a, b => std.text.cmp(a, b) }
+    for key in others {
+        keys.push(key.clone())
+    }
+    keys
+}
+
+priv fn order_and_sort_object(value: std.json.Value, order: Vec<str>) -> std.json.Value {
+    let .Some(entries) = obj_entries(value) else { return value.clone() }
+    let by_key: Map<str, std.json.Value> = Map.new()
+    for entry in move entries {
+        by_key.insert(move entry.0, move entry.1)
+    }
+    let keys = ordered_keys(by_key, order)
+    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
+    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
+    for key in keys {
+        let .Some(v) = by_key.get_view(key) else { continue }
+        out_keys.push(key.clone())
+        out_values.push(sort_value(v.to_owned()))
+    }
+    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
+}
+
+priv fn sort_object_members(value: std.json.Value) -> std.json.Value {
+    let .Some(entries) = obj_entries(value) else { return value.clone() }
+    let by_key: Map<str, std.json.Value> = Map.new()
+    for entry in move entries {
+        by_key.insert(move entry.0, move entry.1)
+    }
+    let keys = sorted_map_keys(by_key)
+    let out_keys: Vec<str> = Vec.with_capacity(keys.len())
+    let out_values: Vec<std.json.Value> = Vec.with_capacity(keys.len())
+    for key in keys {
+        let .Some(v) = by_key.get_view(key) else { continue }
+        out_keys.push(key.clone())
+        out_values.push(sort_value(v.to_owned()))
+    }
+    std.json.Value.Object { keys: out_keys.items, values: out_values.items }
+}
+
+priv fn sort_value(value: std.json.Value) -> std.json.Value {
+    match value {
+        .Object { .. } => sort_object_members(value),
+        .List { items } => {
+            let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                out.push(sort_value(items.get(i).clone()))
+            }
+            std.json.Value.List { items: out.items }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => value.clone(),
+    }
+}
+
+priv fn write_compact(mut out: std.bytes.Bytes, value: std.json.Value) fails { CatalogError } {
+    match value {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            out.push_byte(123u8)
+            for i in 0..n {
+                if i > 0 { out.push_byte(44u8) }
+                std.json.push_str(mut out, keys.get(i))
+                out.push_byte(58u8)
+                write_compact(mut out, values.get(i))?
+            }
+            out.push_byte(125u8)
+        },
+        .List { items } => {
+            out.push_byte(91u8)
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(44u8) }
+                write_compact(mut out, items.get(i))?
+            }
+            out.push_byte(93u8)
+        },
+        .Null => out.push_str("null"),
+        .Bool { value: flag } => out.push_str(if flag { "true" } else { "false" }),
+        .Str { value: text } => std.json.push_str(mut out, text),
+        .Number { value: num } => out.push_str(canonical_number(num.text)?),
+    }
+}
+
+priv fn write_pretty(mut out: std.bytes.Bytes, value: std.json.Value, indent: str) fails { CatalogError } {
+    let inner = "${indent}  "
+    match value {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            if n == 0 {
+                out.push_str("{}")
+                return
+            }
+            out.push_str("{\n")
+            for i in 0..n {
+                if i > 0 { out.push_str(",\n") }
+                out.push_str(inner)
+                std.json.push_str(mut out, keys.get(i))
+                out.push_str(": ")
+                write_pretty(mut out, values.get(i), inner)?
+            }
+            out.push_byte(10u8)
+            out.push_str(indent)
+            out.push_byte(125u8)
+        },
+        .List { items } => {
+            if items.len() == 0 {
+                out.push_str("[]")
+                return
+            }
+            out.push_str("[\n")
+            for i in 0..items.len() {
+                if i > 0 { out.push_str(",\n") }
+                out.push_str(inner)
+                write_pretty(mut out, items.get(i), inner)?
+            }
+            out.push_byte(10u8)
+            out.push_str(indent)
+            out.push_byte(93u8)
+        },
+        .Null => out.push_str("null"),
+        .Bool { value: flag } => out.push_str(if flag { "true" } else { "false" }),
+        .Str { value: text } => std.json.push_str(mut out, text),
+        .Number { value: num } => out.push_str(canonical_number(num.text)?),
+    }
+}
+
+priv fn canonical_number(text: str) -> str fails { CatalogError } {
+    let maybe_int: Option<i64> = try { .Some(std.text.parse_i64(text)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    if maybe_int is .Some(n) {
+        if n.unsigned_abs() <= EXACT_INTEGER_LIMIT {
+            if n == 0 {
+                return "0"
+            }
+            let out = ""
+            std.text.push_i64(mut out, n)
+            return out
+        }
+    }
+    let value: f64 = try { std.json.decode<f64>(text)? } catch {
+        std.json.Bad { .. } => fail CatalogError { problems: ["a catalog holds only finite numbers"] },
+    }
+    format_ecmascript_f64(value)?
+}
+
+priv fn format_ecmascript_f64(value: f64) -> str fails { CatalogError } {
+    if !std.f64.is_finite(value) {
+        fail CatalogError { problems: ["a catalog holds only finite numbers"] }
+    }
+    if value == 0.0 {
+        return "0"
+    }
+    let neg = value < 0.0
+    let abs_val = value.abs()
+    // std.json.encode uses zmij shortest round-trip decimal digits.
+    let raw = std.json.encode(abs_val)
+    let (digits, n) = parse_decimal_parts(raw)?
+    let laid = layout_ecmascript(digits, n)
+    if neg { "-${laid}" } else { laid }
+}
+
+priv fn parse_decimal_parts(raw: str) -> (str, i64) fails { CatalogError } {
+    let exp_pos: Option<u64> = loop (i: u64 = 0) {
+        if i >= raw.len() { break .None }
+        let b = raw.byte(i)
+        if b == 101u8 || b == 69u8 { break .Some(i) }
+        continue(i + 1)
+    }
+    let (mantissa, exp): (str, i64) = match exp_pos {
+        .Some(pos) => {
+            let m = raw[0..pos].clone()
+            let exp_text = raw[(pos + 1)..raw.len()]
+            let exp_trimmed = if exp_text.starts_with("+") {
+                exp_text[1..exp_text.len()]
+            } else {
+                exp_text
+            }
+            let e = try { std.text.parse_i64(exp_trimmed)? } catch {
+                std.Malformed { .. } | std.Overflow { .. } => fail CatalogError { problems: ["a catalog holds only finite numbers"] },
+            }
+            (m, e)
+        },
+        .None => (raw.clone(), 0i64),
+    }
+    let dot_pos: Option<u64> = loop (i: u64 = 0) {
+        if i >= mantissa.len() { break .None }
+        if mantissa.byte(i) == 46u8 { break .Some(i) }
+        continue(i + 1)
+    }
+    let all_digits = ""
+    let int_len: i64 = match dot_pos {
+        .Some(dp) => {
+            all_digits.push(mantissa[0..dp])
+            all_digits.push(mantissa[(dp + 1)..mantissa.len()])
+            dp.to_i64()
+        },
+        .None => {
+            all_digits.push(mantissa)
+            mantissa.len().to_i64()
+        },
+    }
+    let lead: u64 = loop (i: u64 = 0) {
+        if i >= all_digits.len() || all_digits.byte(i) != 48u8 { break i }
+        continue(i + 1)
+    }
+    let trail: u64 = loop (end: u64 = all_digits.len()) {
+        if end <= lead || all_digits.byte(end - 1) != 48u8 { break end }
+        continue(end - 1)
+    }
+    let digits = all_digits[lead..trail].clone()
+    let n = int_len + exp - lead.to_i64()
+    (digits, n)
+}
+
+priv fn layout_ecmascript(digits: str, n: i64) -> str {
+    let k = digits.len().to_i64()
+    if k <= n && n <= 21 {
+        let zeros = std.text.repeat("0", (n - k).to_u64())
+        return "${digits}${zeros}"
+    }
+    if 0 < n && n <= 21 {
+        let split = n.to_u64()
+        let head = digits[0..split]
+        let tail = digits[split..digits.len()]
+        return "${head}.${tail}"
+    }
+    if -6 < n && n <= 0 {
+        let zeros = std.text.repeat("0", (-n).to_u64())
+        return "0.${zeros}${digits}"
+    }
+    let e = n - 1
+    let mantissa = if k > 1 {
+        let head = digits[0..1]
+        let tail = digits[1..digits.len()]
+        "${head}.${tail}"
+    } else {
+        digits.clone()
+    }
+    let sign = if e > 0 { "+" } else { "-" }
+    let mag = e.unsigned_abs()
+    let exp_str = ""
+    std.text.push_u64(mut exp_str, mag)
+    "${mantissa}e${sign}${exp_str}"
+}
