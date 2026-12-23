@@ -1,0 +1,921 @@
+namespace acidcat.jsonschema
+
+priv const TYPE_NULL: u8 = 1u8
+priv const TYPE_BOOL: u8 = 2u8
+priv const TYPE_OBJECT: u8 = 4u8
+priv const TYPE_ARRAY: u8 = 8u8
+priv const TYPE_NUMBER: u8 = 16u8
+priv const TYPE_STRING: u8 = 32u8
+priv const TYPE_INTEGER: u8 = 64u8
+
+priv const MAX_COMPILE_DEPTH: u64 = 256u64
+
+priv struct PatternProp {
+    regex: CompiledRegex,
+    node: u64,
+}
+
+priv struct PropEntry {
+    name: str,
+    node: u64,
+}
+
+priv struct DepReqEntry {
+    name: str,
+    required: Vec<str>,
+}
+
+priv struct DynamicRefTarget {
+    fallback_node: u64,
+    dynamic_anchor: Option<str>,
+}
+
+priv struct CompiledObject {
+    base_uri: str,
+    schema_pointer: str,
+
+    ref_target: Option<u64>,
+    dynamic_ref_target: Option<DynamicRefTarget>,
+
+    type_mask: u8,
+    has_enum: bool,
+    enum_values: Vec<std.json.Value>,
+    const_value: Option<std.json.Value>,
+
+    multiple_of: Option<DecNum>,
+    maximum: Option<DecNum>,
+    exclusive_maximum: Option<DecNum>,
+    minimum: Option<DecNum>,
+    exclusive_minimum: Option<DecNum>,
+
+    max_length: Option<CountBound>,
+    min_length: Option<CountBound>,
+    pattern_str: Option<str>,
+    pattern_regex: Option<CompiledRegex>,
+
+    prefix_items: Vec<u64>,
+    items: Option<u64>,
+    contains: Option<u64>,
+    min_contains: Option<CountBound>,
+    max_contains: Option<CountBound>,
+    max_items: Option<CountBound>,
+    min_items: Option<CountBound>,
+    unique_items: bool,
+
+    max_properties: Option<CountBound>,
+    min_properties: Option<CountBound>,
+    required: Vec<str>,
+    dependent_required: Vec<DepReqEntry>,
+    dependent_schemas: Vec<PropEntry>,
+    properties: Vec<PropEntry>,
+    pattern_properties: Vec<PatternProp>,
+    additional_properties: Option<u64>,
+    property_names: Option<u64>,
+
+    all_of: Vec<u64>,
+    any_of: Vec<u64>,
+    one_of: Vec<u64>,
+    not_schema: Option<u64>,
+    if_schema: Option<u64>,
+    then_schema: Option<u64>,
+    else_schema: Option<u64>,
+
+    unevaluated_items: Option<u64>,
+    unevaluated_properties: Option<u64>,
+}
+
+priv enum CompiledNode {
+    Bool { value: bool, base_uri: str, schema_pointer: str },
+    Obj { obj: CompiledObject },
+}
+
+priv struct PendingRef {
+    node_idx: u64,
+    base_uri: str,
+    ref_str: str,
+    is_dynamic: bool,
+    schema_pointer: str,
+}
+
+priv struct Compiler {
+    nodes: Vec<CompiledNode>,
+    resources: Map<str, u64>,
+    raw_resources: Map<str, std.json.Value>,
+    anchors: Map<str, u64>,
+    dynamic_anchors: Map<str, u64>,
+    pointer_nodes: Map<str, u64>,
+    pending_refs: Vec<PendingRef>,
+}
+
+priv fn empty_compiled_object(base_uri: str, schema_pointer: str) -> CompiledObject {
+    CompiledObject {
+        base_uri: base_uri.clone(),
+        schema_pointer: schema_pointer.clone(),
+        ref_target: .None,
+        dynamic_ref_target: .None,
+        type_mask: 0u8,
+        has_enum: false,
+        enum_values: [],
+        const_value: .None,
+        multiple_of: .None,
+        maximum: .None,
+        exclusive_maximum: .None,
+        minimum: .None,
+        exclusive_minimum: .None,
+        max_length: .None,
+        min_length: .None,
+        pattern_str: .None,
+        pattern_regex: .None,
+        prefix_items: [],
+        items: .None,
+        contains: .None,
+        min_contains: .None,
+        max_contains: .None,
+        max_items: .None,
+        min_items: .None,
+        unique_items: false,
+        max_properties: .None,
+        min_properties: .None,
+        required: [],
+        dependent_required: [],
+        dependent_schemas: [],
+        properties: [],
+        pattern_properties: [],
+        additional_properties: .None,
+        property_names: .None,
+        all_of: [],
+        any_of: [],
+        one_of: [],
+        not_schema: .None,
+        if_schema: .None,
+        then_schema: .None,
+        else_schema: .None,
+        unevaluated_items: .None,
+        unevaluated_properties: .None,
+    }
+}
+
+priv fn compile_schema(schema: std.json.Value) -> Schema fails { SchemaError } {
+    let c = Compiler {
+        nodes: [],
+        resources: Map.new(),
+        raw_resources: Map.new(),
+        anchors: Map.new(),
+        dynamic_anchors: Map.new(),
+        pointer_nodes: Map.new(),
+        pending_refs: [],
+    }
+    let root = compile_node(mut c, schema, "", "", "", true, 0u64)?
+    resolve_pending_refs(mut c)?
+    Schema {
+        root,
+        nodes: move c.nodes,
+        dynamic_anchors: move c.dynamic_anchors,
+    }
+}
+
+priv fn compile_node(
+    mut c: Compiler,
+    val: std.json.Value,
+    parent_base_uri: str,
+    res_pointer: str,
+    schema_pointer: str,
+    is_root: bool,
+    depth: u64,
+) -> u64 fails { SchemaError } {
+    if depth > MAX_COMPILE_DEPTH {
+        fail SchemaError { path: schema_pointer.clone(), message: "schema nesting exceeds maximum depth" }
+    }
+    match val {
+        .Bool { value } => {
+            let idx = c.nodes.len()
+            c.nodes.push(CompiledNode.Bool {
+                value,
+                base_uri: parent_base_uri.clone(),
+                schema_pointer: schema_pointer.clone(),
+            })
+            if is_root {
+                c.resources.insert(parent_base_uri.clone(), idx)
+                c.raw_resources.insert(parent_base_uri.clone(), val.clone())
+            }
+            c.pointer_nodes.insert("${parent_base_uri}#${res_pointer}", idx)
+            idx
+        },
+        .Object { .. } => {
+            let m = obj_to_map(val)
+            let node_base_uri = parent_base_uri.clone()
+            let node_res_pointer = res_pointer.clone()
+            let is_resource_root = is_root
+
+            if m.get_view("$$schema") is .Some(sv) {
+                if !(sv.to_owned() is .Str { .. }) {
+                    fail SchemaError { path: append_pointer(schema_pointer, "$$schema"), message: "$$schema must be a string" }
+                }
+            }
+
+            if m.get_view("$$id") is .Some(idv) {
+                let owned_id = idv.to_owned()
+                if owned_id is .Str { value: raw_id } {
+                    let (id_no_frag, id_frag) = split_fragment(raw_id)
+                    if id_frag is .Some(f) {
+                        if f.len() > 0 {
+                            fail SchemaError { path: append_pointer(schema_pointer, "$$id"), message: "$$id must not contain a non-empty fragment" }
+                        }
+                    }
+                    node_base_uri = resolve_uri_no_frag(parent_base_uri, id_no_frag)
+                    node_res_pointer = ""
+                    is_resource_root = true
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "$$id"), message: "$$id must be a string" }
+                }
+            }
+
+            let idx = c.nodes.len()
+            c.nodes.push(CompiledNode.Obj {
+                obj: empty_compiled_object(node_base_uri, schema_pointer),
+            })
+
+            if is_resource_root {
+                c.resources.insert(node_base_uri.clone(), idx)
+                c.raw_resources.insert(node_base_uri.clone(), val.clone())
+            }
+            c.pointer_nodes.insert("${node_base_uri}#${node_res_pointer}", idx)
+            if node_base_uri != parent_base_uri {
+                c.pointer_nodes.insert("${parent_base_uri}#${res_pointer}", idx)
+            }
+
+            if m.get_view("$$anchor") is .Some(av) {
+                let owned_a = av.to_owned()
+                if owned_a is .Str { value: anchor } {
+                    if !is_valid_anchor(anchor) {
+                        fail SchemaError { path: append_pointer(schema_pointer, "$$anchor"), message: "invalid $$anchor identifier" }
+                    }
+                    c.anchors.insert("${node_base_uri}#${anchor}", idx)
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "$$anchor"), message: "$$anchor must be a string" }
+                }
+            }
+
+            if m.get_view("$$dynamicAnchor") is .Some(dav) {
+                let owned_da = dav.to_owned()
+                if owned_da is .Str { value: anchor } {
+                    if !is_valid_anchor(anchor) {
+                        fail SchemaError { path: append_pointer(schema_pointer, "$$dynamicAnchor"), message: "invalid $$dynamicAnchor identifier" }
+                    }
+                    c.dynamic_anchors.insert("${node_base_uri}#${anchor}", idx)
+                    c.anchors.insert("${node_base_uri}#${anchor}", idx)
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "$$dynamicAnchor"), message: "$$dynamicAnchor must be a string" }
+                }
+            }
+
+            if m.get_view("$$defs") is .Some(dv) {
+                let owned_defs = dv.to_owned()
+                if owned_defs is .Object { .. } {
+                    let defs_map = obj_to_map(owned_defs)
+                    for def_name in sorted_obj_keys(defs_map) {
+                        let .Some(def_val) = defs_map.get_view(def_name) else { continue }
+                        let def_res_ptr = append_pointer(append_pointer(node_res_pointer, "$$defs"), def_name)
+                        let def_schema_ptr = append_pointer(append_pointer(schema_pointer, "$$defs"), def_name)
+                        let _ = compile_node(
+                            mut c,
+                            def_val.to_owned(),
+                            node_base_uri,
+                            def_res_ptr,
+                            def_schema_ptr,
+                            false,
+                            depth + 1u64,
+                        )?
+                    }
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "$$defs"), message: "$$defs must be an object" }
+                }
+            }
+
+            let obj = empty_compiled_object(node_base_uri, schema_pointer)
+
+            if m.get_view("$$ref") is .Some(rv) {
+                let owned_r = rv.to_owned()
+                if owned_r is .Str { value: ref_str } {
+                    c.pending_refs.push(PendingRef {
+                        node_idx: idx,
+                        base_uri: node_base_uri.clone(),
+                        ref_str,
+                        is_dynamic: false,
+                        schema_pointer: append_pointer(schema_pointer, "$$ref"),
+                    })
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "$$ref"), message: "$$ref must be a string" }
+                }
+            }
+
+            if m.get_view("$$dynamicRef") is .Some(drv) {
+                let owned_dr = drv.to_owned()
+                if owned_dr is .Str { value: ref_str } {
+                    c.pending_refs.push(PendingRef {
+                        node_idx: idx,
+                        base_uri: node_base_uri.clone(),
+                        ref_str,
+                        is_dynamic: true,
+                        schema_pointer: append_pointer(schema_pointer, "$$dynamicRef"),
+                    })
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "$$dynamicRef"), message: "$$dynamicRef must be a string" }
+                }
+            }
+
+            if m.get_view("type") is .Some(tv) {
+                obj.type_mask = parse_type_mask(tv.to_owned(), append_pointer(schema_pointer, "type"))?
+            }
+
+            if m.get_view("enum") is .Some(ev) {
+                let owned_e = ev.to_owned()
+                if owned_e is .List { items } {
+                    obj.has_enum = true
+                    let list: Vec<std.json.Value> = Vec.with_capacity(items.len())
+                    for i in 0..items.len() {
+                        list.push(items.get(i).clone())
+                    }
+                    obj.enum_values = move list
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "enum"), message: "enum must be an array" }
+                }
+            }
+
+            if m.get_view("const") is .Some(cv) {
+                obj.const_value = .Some(cv.to_owned())
+            }
+
+            if m.get_view("multipleOf") is .Some(mv) {
+                let d = require_finite_number(mv.to_owned(), append_pointer(schema_pointer, "multipleOf"))?
+                if !dec_is_positive(d) {
+                    fail SchemaError { path: append_pointer(schema_pointer, "multipleOf"), message: "multipleOf must be strictly greater than 0" }
+                }
+                obj.multiple_of = .Some(d)
+            }
+
+            if m.get_view("maximum") is .Some(v) {
+                obj.maximum = .Some(require_finite_number(v.to_owned(), append_pointer(schema_pointer, "maximum"))?)
+            }
+            if m.get_view("exclusiveMaximum") is .Some(v) {
+                obj.exclusive_maximum = .Some(require_finite_number(v.to_owned(), append_pointer(schema_pointer, "exclusiveMaximum"))?)
+            }
+            if m.get_view("minimum") is .Some(v) {
+                obj.minimum = .Some(require_finite_number(v.to_owned(), append_pointer(schema_pointer, "minimum"))?)
+            }
+            if m.get_view("exclusiveMinimum") is .Some(v) {
+                obj.exclusive_minimum = .Some(require_finite_number(v.to_owned(), append_pointer(schema_pointer, "exclusiveMinimum"))?)
+            }
+
+            if m.get_view("maxLength") is .Some(v) {
+                obj.max_length = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "maxLength"))?)
+            }
+            if m.get_view("minLength") is .Some(v) {
+                obj.min_length = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "minLength"))?)
+            }
+            if m.get_view("pattern") is .Some(pv) {
+                let owned_p = pv.to_owned()
+                if owned_p is .Str { value: pat } {
+                    let compiled = try { compile_regex(pat)? } catch {
+                        regex.Refused { why, .. } => fail SchemaError {
+                            path: append_pointer(schema_pointer, "pattern"),
+                            message: "invalid regular expression: ${why}",
+                        },
+                    }
+                    obj.pattern_str = .Some(pat)
+                    obj.pattern_regex = .Some(move compiled)
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "pattern"), message: "pattern must be a string" }
+                }
+            }
+
+            if m.get_view("prefixItems") is .Some(v) {
+                obj.prefix_items = compile_schema_array(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "prefixItems"),
+                    append_pointer(schema_pointer, "prefixItems"),
+                    depth + 1u64,
+                )?
+            }
+            if m.get_view("items") is .Some(v) {
+                obj.items = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "items"),
+                    append_pointer(schema_pointer, "items"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+            if m.get_view("contains") is .Some(v) {
+                obj.contains = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "contains"),
+                    append_pointer(schema_pointer, "contains"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+            if m.get_view("minContains") is .Some(v) {
+                obj.min_contains = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "minContains"))?)
+            }
+            if m.get_view("maxContains") is .Some(v) {
+                obj.max_contains = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "maxContains"))?)
+            }
+            if m.get_view("maxItems") is .Some(v) {
+                obj.max_items = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "maxItems"))?)
+            }
+            if m.get_view("minItems") is .Some(v) {
+                obj.min_items = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "minItems"))?)
+            }
+            if m.get_view("uniqueItems") is .Some(v) {
+                let owned_u = v.to_owned()
+                if owned_u is .Bool { value: flag } {
+                    obj.unique_items = flag
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "uniqueItems"), message: "uniqueItems must be a boolean" }
+                }
+            }
+
+            if m.get_view("maxProperties") is .Some(v) {
+                obj.max_properties = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "maxProperties"))?)
+            }
+            if m.get_view("minProperties") is .Some(v) {
+                obj.min_properties = .Some(require_nonneg_int(v.to_owned(), append_pointer(schema_pointer, "minProperties"))?)
+            }
+            if m.get_view("required") is .Some(v) {
+                obj.required = require_string_array(v.to_owned(), append_pointer(schema_pointer, "required"))?
+            }
+            if m.get_view("dependentRequired") is .Some(v) {
+                let owned_dr = v.to_owned()
+                if owned_dr is .Object { .. } {
+                    let dr_map = obj_to_map(owned_dr)
+                    let entries: Vec<DepReqEntry> = Vec.with_capacity(dr_map.len())
+                    for key in sorted_obj_keys(dr_map) {
+                        let .Some(req_val) = dr_map.get_view(key) else { continue }
+                        let reqs = require_string_array(
+                            req_val.to_owned(),
+                            append_pointer(append_pointer(schema_pointer, "dependentRequired"), key),
+                        )?
+                        entries.push(DepReqEntry { name: key.clone(), required: move reqs })
+                    }
+                    obj.dependent_required = move entries
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "dependentRequired"), message: "dependentRequired must be an object" }
+                }
+            }
+            if m.get_view("dependentSchemas") is .Some(v) {
+                obj.dependent_schemas = compile_schema_map(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "dependentSchemas"),
+                    append_pointer(schema_pointer, "dependentSchemas"),
+                    depth + 1u64,
+                )?
+            }
+            if m.get_view("properties") is .Some(v) {
+                obj.properties = compile_schema_map(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "properties"),
+                    append_pointer(schema_pointer, "properties"),
+                    depth + 1u64,
+                )?
+            }
+            if m.get_view("patternProperties") is .Some(v) {
+                let owned_pp = v.to_owned()
+                if owned_pp is .Object { .. } {
+                    let pp_map = obj_to_map(owned_pp)
+                    let entries: Vec<PatternProp> = Vec.with_capacity(pp_map.len())
+                    for pat in sorted_obj_keys(pp_map) {
+                        let .Some(sub_val) = pp_map.get_view(pat) else { continue }
+                        let sub_schema_ptr = append_pointer(append_pointer(schema_pointer, "patternProperties"), pat)
+                        let compiled = try { compile_regex(pat)? } catch {
+                            regex.Refused { why, .. } => fail SchemaError {
+                                path: sub_schema_ptr,
+                                message: "invalid patternProperties regex: ${why}",
+                            },
+                        }
+                        let sub_res_ptr = append_pointer(append_pointer(node_res_pointer, "patternProperties"), pat)
+                        let sub_node = compile_node(
+                            mut c,
+                            sub_val.to_owned(),
+                            node_base_uri,
+                            sub_res_ptr,
+                            sub_schema_ptr,
+                            false,
+                            depth + 1u64,
+                        )?
+                        entries.push(PatternProp { regex: move compiled, node: sub_node })
+                    }
+                    obj.pattern_properties = move entries
+                } else {
+                    fail SchemaError { path: append_pointer(schema_pointer, "patternProperties"), message: "patternProperties must be an object" }
+                }
+            }
+            if m.get_view("additionalProperties") is .Some(v) {
+                obj.additional_properties = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "additionalProperties"),
+                    append_pointer(schema_pointer, "additionalProperties"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+            if m.get_view("propertyNames") is .Some(v) {
+                obj.property_names = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "propertyNames"),
+                    append_pointer(schema_pointer, "propertyNames"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+
+            if m.get_view("allOf") is .Some(v) {
+                obj.all_of = compile_schema_array(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "allOf"),
+                    append_pointer(schema_pointer, "allOf"),
+                    depth + 1u64,
+                )?
+            }
+            if m.get_view("anyOf") is .Some(v) {
+                obj.any_of = compile_schema_array(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "anyOf"),
+                    append_pointer(schema_pointer, "anyOf"),
+                    depth + 1u64,
+                )?
+            }
+            if m.get_view("oneOf") is .Some(v) {
+                obj.one_of = compile_schema_array(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "oneOf"),
+                    append_pointer(schema_pointer, "oneOf"),
+                    depth + 1u64,
+                )?
+            }
+            if m.get_view("not") is .Some(v) {
+                obj.not_schema = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "not"),
+                    append_pointer(schema_pointer, "not"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+            if m.get_view("if") is .Some(v) {
+                obj.if_schema = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "if"),
+                    append_pointer(schema_pointer, "if"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+            if m.get_view("then") is .Some(v) {
+                obj.then_schema = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "then"),
+                    append_pointer(schema_pointer, "then"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+            if m.get_view("else") is .Some(v) {
+                obj.else_schema = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "else"),
+                    append_pointer(schema_pointer, "else"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+
+            if m.get_view("unevaluatedItems") is .Some(v) {
+                obj.unevaluated_items = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "unevaluatedItems"),
+                    append_pointer(schema_pointer, "unevaluatedItems"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+            if m.get_view("unevaluatedProperties") is .Some(v) {
+                obj.unevaluated_properties = .Some(compile_node(
+                    mut c,
+                    v.to_owned(),
+                    node_base_uri,
+                    append_pointer(node_res_pointer, "unevaluatedProperties"),
+                    append_pointer(schema_pointer, "unevaluatedProperties"),
+                    false,
+                    depth + 1u64,
+                )?)
+            }
+
+            try {
+                let _ = std.Vec.replace(mut c.nodes, idx, CompiledNode.Obj { obj: move obj })?
+            } catch {
+                std.NotFound { .. } => fail SchemaError { path: schema_pointer.clone(), message: "internal schema compiler index error" },
+            }
+            idx
+        },
+        .Null | .Number { .. } | .Str { .. } | .List { .. } => {
+            fail SchemaError { path: schema_pointer.clone(), message: "schema must be a boolean or object" }
+        },
+    }
+}
+
+priv fn compile_schema_array(
+    mut c: Compiler,
+    val: std.json.Value,
+    base_uri: str,
+    res_pointer: str,
+    schema_pointer: str,
+    depth: u64,
+) -> Vec<u64> fails { SchemaError } {
+    if val is .List { items } {
+        let out: Vec<u64> = Vec.with_capacity(items.len())
+        for i in 0..items.len() {
+            let item_res_ptr = append_index_pointer(res_pointer, i)
+            let item_schema_ptr = append_index_pointer(schema_pointer, i)
+            let sub = compile_node(
+                mut c,
+                items.get(i).clone(),
+                base_uri,
+                item_res_ptr,
+                item_schema_ptr,
+                false,
+                depth,
+            )?
+            out.push(sub)
+        }
+        out
+    } else {
+        fail SchemaError { path: schema_pointer.clone(), message: "keyword value must be an array of schemas" }
+    }
+}
+
+priv fn compile_schema_map(
+    mut c: Compiler,
+    val: std.json.Value,
+    base_uri: str,
+    res_pointer: str,
+    schema_pointer: str,
+    depth: u64,
+) -> Vec<PropEntry> fails { SchemaError } {
+    if val is .Object { .. } {
+        let m = obj_to_map(val)
+        let out: Vec<PropEntry> = Vec.with_capacity(m.len())
+        for key in sorted_obj_keys(m) {
+            let .Some(sub_val) = m.get_view(key) else { continue }
+            let sub_res_ptr = append_pointer(res_pointer, key)
+            let sub_schema_ptr = append_pointer(schema_pointer, key)
+            let sub = compile_node(
+                mut c,
+                sub_val.to_owned(),
+                base_uri,
+                sub_res_ptr,
+                sub_schema_ptr,
+                false,
+                depth,
+            )?
+            out.push(PropEntry { name: key.clone(), node: sub })
+        }
+        out
+    } else {
+        fail SchemaError { path: schema_pointer.clone(), message: "keyword value must be an object of schemas" }
+    }
+}
+
+priv fn resolve_pending_refs(mut c: Compiler) fails { SchemaError } {
+    let i: u64 = 0
+    while i < c.pending_refs.len() {
+        let .Some(pref_view) = c.pending_refs.get_view(i) else { break }
+        let pref = pref_view.to_owned()
+        let (target_base, target_frag) = resolve_ref_uri(pref.base_uri, pref.ref_str)
+
+        let target_node: u64 = 0
+        let dyn_anchor: Option<str> = .None
+
+        if target_frag.len() == 0 {
+            let .Some(node_id) = c.resources.get_view(target_base) else {
+                fail SchemaError {
+                    path: pref.schema_pointer,
+                    message: "unresolved reference: ${pref.ref_str}",
+                }
+            }
+            target_node = node_id.to_owned()
+        } else if target_frag.byte(0) == 47u8 {
+            let .Some(decoded_ptr) = percent_decode(target_frag) else {
+                fail SchemaError {
+                    path: pref.schema_pointer,
+                    message: "invalid percent-encoding in reference: ${pref.ref_str}",
+                }
+            }
+            let ptr_key = "${target_base}#${decoded_ptr}"
+            if c.pointer_nodes.get_view(ptr_key) is .Some(existing) {
+                target_node = existing.to_owned()
+            } else {
+                let .Some(raw_res) = c.raw_resources.get_view(target_base) else {
+                    fail SchemaError {
+                        path: pref.schema_pointer,
+                        message: "unresolved reference resource: ${pref.ref_str}",
+                    }
+                }
+                let .Some(sub_val) = resolve_json_pointer(raw_res.to_owned(), decoded_ptr) else {
+                    fail SchemaError {
+                        path: pref.schema_pointer,
+                        message: "unresolved JSON pointer: ${pref.ref_str}",
+                    }
+                }
+                target_node = compile_node(
+                    mut c,
+                    sub_val,
+                    target_base,
+                    decoded_ptr,
+                    decoded_ptr,
+                    false,
+                    0u64,
+                )?
+                c.pointer_nodes.insert(move ptr_key, target_node)
+            }
+        } else {
+            let anchor_key = "${target_base}#${target_frag}"
+            if pref.is_dynamic {
+                if c.dynamic_anchors.get_view(anchor_key) is .Some(dn) {
+                    target_node = dn.to_owned()
+                    dyn_anchor = .Some(target_frag.clone())
+                } else if c.anchors.get_view(anchor_key) is .Some(an) {
+                    target_node = an.to_owned()
+                } else {
+                    fail SchemaError {
+                        path: pref.schema_pointer,
+                        message: "unresolved dynamic reference: ${pref.ref_str}",
+                    }
+                }
+            } else {
+                let .Some(an) = c.anchors.get_view(anchor_key) else {
+                    fail SchemaError {
+                        path: pref.schema_pointer,
+                        message: "unresolved anchor reference: ${pref.ref_str}",
+                    }
+                }
+                target_node = an.to_owned()
+            }
+        }
+
+        let existing = try {
+            std.Vec.replace(
+                mut c.nodes,
+                pref.node_idx,
+                CompiledNode.Bool { value: true, base_uri: "", schema_pointer: "" },
+            )?
+        } catch {
+            std.NotFound { .. } => fail SchemaError {
+                path: pref.schema_pointer,
+                message: "internal schema compiler node index error",
+            },
+        }
+        match move existing {
+            .Obj { obj } => {
+                let updated = move obj
+                if pref.is_dynamic {
+                    updated.dynamic_ref_target = .Some(DynamicRefTarget {
+                        fallback_node: target_node,
+                        dynamic_anchor: move dyn_anchor,
+                    })
+                } else {
+                    updated.ref_target = .Some(target_node)
+                }
+                try {
+                    let _ = std.Vec.replace(mut c.nodes, pref.node_idx, CompiledNode.Obj { obj: move updated })?
+                } catch {
+                    std.NotFound { .. } => fail SchemaError {
+                        path: pref.schema_pointer,
+                        message: "internal schema compiler node index error",
+                    },
+                }
+            },
+            .Bool { value, base_uri, schema_pointer } => {
+                try {
+                    let _ = std.Vec.replace(
+                        mut c.nodes,
+                        pref.node_idx,
+                        CompiledNode.Bool { value, base_uri, schema_pointer },
+                    )?
+                } catch {
+                    std.NotFound { .. } => fail SchemaError {
+                        path: pref.schema_pointer,
+                        message: "internal schema compiler node index error",
+                    },
+                }
+            },
+        }
+        i = i + 1
+    }
+}
+
+priv fn parse_type_bit(name: str, path: str) -> u8 fails { SchemaError } {
+    if name == "null" { return TYPE_NULL }
+    if name == "boolean" { return TYPE_BOOL }
+    if name == "object" { return TYPE_OBJECT }
+    if name == "array" { return TYPE_ARRAY }
+    if name == "number" { return TYPE_NUMBER }
+    if name == "string" { return TYPE_STRING }
+    if name == "integer" { return TYPE_INTEGER }
+    fail SchemaError { path: path.clone(), message: "unknown JSON Schema type: ${name}" }
+}
+
+priv fn parse_type_mask(val: std.json.Value, path: str) -> u8 fails { SchemaError } {
+    match val {
+        .Str { value } => parse_type_bit(value, path)?,
+        .List { items } => {
+            if items.len() == 0 {
+                fail SchemaError { path: path.clone(), message: "type array must not be empty" }
+            }
+            let mask: u8 = 0u8
+            for i in 0..items.len() {
+                let item = items.get(i)
+                if item is .Str { value } {
+                    let bit = parse_type_bit(value, path)?
+                    if (mask & bit) != 0u8 {
+                        fail SchemaError { path: path.clone(), message: "duplicate type in type array: ${value}" }
+                    }
+                    mask = mask | bit
+                } else {
+                    fail SchemaError { path: path.clone(), message: "type array items must be strings" }
+                }
+            }
+            mask
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Object { .. } => {
+            fail SchemaError { path: path.clone(), message: "type must be a string or array of strings" }
+        },
+    }
+}
+
+priv fn require_finite_number(val: std.json.Value, path: str) -> DecNum fails { SchemaError } {
+    if val is .Number { value } {
+        if parse_decimal(value.text) is .Some(d) {
+            return d
+        }
+    }
+    fail SchemaError { path: path.clone(), message: "keyword value must be a finite number" }
+}
+
+priv fn require_nonneg_int(val: std.json.Value, path: str) -> CountBound fails { SchemaError } {
+    if val is .Number { value } {
+        if parse_decimal(value.text) is .Some(d) {
+            if dec_to_nonneg_count(d) is .Some(bound) {
+                return bound
+            }
+        }
+    }
+    fail SchemaError { path: path.clone(), message: "keyword value must be a non-negative integer" }
+}
+
+priv fn require_string_array(val: std.json.Value, path: str) -> Vec<str> fails { SchemaError } {
+    if val is .List { items } {
+        let out: Vec<str> = Vec.with_capacity(items.len())
+        for i in 0..items.len() {
+            let item = items.get(i)
+            if item is .Str { value } {
+                out.push(value.clone())
+            } else {
+                fail SchemaError { path: path.clone(), message: "keyword array items must be strings" }
+            }
+        }
+        out
+    } else {
+        fail SchemaError { path: path.clone(), message: "keyword value must be an array of strings" }
+    }
+}

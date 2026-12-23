@@ -114,6 +114,33 @@ runs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang
         fi
 
+    - name: Restore Blood package cache
+      id: blood-pkgs-cache
+      if: contains(format(' {0} ', inputs.tools), ' blood ')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/blood/pkgs
+        key: blood-pkgs-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock') }}
+        restore-keys: blood-pkgs-v1-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Fetch locked Blood dependencies
+      if: contains(format(' {0} ', inputs.tools), ' blood ')
+      shell: bash
+      run: |
+        if test -f package.lock; then
+          blood pkg fetch
+        fi
+
+    - name: Save Blood package cache
+      if: >-
+        contains(format(' {0} ', inputs.tools), ' blood ') &&
+        steps.blood-pkgs-cache.outputs.cache-hit != 'true' &&
+        (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/blood/pkgs
+        key: ${{ steps.blood-pkgs-cache.outputs.cache-primary-key }}
+
     - name: Add wasm32 target
       if: inputs.wasm == 'true' && steps.rustup-cache.outputs.cache-hit != 'true'
       shell: bash

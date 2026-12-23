@@ -115,6 +115,22 @@ packages {
     }
   }
 
+  ["jsonschema-blood"] {
+    displayName = "acidcat.jsonschema (Blood)"
+    paths { "packages/jsonschema-blood/**" }
+    tag = "packages/jsonschema-blood/v{version}"
+    changelog = "packages/jsonschema-blood/CHANGELOG.md"
+    version {
+      bump = "release"
+      files {
+        new PatternVersionFile {
+          path = "packages/jsonschema-blood/package.blood"
+          pattern = #"version:\s*"(?<version>[^"]+)""#
+        }
+      }
+    }
+  }
+
   ["tooling"] = module.toolingPackage(new Listing {
     ".agents/**"
     ".claude/**"
@@ -142,6 +158,7 @@ packages {
     ".prototools"
     "LICENSE"
     "kazix.pkl"
+    "package.lock"
     "workspace.blood"
   })
 }

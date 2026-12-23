@@ -1,0 +1,948 @@
+namespace acidcat.jsonschema
+
+priv const MAX_VALIDATE_DEPTH: u64 = 256u64
+
+priv struct EvalAnnotations {
+    all_items_from: Option<u64>,
+    evaluated_items: Set<u64>,
+    all_props: bool,
+    evaluated_props: Set<str>,
+}
+
+priv struct EvalOutcome {
+    valid: bool,
+    ann: EvalAnnotations,
+}
+
+priv struct ActiveFrame {
+    node_idx: u64,
+    instance_path: str,
+}
+
+priv struct EvalContext {
+    dynamic_scope: Vec<str>,
+    active: Vec<ActiveFrame>,
+}
+
+priv fn empty_annotations() -> EvalAnnotations {
+    EvalAnnotations {
+        all_items_from: .None,
+        evaluated_items: Set.new(),
+        all_props: false,
+        evaluated_props: Set.new(),
+    }
+}
+
+priv fn merge_annotations(mut dst: EvalAnnotations, src: EvalAnnotations) {
+    match (dst.all_items_from, src.all_items_from) {
+        (.Some(a), .Some(b)) => { dst.all_items_from = .Some(std.num.min<u64>(a, b)) },
+        (.None, .Some(b)) => { dst.all_items_from = .Some(b) },
+        _ => {},
+    }
+    src.evaluated_items.for_each { idx =>
+        let _ = dst.evaluated_items.insert(idx)
+    }
+    if src.all_props {
+        dst.all_props = true
+    }
+    src.evaluated_props.for_each { key =>
+        let _ = dst.evaluated_props.insert(key.clone())
+    }
+}
+
+priv fn item_is_evaluated(ann: EvalAnnotations, index: u64) -> bool {
+    if ann.all_items_from is .Some(start) {
+        if index >= start { return true }
+    }
+    ann.evaluated_items.contains(index)
+}
+
+priv fn prop_is_evaluated(ann: EvalAnnotations, key: str) -> bool {
+    ann.all_props || ann.evaluated_props.contains(key)
+}
+
+priv fn validate_schema(s: Schema, instance: std.json.Value) -> ValidationResult {
+    let ctx = EvalContext {
+        dynamic_scope: [],
+        active: [],
+    }
+    let errors: Vec<ValidationError> = []
+    let outcome = eval_node(s, s.root, instance, "", mut ctx, mut errors, true, 0u64)
+    ValidationResult { valid: outcome.valid, errors: move errors }
+}
+
+priv fn is_active_frame(active: Vec<ActiveFrame>, node_idx: u64, instance_path: str) -> bool {
+    for i in 0..active.len() {
+        let .Some(f) = active.get_view(i) else { continue }
+        if f.node_idx == node_idx && f.instance_path == instance_path {
+            return true
+        }
+    }
+    false
+}
+
+priv fn matches_type_mask(v: std.json.Value, mask: u8) -> bool {
+    match v {
+        .Null => (mask & TYPE_NULL) != 0u8,
+        .Bool { .. } => (mask & TYPE_BOOL) != 0u8,
+        .Object { .. } => (mask & TYPE_OBJECT) != 0u8,
+        .List { .. } => (mask & TYPE_ARRAY) != 0u8,
+        .Str { .. } => (mask & TYPE_STRING) != 0u8,
+        .Number { value } => {
+            if (mask & TYPE_NUMBER) != 0u8 { return parse_decimal(value.text) is .Some(_) }
+            if (mask & TYPE_INTEGER) != 0u8 { return is_json_integer(v) }
+            false
+        },
+    }
+}
+
+priv fn count_lt_bound(len: u64, bound: CountBound) -> bool {
+    match bound {
+        .Exact { n } => len < n,
+        .ExceedsU64 => true,
+    }
+}
+
+priv fn count_gt_bound(len: u64, bound: CountBound) -> bool {
+    match bound {
+        .Exact { n } => len > n,
+        .ExceedsU64 => false,
+    }
+}
+
+priv fn check_unique_items(items: buf<std.json.Value>) -> bool {
+    let n = items.len()
+    if n <= 1u64 { return true }
+    if n <= 16u64 {
+        for i in 0..n {
+            for j in (i + 1u64)..n {
+                if json_equal(items.get(i), items.get(j)) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    let seen: Set<str> = Set.new()
+    for i in 0..n {
+        if value_fingerprint(items.get(i), 0u64) is .Some(fp) {
+            if !seen.insert(move fp) {
+                return false
+            }
+        } else {
+            for j in 0..i {
+                if json_equal(items.get(j), items.get(i)) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn push_err(mut errors: Vec<ValidationError>, collect: bool, move err: ValidationError) {
+    if collect {
+        errors.push(move err)
+    }
+}
+
+priv fn resolve_dynamic_node(s: Schema, ctx: EvalContext, target: DynamicRefTarget) -> u64 {
+    if target.dynamic_anchor is .Some(anchor) {
+        for i in 0..ctx.dynamic_scope.len() {
+            let .Some(scope_base) = ctx.dynamic_scope.get_view(i) else { continue }
+            let key = "${scope_base}#${anchor}"
+            if s.dynamic_anchors.get_view(key) is .Some(found) {
+                return found.to_owned()
+            }
+        }
+    }
+    target.fallback_node
+}
+
+priv fn eval_node(
+    s: Schema,
+    node_idx: u64,
+    instance: std.json.Value,
+    instance_path: str,
+    mut ctx: EvalContext,
+    mut errors: Vec<ValidationError>,
+    collect: bool,
+    depth: u64,
+) -> EvalOutcome {
+    if depth > MAX_VALIDATE_DEPTH {
+        push_err(mut errors, collect, move ValidationError {
+            instance_path: instance_path.clone(),
+            schema_path: "",
+            keyword: "$$ref",
+            message: "maximum validation depth exceeded",
+        })
+        return EvalOutcome { valid: false, ann: empty_annotations() }
+    }
+    if node_idx >= s.nodes.len() {
+        push_err(mut errors, collect, move ValidationError {
+            instance_path: instance_path.clone(),
+            schema_path: "",
+            keyword: "$$ref",
+            message: "invalid schema node",
+        })
+        return EvalOutcome { valid: false, ann: empty_annotations() }
+    }
+    if is_active_frame(ctx.active, node_idx, instance_path) {
+        push_err(mut errors, collect, move ValidationError {
+            instance_path: instance_path.clone(),
+            schema_path: "",
+            keyword: "$$ref",
+            message: "cyclic schema reference detected",
+        })
+        return EvalOutcome { valid: false, ann: empty_annotations() }
+    }
+
+    let .Some(node) = s.nodes.get_view(node_idx) else {
+        push_err(mut errors, collect, move ValidationError {
+            instance_path: instance_path.clone(),
+            schema_path: "",
+            keyword: "$$ref",
+            message: "invalid schema node",
+        })
+        return EvalOutcome { valid: false, ann: empty_annotations() }
+    }
+    match node {
+        .Bool { value, schema_pointer, .. } => {
+            if value {
+                EvalOutcome { valid: true, ann: empty_annotations() }
+            } else {
+                push_err(mut errors, collect, move ValidationError {
+                    instance_path: instance_path.clone(),
+                    schema_path: schema_pointer.clone(),
+                    keyword: "false",
+                    message: "value rejected by false schema",
+                })
+                EvalOutcome { valid: false, ann: empty_annotations() }
+            }
+        },
+        .Obj { obj } => {
+            let pushed_scope = if ctx.dynamic_scope.len() == 0 {
+                true
+            } else {
+                match ctx.dynamic_scope.get_view(ctx.dynamic_scope.len() - 1) {
+                    .Some(top) => top != obj.base_uri,
+                    .None => true,
+                }
+            }
+            if pushed_scope {
+                ctx.dynamic_scope.push(obj.base_uri.clone())
+            }
+            ctx.active.push(ActiveFrame { node_idx, instance_path: instance_path.clone() })
+
+            let valid = true
+            let ann = empty_annotations()
+            let sp = obj.schema_pointer.clone()
+
+            if obj.ref_target is .Some(target_idx) {
+                let sub = eval_node(s, target_idx, instance, instance_path, mut ctx, mut errors, collect, depth + 1u64)
+                if sub.valid {
+                    merge_annotations(mut ann, sub.ann)
+                } else {
+                    valid = false
+                }
+            }
+            if obj.dynamic_ref_target is .Some(dtarget) {
+                let target_idx = resolve_dynamic_node(s, ctx, dtarget)
+                let sub = eval_node(s, target_idx, instance, instance_path, mut ctx, mut errors, collect, depth + 1u64)
+                if sub.valid {
+                    merge_annotations(mut ann, sub.ann)
+                } else {
+                    valid = false
+                }
+            }
+
+            if obj.type_mask != 0u8 {
+                if !matches_type_mask(instance, obj.type_mask) {
+                    valid = false
+                    push_err(mut errors, collect, move ValidationError {
+                        instance_path: instance_path.clone(),
+                        schema_path: append_pointer(sp, "type"),
+                        keyword: "type",
+                        message: "value does not match expected type",
+                    })
+                }
+            }
+            if obj.has_enum {
+                let matched = for i in 0..obj.enum_values.len() {
+                    let .Some(ev) = obj.enum_values.get_view(i) else { continue }
+                    if json_equal(instance, ev.to_owned()) {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if !matched {
+                    valid = false
+                    push_err(mut errors, collect, move ValidationError {
+                        instance_path: instance_path.clone(),
+                        schema_path: append_pointer(sp, "enum"),
+                        keyword: "enum",
+                        message: "value is not one of the allowed enum values",
+                    })
+                }
+            }
+            if obj.const_value is .Some(expected) {
+                if !json_equal(instance, expected) {
+                    valid = false
+                    push_err(mut errors, collect, move ValidationError {
+                        instance_path: instance_path.clone(),
+                        schema_path: append_pointer(sp, "const"),
+                        keyword: "const",
+                        message: "value does not match const",
+                    })
+                }
+            }
+
+            if instance is .Number { value: num } {
+                if parse_decimal(num.text) is .Some(d) {
+                    if obj.multiple_of is .Some(div) {
+                        if !dec_is_multiple_of(d, div) {
+                            valid = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "multipleOf"),
+                                keyword: "multipleOf",
+                                message: "number is not a multiple of divisor",
+                            })
+                        }
+                    }
+                    if obj.maximum is .Some(max_d) {
+                        if dec_cmp(d, max_d) > 0 {
+                            valid = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "maximum"),
+                                keyword: "maximum",
+                                message: "number exceeds maximum",
+                            })
+                        }
+                    }
+                    if obj.exclusive_maximum is .Some(emax_d) {
+                        if dec_cmp(d, emax_d) >= 0 {
+                            valid = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "exclusiveMaximum"),
+                                keyword: "exclusiveMaximum",
+                                message: "number is not strictly less than exclusiveMaximum",
+                            })
+                        }
+                    }
+                    if obj.minimum is .Some(min_d) {
+                        if dec_cmp(d, min_d) < 0 {
+                            valid = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "minimum"),
+                                keyword: "minimum",
+                                message: "number is less than minimum",
+                            })
+                        }
+                    }
+                    if obj.exclusive_minimum is .Some(emin_d) {
+                        if dec_cmp(d, emin_d) <= 0 {
+                            valid = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "exclusiveMinimum"),
+                                keyword: "exclusiveMinimum",
+                                message: "number is not strictly greater than exclusiveMinimum",
+                            })
+                        }
+                    }
+                } else {
+                    if obj.multiple_of is .Some(_) || obj.maximum is .Some(_) || obj.exclusive_maximum is .Some(_) || obj.minimum is .Some(_) || obj.exclusive_minimum is .Some(_) {
+                        valid = false
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: sp.clone(),
+                            keyword: "number",
+                            message: "number is not finite",
+                        })
+                    }
+                }
+            }
+
+            if instance is .Str { value: text } {
+                if obj.min_length is .Some(_) || obj.max_length is .Some(_) {
+                    let chars = std.text.char_count(text)
+                    if obj.min_length is .Some(b) {
+                        if count_lt_bound(chars, b) {
+                            valid = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "minLength"),
+                                keyword: "minLength",
+                                message: "string is shorter than minLength",
+                            })
+                        }
+                    }
+                    if obj.max_length is .Some(b) {
+                        if count_gt_bound(chars, b) {
+                            valid = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "maxLength"),
+                                keyword: "maxLength",
+                                message: "string exceeds maxLength",
+                            })
+                        }
+                    }
+                }
+                if obj.pattern_regex is .Some(pat_re) {
+                    if !regex_matches(pat_re, text) {
+                        valid = false
+                        let msg = match obj.pattern_str {
+                            .Some(p) => "string does not match pattern ${p}",
+                            .None => "string does not match pattern",
+                        }
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, "pattern"),
+                            keyword: "pattern",
+                            message: msg,
+                        })
+                    }
+                }
+            }
+
+            if instance is .List { items: arr } {
+                let arr_len = arr.len()
+                if obj.min_items is .Some(b) {
+                    if count_lt_bound(arr_len, b) {
+                        valid = false
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, "minItems"),
+                            keyword: "minItems",
+                            message: "array has fewer items than minItems",
+                        })
+                    }
+                }
+                if obj.max_items is .Some(b) {
+                    if count_gt_bound(arr_len, b) {
+                        valid = false
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, "maxItems"),
+                            keyword: "maxItems",
+                            message: "array has more items than maxItems",
+                        })
+                    }
+                }
+                if obj.unique_items {
+                    if !check_unique_items(arr) {
+                        valid = false
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, "uniqueItems"),
+                            keyword: "uniqueItems",
+                            message: "array contains duplicate items",
+                        })
+                    }
+                }
+
+                let prefix_len = obj.prefix_items.len()
+                if prefix_len > 0u64 {
+                    let limit = std.num.min<u64>(prefix_len, arr_len)
+                    let prefix_ok = true
+                    for i in 0..limit {
+                        let sub_node = obj.prefix_items[i]
+                        let sub_res = eval_node(
+                            s,
+                            sub_node,
+                            arr.get(i),
+                            append_index_pointer(instance_path, i),
+                            mut ctx,
+                            mut errors,
+                            collect,
+                            depth + 1u64,
+                        )
+                        if !sub_res.valid {
+                            prefix_ok = false
+                        }
+                    }
+                    if prefix_ok {
+                        for i in 0..limit {
+                            let _ = ann.evaluated_items.insert(i)
+                        }
+                    } else {
+                        valid = false
+                    }
+                }
+
+                if obj.items is .Some(items_node) {
+                    let items_ok = true
+                    if prefix_len < arr_len {
+                        for i in prefix_len..arr_len {
+                            let sub_res = eval_node(
+                                s,
+                                items_node,
+                                arr.get(i),
+                                append_index_pointer(instance_path, i),
+                                mut ctx,
+                                mut errors,
+                                collect,
+                                depth + 1u64,
+                            )
+                            if !sub_res.valid {
+                                items_ok = false
+                            }
+                        }
+                    }
+                    if items_ok {
+                        ann.all_items_from = match ann.all_items_from {
+                            .Some(existing) => .Some(std.num.min<u64>(existing, prefix_len)),
+                            .None => .Some(prefix_len),
+                        }
+                    } else {
+                        valid = false
+                    }
+                }
+
+                if obj.contains is .Some(contains_node) {
+                    let matched_indices: Vec<u64> = []
+                    let probe_errs: Vec<ValidationError> = []
+                    for i in 0..arr_len {
+                        let sub_res = eval_node(
+                            s,
+                            contains_node,
+                            arr.get(i),
+                            append_index_pointer(instance_path, i),
+                            mut ctx,
+                            mut probe_errs,
+                            false,
+                            depth + 1u64,
+                        )
+                        if sub_res.valid {
+                            matched_indices.push(i)
+                        }
+                    }
+                    let count = matched_indices.len()
+                    let min_bound = match obj.min_contains {
+                        .Some(b) => b,
+                        .None => CountBound.Exact { n: 1u64 },
+                    }
+                    let contains_ok = true
+                    if count_lt_bound(count, min_bound) {
+                        contains_ok = false
+                        let kw = if obj.min_contains is .Some(_) { "minContains" } else { "contains" }
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, kw),
+                            keyword: kw.clone(),
+                            message: "array does not contain enough matching items",
+                        })
+                    }
+                    if obj.max_contains is .Some(max_b) {
+                        if count_gt_bound(count, max_b) {
+                            contains_ok = false
+                            push_err(mut errors, collect, move ValidationError {
+                                instance_path: instance_path.clone(),
+                                schema_path: append_pointer(sp, "maxContains"),
+                                keyword: "maxContains",
+                                message: "array contains too many matching items",
+                            })
+                        }
+                    }
+                    if contains_ok {
+                        for idx in matched_indices {
+                            let _ = ann.evaluated_items.insert(idx)
+                        }
+                    } else {
+                        valid = false
+                    }
+                }
+            }
+
+            if instance is .Object { .. } {
+                let inst_map = obj_to_map(instance)
+                let inst_keys = sorted_obj_keys(inst_map)
+                let prop_count = inst_map.len()
+
+                if obj.min_properties is .Some(b) {
+                    if count_lt_bound(prop_count, b) {
+                        valid = false
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, "minProperties"),
+                            keyword: "minProperties",
+                            message: "object has fewer properties than minProperties",
+                        })
+                    }
+                }
+                if obj.max_properties is .Some(b) {
+                    if count_gt_bound(prop_count, b) {
+                        valid = false
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, "maxProperties"),
+                            keyword: "maxProperties",
+                            message: "object has more properties than maxProperties",
+                        })
+                    }
+                }
+                for req_key in obj.required {
+                    if !inst_map.contains(req_key) {
+                        valid = false
+                        push_err(mut errors, collect, move ValidationError {
+                            instance_path: instance_path.clone(),
+                            schema_path: append_pointer(sp, "required"),
+                            keyword: "required",
+                            message: "missing required property: ${req_key}",
+                        })
+                    }
+                }
+                for dr in obj.dependent_required {
+                    if inst_map.contains(dr.name) {
+                        for req_key in dr.required {
+                            if !inst_map.contains(req_key) {
+                                valid = false
+                                push_err(mut errors, collect, move ValidationError {
+                                    instance_path: instance_path.clone(),
+                                    schema_path: append_pointer(append_pointer(sp, "dependentRequired"), dr.name),
+                                    keyword: "dependentRequired",
+                                    message: "property ${dr.name} requires property ${req_key}",
+                                })
+                            }
+                        }
+                    }
+                }
+                if obj.property_names is .Some(pn_node) {
+                    for key in inst_keys {
+                        let key_val = std.json.Value.Str { value: key.clone() }
+                        let sub_res = eval_node(
+                            s,
+                            pn_node,
+                            key_val,
+                            append_pointer(instance_path, key),
+                            mut ctx,
+                            mut errors,
+                            collect,
+                            depth + 1u64,
+                        )
+                        if !sub_res.valid {
+                            valid = false
+                        }
+                    }
+                }
+
+                let local_props: Set<str> = Set.new()
+
+                if obj.properties.len() > 0u64 {
+                    let props_ok = true
+                    let matched_props: Vec<str> = []
+                    for i in 0..obj.properties.len() {
+                        let .Some(entry) = obj.properties.get_view(i) else { continue }
+                        if inst_map.get_view(entry.name) is .Some(prop_val) {
+                            let _ = local_props.insert(entry.name.clone())
+                            let sub_res = eval_node(
+                                s,
+                                entry.node,
+                                prop_val.to_owned(),
+                                append_pointer(instance_path, entry.name),
+                                mut ctx,
+                                mut errors,
+                                collect,
+                                depth + 1u64,
+                            )
+                            if sub_res.valid {
+                                matched_props.push(entry.name.clone())
+                            } else {
+                                props_ok = false
+                            }
+                        }
+                    }
+                    if props_ok {
+                        for k in matched_props {
+                            let _ = ann.evaluated_props.insert(k.clone())
+                        }
+                    } else {
+                        valid = false
+                    }
+                }
+
+                if obj.pattern_properties.len() > 0u64 {
+                    let pat_ok = true
+                    let matched_pat_props: Vec<str> = []
+                    for key in inst_keys {
+                        let .Some(prop_val_view) = inst_map.get_view(key) else { continue }
+                        let prop_val = prop_val_view.to_owned()
+                        let matched_any = false
+                        let key_ok = true
+                        for i in 0..obj.pattern_properties.len() {
+                            let .Some(pp) = obj.pattern_properties.get_view(i) else { continue }
+                            if regex_matches(pp.regex, key) {
+                                matched_any = true
+                                let _ = local_props.insert(key.clone())
+                                let sub_res = eval_node(
+                                    s,
+                                    pp.node,
+                                    prop_val,
+                                    append_pointer(instance_path, key),
+                                    mut ctx,
+                                    mut errors,
+                                    collect,
+                                    depth + 1u64,
+                                )
+                                if !sub_res.valid {
+                                    key_ok = false
+                                }
+                            }
+                        }
+                        if matched_any {
+                            if key_ok {
+                                matched_pat_props.push(key.clone())
+                            } else {
+                                pat_ok = false
+                            }
+                        }
+                    }
+                    if pat_ok {
+                        for k in matched_pat_props {
+                            let _ = ann.evaluated_props.insert(k.clone())
+                        }
+                    } else {
+                        valid = false
+                    }
+                }
+
+                if obj.additional_properties is .Some(ap_node) {
+                    let ap_ok = true
+                    let matched_ap: Vec<str> = []
+                    for key in inst_keys {
+                        if !local_props.contains(key) {
+                            let .Some(prop_val) = inst_map.get_view(key) else { continue }
+                            let sub_res = eval_node(
+                                s,
+                                ap_node,
+                                prop_val.to_owned(),
+                                append_pointer(instance_path, key),
+                                mut ctx,
+                                mut errors,
+                                collect,
+                                depth + 1u64,
+                            )
+                            if sub_res.valid {
+                                matched_ap.push(key.clone())
+                            } else {
+                                ap_ok = false
+                            }
+                        }
+                    }
+                    if ap_ok {
+                        for k in matched_ap {
+                            let _ = ann.evaluated_props.insert(k.clone())
+                        }
+                    } else {
+                        valid = false
+                    }
+                }
+
+                for i in 0..obj.dependent_schemas.len() {
+                    let .Some(ds) = obj.dependent_schemas.get_view(i) else { continue }
+                    if inst_map.contains(ds.name) {
+                        let sub_res = eval_node(
+                            s,
+                            ds.node,
+                            instance,
+                            instance_path,
+                            mut ctx,
+                            mut errors,
+                            collect,
+                            depth + 1u64,
+                        )
+                        if sub_res.valid {
+                            merge_annotations(mut ann, sub_res.ann)
+                        } else {
+                            valid = false
+                        }
+                    }
+                }
+            }
+
+            for i in 0..obj.all_of.len() {
+                let sub_node = obj.all_of[i]
+                let sub_res = eval_node(s, sub_node, instance, instance_path, mut ctx, mut errors, collect, depth + 1u64)
+                if sub_res.valid {
+                    merge_annotations(mut ann, sub_res.ann)
+                } else {
+                    valid = false
+                }
+            }
+
+            if obj.any_of.len() > 0u64 {
+                let any_passed = false
+                let any_ann = empty_annotations()
+                let probe_errs: Vec<ValidationError> = []
+                for i in 0..obj.any_of.len() {
+                    let sub_node = obj.any_of[i]
+                    let sub_res = eval_node(s, sub_node, instance, instance_path, mut ctx, mut probe_errs, false, depth + 1u64)
+                    if sub_res.valid {
+                        any_passed = true
+                        merge_annotations(mut any_ann, sub_res.ann)
+                    }
+                }
+                if any_passed {
+                    merge_annotations(mut ann, any_ann)
+                } else {
+                    valid = false
+                    push_err(mut errors, collect, move ValidationError {
+                        instance_path: instance_path.clone(),
+                        schema_path: append_pointer(sp, "anyOf"),
+                        keyword: "anyOf",
+                        message: "value did not match any schema in anyOf",
+                    })
+                }
+            }
+
+            if obj.one_of.len() > 0u64 {
+                let pass_count: u64 = 0
+                let one_ann = empty_annotations()
+                let probe_errs: Vec<ValidationError> = []
+                for i in 0..obj.one_of.len() {
+                    let sub_node = obj.one_of[i]
+                    let sub_res = eval_node(s, sub_node, instance, instance_path, mut ctx, mut probe_errs, false, depth + 1u64)
+                    if sub_res.valid {
+                        pass_count = pass_count + 1u64
+                        if pass_count == 1u64 {
+                            one_ann = move sub_res.ann
+                        }
+                    }
+                }
+                if pass_count == 1u64 {
+                    merge_annotations(mut ann, one_ann)
+                } else {
+                    valid = false
+                    let msg = if pass_count == 0u64 {
+                        "value matched no schema in oneOf"
+                    } else {
+                        "value matched more than one schema in oneOf"
+                    }
+                    push_err(mut errors, collect, move ValidationError {
+                        instance_path: instance_path.clone(),
+                        schema_path: append_pointer(sp, "oneOf"),
+                        keyword: "oneOf",
+                        message: msg,
+                    })
+                }
+            }
+
+            if obj.not_schema is .Some(not_node) {
+                let probe_errs: Vec<ValidationError> = []
+                let sub_res = eval_node(s, not_node, instance, instance_path, mut ctx, mut probe_errs, false, depth + 1u64)
+                if sub_res.valid {
+                    valid = false
+                    push_err(mut errors, collect, move ValidationError {
+                        instance_path: instance_path.clone(),
+                        schema_path: append_pointer(sp, "not"),
+                        keyword: "not",
+                        message: "value must not match schema in not",
+                    })
+                }
+            }
+
+            if obj.if_schema is .Some(if_node) {
+                let probe_errs: Vec<ValidationError> = []
+                let if_res = eval_node(s, if_node, instance, instance_path, mut ctx, mut probe_errs, false, depth + 1u64)
+                if if_res.valid {
+                    merge_annotations(mut ann, if_res.ann)
+                    if obj.then_schema is .Some(then_node) {
+                        let then_res = eval_node(s, then_node, instance, instance_path, mut ctx, mut errors, collect, depth + 1u64)
+                        if then_res.valid {
+                            merge_annotations(mut ann, then_res.ann)
+                        } else {
+                            valid = false
+                        }
+                    }
+                } else {
+                    if obj.else_schema is .Some(else_node) {
+                        let else_res = eval_node(s, else_node, instance, instance_path, mut ctx, mut errors, collect, depth + 1u64)
+                        if else_res.valid {
+                            merge_annotations(mut ann, else_res.ann)
+                        } else {
+                            valid = false
+                        }
+                    }
+                }
+            }
+
+            if obj.unevaluated_items is .Some(ui_node) {
+                if instance is .List { items: arr } {
+                    let ui_ok = true
+                    for i in 0..arr.len() {
+                        if !item_is_evaluated(ann, i) {
+                            let sub_res = eval_node(
+                                s,
+                                ui_node,
+                                arr.get(i),
+                                append_index_pointer(instance_path, i),
+                                mut ctx,
+                                mut errors,
+                                collect,
+                                depth + 1u64,
+                            )
+                            if !sub_res.valid {
+                                ui_ok = false
+                            }
+                        }
+                    }
+                    if ui_ok {
+                        ann.all_items_from = .Some(0u64)
+                    } else {
+                        valid = false
+                    }
+                }
+            }
+
+            if obj.unevaluated_properties is .Some(up_node) {
+                if instance is .Object { .. } {
+                    let inst_map = obj_to_map(instance)
+                    let inst_keys = sorted_obj_keys(inst_map)
+                    let up_ok = true
+                    for key in inst_keys {
+                        if !prop_is_evaluated(ann, key) {
+                            let .Some(prop_val) = inst_map.get_view(key) else { continue }
+                            let sub_res = eval_node(
+                                s,
+                                up_node,
+                                prop_val.to_owned(),
+                                append_pointer(instance_path, key),
+                                mut ctx,
+                                mut errors,
+                                collect,
+                                depth + 1u64,
+                            )
+                            if !sub_res.valid {
+                                up_ok = false
+                            }
+                        }
+                    }
+                    if up_ok {
+                        ann.all_props = true
+                    } else {
+                        valid = false
+                    }
+                }
+            }
+
+            if ctx.active.len() > 0u64 {
+                ctx.active.truncate(ctx.active.len() - 1u64)
+            }
+            if pushed_scope && ctx.dynamic_scope.len() > 0u64 {
+                ctx.dynamic_scope.truncate(ctx.dynamic_scope.len() - 1u64)
+            }
+
+            if valid {
+                EvalOutcome { valid: true, ann: move ann }
+            } else {
+                EvalOutcome { valid: false, ann: empty_annotations() }
+            }
+        },
+    }
+}

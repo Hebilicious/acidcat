@@ -1,0 +1,64 @@
+namespace acidcat.jsonschema
+
+@derive(std.Eq)
+pub struct SchemaError {
+    pub path: str,
+    pub message: str,
+}
+
+pub fn SchemaError.format(e: SchemaError) -> str {
+    if e.path.len() == 0 {
+        e.message.clone()
+    } else {
+        "${e.path}: ${e.message}"
+    }
+}
+
+impl std.Show for SchemaError {
+    fn show(e: SchemaError, mut out: str) {
+        out.push(e.format())
+    }
+}
+
+@derive(std.Eq)
+pub struct ValidationError {
+    pub instance_path: str,
+    pub schema_path: str,
+    pub keyword: str,
+    pub message: str,
+}
+
+pub fn ValidationError.format(e: ValidationError) -> str {
+    let loc = if e.instance_path.len() == 0 { "/" } else { e.instance_path }
+    "${loc} (${e.keyword}): ${e.message}"
+}
+
+impl std.Show for ValidationError {
+    fn show(e: ValidationError, mut out: str) {
+        out.push(e.format())
+    }
+}
+
+@derive(std.Eq)
+pub struct ValidationResult {
+    pub valid: bool,
+    pub errors: Vec<ValidationError>,
+}
+
+pub struct Schema {
+    priv root: u64,
+    priv nodes: Vec<CompiledNode>,
+    priv dynamic_anchors: Map<str, u64>,
+}
+
+pub fn Schema.compile(schema: std.json.Value) -> Schema fails { SchemaError } {
+    compile_schema(schema)?
+}
+
+pub fn Schema.validate(s: Schema, instance: std.json.Value) -> ValidationResult {
+    validate_schema(s, instance)
+}
+
+pub fn Schema.is_valid(s: Schema, instance: std.json.Value) -> bool {
+    validate_schema(s, instance).valid
+}

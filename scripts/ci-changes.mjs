@@ -59,6 +59,7 @@ const RULES = [
   [/^packages\/catalog\/pkl\//u, ["catalog_other", "examples"]],
   [/^packages\/catalog\/python\//u, ["catalog_other", "examples"]],
   [/^packages\/catalog\/blood\//u, ["blood", "examples"]],
+  [/^packages\/jsonschema-blood\//u, ["blood"]],
   [/^packages\/catalog\/rust\//u, ["cli_generate", "core_rust", "rust_packaging", "examples"]],
   [/^packages\/catalog\/go\//u, ["cli_generate", "core_go", "examples", "site", "site_browsers"]],
   [/^packages\/core-rust\//u, ["cli_generate", "core_rust", "rust_packaging", "examples"]],

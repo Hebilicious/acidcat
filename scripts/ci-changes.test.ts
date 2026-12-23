@@ -12,7 +12,7 @@ test("full mode and null file list fail open to every gate", () => {
 });
 
 test("unknown or root config files fail open to every gate", () => {
-  for (const file of [".github/workflows/ci.yml", "moon.yml", "pnpm-lock.yaml", ".prototools", "proto/blood.toml", "workspace.blood", "schemas/catalog.schema.json", "scripts/check-ci-verify.ts", "unknown-top-level.txt"]) {
+  for (const file of [".github/workflows/ci.yml", "moon.yml", "pnpm-lock.yaml", ".prototools", "proto/blood.toml", "workspace.blood", "package.lock", "schemas/catalog.schema.json", "scripts/check-ci-verify.ts", "unknown-top-level.txt"]) {
     assert.deepEqual(decide([file]), allTrue, file);
   }
 });
@@ -46,6 +46,10 @@ test("single-language core changes run only affected jobs", () => {
     ...allFalse,
     blood: true,
     examples: true,
+  });
+  assert.deepEqual(decide(["packages/jsonschema-blood/src/schema.blood"]), {
+    ...allFalse,
+    blood: true,
   });
   assert.deepEqual(decide(["packages/core-rust/src/http.rs"]), {
     ...allFalse,

@@ -1,0 +1,265 @@
+namespace acidcat.jsonschema
+
+pub fn json_equal(a: std.json.Value, b: std.json.Value) -> bool {
+    json_equal_bounded(a, b, 0u64)
+}
+
+priv fn json_equal_bounded(a: std.json.Value, b: std.json.Value, depth: u64) -> bool {
+    if depth > 256u64 { return false }
+    match a {
+        .Null => b is .Null,
+        .Bool { value: av } => match b {
+            .Bool { value: bv } => av == bv,
+            .Null | .Number { .. } | .Str { .. } | .List { .. } | .Object { .. } => false,
+        },
+        .Number { value: av } => match b {
+            .Number { value: bv } => match (parse_decimal(av.text), parse_decimal(bv.text)) {
+                (.Some(da), .Some(db)) => dec_eq(da, db),
+                _ => false,
+            },
+            .Null | .Bool { .. } | .Str { .. } | .List { .. } | .Object { .. } => false,
+        },
+        .Str { value: av } => match b {
+            .Str { value: bv } => av == bv,
+            .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => false,
+        },
+        .List { items: a_items } => match b {
+            .List { items: b_items } => {
+                if a_items.len() != b_items.len() { return false }
+                for i in 0..a_items.len() {
+                    if !json_equal_bounded(a_items.get(i), b_items.get(i), depth + 1u64) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => false,
+        },
+        .Object { .. } => match b {
+            .Object { .. } => {
+                let am = obj_to_map(a)
+                let bm = obj_to_map(b)
+                if am.len() != bm.len() { return false }
+                for k in am.keys_view() {
+                    let .Some(av) = am.get_view(k) else { return false }
+                    let .Some(bv) = bm.get_view(k) else { return false }
+                    if !json_equal_bounded(av.to_owned(), bv.to_owned(), depth + 1u64) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => false,
+        },
+    }
+}
+
+priv fn obj_to_map(v: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    if v is .Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            out.insert(keys.get(i).clone(), values.get(i).clone())
+        }
+    }
+    out
+}
+
+priv fn sorted_obj_keys(m: Map<str, std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(m.len())
+    for k in m.keys_view() {
+        out.push(k.clone())
+    }
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+priv fn value_fingerprint(v: std.json.Value, depth: u64) -> Option<str> {
+    if depth > 256u64 { return .None }
+    match v {
+        .Null => .Some("n"),
+        .Bool { value } => .Some(if value { "t" } else { "f" }),
+        .Number { value } => match parse_decimal(value.text) {
+            .Some(d) => .Some("d:${dec_fingerprint(d)}"),
+            .None => .None,
+        },
+        .Str { value } => {
+            let out = "s:"
+            std.text.push_u64(mut out, value.len())
+            out.push(":")
+            out.push(value)
+            .Some(out)
+        },
+        .List { items } => {
+            let out = "["
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                let .Some(fp) = value_fingerprint(items.get(i), depth + 1u64) else { return .None }
+                out.push(fp)
+            }
+            out.push("]")
+            .Some(out)
+        },
+        .Object { .. } => {
+            let m = obj_to_map(v)
+            let keys = sorted_obj_keys(m)
+            let out = "{"
+            for i in 0..keys.len() {
+                if i > 0 { out.push(",") }
+                let .Some(k) = keys.get_view(i) else { return .None }
+                let .Some(val) = m.get_view(k) else { return .None }
+                let .Some(vfp) = value_fingerprint(val.to_owned(), depth + 1u64) else { return .None }
+                std.text.push_u64(mut out, k.len())
+                out.push(":")
+                out.push(k)
+                out.push("=")
+                out.push(vfp)
+            }
+            out.push("}")
+            .Some(out)
+        },
+    }
+}
+
+priv fn escape_pointer_segment(segment: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    for i in 0..segment.len() {
+        let b = segment.byte(i)
+        if b == 126u8 {
+            if i > start { out.push(segment[start..i]) }
+            out.push("~0")
+            start = i + 1
+        } else if b == 47u8 {
+            if i > start { out.push(segment[start..i]) }
+            out.push("~1")
+            start = i + 1
+        }
+    }
+    if start < segment.len() {
+        out.push(segment[start..segment.len()])
+    }
+    out
+}
+
+priv fn append_pointer(base: str, segment: str) -> str {
+    let escaped = escape_pointer_segment(segment)
+    "${base}/${escaped}"
+}
+
+priv fn append_index_pointer(base: str, index: u64) -> str {
+    let out = base.clone()
+    out.push("/")
+    std.text.push_u64(mut out, index)
+    out
+}
+
+priv fn unescape_pointer_segment(segment: str) -> Option<str> {
+    let out = ""
+    let i: u64 = 0
+    while i < segment.len() {
+        let b = segment.byte(i)
+        if b == 126u8 {
+            if i + 1 >= segment.len() { return .None }
+            let next = segment.byte(i + 1)
+            if next == 48u8 {
+                out.push("~")
+            } else if next == 49u8 {
+                out.push("/")
+            } else {
+                return .None
+            }
+            i = i + 2
+        } else {
+            let start = i
+            i = i + 1
+            while i < segment.len() && segment.byte(i) != 126u8 {
+                i = i + 1
+            }
+            out.push(segment[start..i])
+        }
+    }
+    .Some(out)
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 { return .Some(b - 48u8) }
+    if b >= 65u8 && b <= 70u8 { return .Some(b - 55u8) }
+    if b >= 97u8 && b <= 102u8 { return .Some(b - 87u8) }
+    .None
+}
+
+priv fn percent_decode(s: str) -> Option<str> {
+    let bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 37u8 {
+            if i + 2 >= s.len() { return .None }
+            let .Some(hi) = hex_val(s.byte(i + 1)) else { return .None }
+            let .Some(lo) = hex_val(s.byte(i + 2)) else { return .None }
+            bytes.push_byte((hi << 4u8) | lo)
+            i = i + 3
+        } else {
+            bytes.push_byte(b)
+            i = i + 1
+        }
+    }
+    try { .Some(bytes.to_str()?) } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn parse_pointer_segments(pointer: str) -> Option<Vec<str>> {
+    if pointer.len() == 0 {
+        return .Some([])
+    }
+    if pointer.byte(0) != 47u8 {
+        return .None
+    }
+    let out: Vec<str> = []
+    let start: u64 = 1
+    let i: u64 = 1
+    while i <= pointer.len() {
+        if i == pointer.len() || pointer.byte(i) == 47u8 {
+            let raw = pointer[start..i].clone()
+            let .Some(unesc) = unescape_pointer_segment(raw) else { return .None }
+            out.push(move unesc)
+            start = i + 1
+        }
+        i = i + 1
+    }
+    .Some(out)
+}
+
+priv fn parse_array_index(segment: str) -> Option<u64> {
+    if segment.len() == 0 { return .None }
+    if segment == "0" { return .Some(0u64) }
+    if segment.byte(0) == 48u8 { return .None }
+    for i in 0..segment.len() {
+        if !is_ascii_digit(segment.byte(i)) { return .None }
+    }
+    try { .Some(std.num.parse_u64(segment)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+}
+
+priv fn resolve_json_pointer(doc: std.json.Value, pointer: str) -> Option<std.json.Value> {
+    let .Some(segments) = parse_pointer_segments(pointer) else { return .None }
+    let cur = doc.clone()
+    for seg in segments {
+        match cur {
+            .Object { .. } => {
+                let .Some(next) = cur.get_view(seg) else { return .None }
+                cur = next.to_owned()
+            },
+            .List { items } => {
+                let .Some(idx) = parse_array_index(seg) else { return .None }
+                if idx >= items.len() { return .None }
+                cur = items.get(idx).clone()
+            },
+            .Null | .Bool { .. } | .Number { .. } | .Str { .. } => return .None,
+        }
+    }
+    .Some(cur)
+}

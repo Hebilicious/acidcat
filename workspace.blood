@@ -1,6 +1,7 @@
 Workspace {
     members: [
         "packages/catalog/blood",
+        "packages/jsonschema-blood",
         "examples/aircon/catalog/blood",
     ]
 }

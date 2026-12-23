@@ -1,0 +1,514 @@
+namespace acidcat.jsonschema
+
+priv fn compile_str(text: str) -> Schema fails { std.json.Bad, SchemaError } {
+    let val = std.json.Value.parse(text)?
+    Schema.compile(val)?
+}
+
+priv fn parse_val(text: str) -> std.json.Value fails { std.json.Bad } {
+    std.json.Value.parse(text)?
+}
+
+priv fn expect_compile_err(text: str) -> bool fails { std.json.Bad } {
+    let val = std.json.Value.parse(text)?
+    try {
+        let _ = Schema.compile(val)?
+        false
+    } catch {
+        SchemaError { .. } => true,
+    }
+}
+
+priv fn read_repo_file(rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(rel) ?? false {
+        std.sys.Fs.read_text(rel)?
+    } else {
+        std.sys.Fs.read_text("../../${rel}")?
+    }
+}
+
+test "is_json_integer follows JSON Schema integer rules" {
+    assert is_json_integer(parse_val("0")?)
+    assert is_json_integer(parse_val("-0")?)
+    assert is_json_integer(parse_val("0.0")?)
+    assert is_json_integer(parse_val("-0.0")?)
+    assert is_json_integer(parse_val("2")?)
+    assert is_json_integer(parse_val("2.0")?)
+    assert is_json_integer(parse_val("1e2")?)
+    assert is_json_integer(parse_val("1.5e1")?)
+    assert is_json_integer(parse_val("1e20")?)
+    assert is_json_integer(parse_val("-42.00")?)
+    assert is_json_integer(parse_val("9007199254740993")?)
+
+    assert !is_json_integer(parse_val("2.5")?)
+    assert !is_json_integer(parse_val("1e-1")?)
+    assert !is_json_integer(parse_val("0.0001")?)
+    assert !is_json_integer(parse_val("\"2\"")?)
+    assert !is_json_integer(parse_val("true")?)
+    assert !is_json_integer(parse_val("null")?)
+    assert !is_json_integer(parse_val("[]")?)
+    assert !is_json_integer(parse_val("{}")?)
+    assert !is_json_integer(std.json.Value.from_f64(std.f64.NAN))
+    assert !is_json_integer(std.json.Value.from_f64(std.f64.INFINITY))
+    assert !is_json_integer(std.json.Value.from_f64(std.f64.NEG_INFINITY))
+    assert !is_json_integer(std.json.Value.Number { value: std.json.Number { text: "NaN" } })
+    assert !is_json_integer(std.json.Value.Number { value: std.json.Number { text: "Infinity" } })
+    assert !is_json_integer(std.json.Value.Number { value: std.json.Number { text: "-Infinity" } })
+}
+
+test "json_equal handles numeric equivalence, object order, array order, and types" {
+    assert json_equal(parse_val("1")?, parse_val("1.0")?)
+    assert json_equal(parse_val("1e2")?, parse_val("100.00")?)
+    assert json_equal(parse_val("0")?, parse_val("-0")?)
+    assert json_equal(parse_val("0.0")?, parse_val("-0.0")?)
+    assert !json_equal(parse_val("9007199254740992")?, parse_val("9007199254740993")?)
+
+    assert !json_equal(parse_val("1")?, parse_val("true")?)
+    assert !json_equal(parse_val("0")?, parse_val("false")?)
+    assert !json_equal(parse_val("null")?, parse_val("false")?)
+    assert !json_equal(parse_val("\"1\"")?, parse_val("1")?)
+
+    assert json_equal(parse_val("[1, 2.0, {\"a\": 1, \"b\": 2}]")?, parse_val("[1.0, 2, {\"b\": 2.0, \"a\": 1}]")?)
+    assert !json_equal(parse_val("[1, 2]")?, parse_val("[2, 1]")?)
+    assert json_equal(parse_val("{\"a\": 1, \"b\": [true, null]}")?, parse_val("{\"b\": [true, null], \"a\": 1.0}")?)
+    assert !json_equal(parse_val("{\"a\": 1}")?, parse_val("{\"a\": 1, \"b\": 2}")?)
+}
+
+test "boolean schemas accept or reject all instances" {
+    let allow = compile_str("true")?
+    assert allow.is_valid(parse_val("null")?)
+    assert allow.is_valid(parse_val("false")?)
+    assert allow.is_valid(parse_val("42")?)
+    assert allow.is_valid(parse_val("\"hi\"")?)
+    assert allow.is_valid(parse_val("[1, 2]")?)
+    assert allow.is_valid(parse_val("{\"a\": 1}")?)
+
+    let deny = compile_str("false")?
+    let res = deny.validate(parse_val("42")?)
+    assert !res.valid
+    assert res.errors.len() == 1u64
+    let .Some(err) = res.errors.get_view(0u64) else {
+        assert false
+        return
+    }
+    assert err.keyword == "false"
+    assert err.instance_path == ""
+}
+
+test "type, enum, and const keywords" {
+    let s_int = compile_str("{\"type\": \"integer\"}")?
+    assert s_int.is_valid(parse_val("2")?)
+    assert s_int.is_valid(parse_val("2.0")?)
+    assert s_int.is_valid(parse_val("1e2")?)
+    assert !s_int.is_valid(parse_val("2.5")?)
+    assert !s_int.is_valid(parse_val("\"2\"")?)
+
+    let s_num = compile_str("{\"type\": \"number\"}")?
+    assert s_num.is_valid(parse_val("2")?)
+    assert s_num.is_valid(parse_val("2.5")?)
+    assert !s_num.is_valid(parse_val("true")?)
+
+    let s_union = compile_str("{\"type\": [\"string\", \"null\"]}")?
+    assert s_union.is_valid(parse_val("\"ok\"")?)
+    assert s_union.is_valid(parse_val("null")?)
+    assert !s_union.is_valid(parse_val("0")?)
+
+    let s_enum = compile_str("{\"enum\": [1, {\"a\": 1, \"b\": 2}, false]}")?
+    assert s_enum.is_valid(parse_val("1.0")?)
+    assert s_enum.is_valid(parse_val("{\"b\": 2.0, \"a\": 1}")?)
+    assert s_enum.is_valid(parse_val("false")?)
+    assert !s_enum.is_valid(parse_val("true")?)
+    assert !s_enum.is_valid(parse_val("0")?)
+
+    let s_const = compile_str("{\"const\": {\"x\": 1}}")?
+    assert s_const.is_valid(parse_val("{\"x\": 1.0}")?)
+    assert !s_const.is_valid(parse_val("{\"x\": true}")?)
+}
+
+test "numeric bounds and multipleOf precision" {
+    let bounds = compile_str("{\"minimum\": -10, \"maximum\": 10.5, \"exclusiveMinimum\": -10.5, \"exclusiveMaximum\": 11}")?
+    assert bounds.is_valid(parse_val("-10")?)
+    assert bounds.is_valid(parse_val("10.5")?)
+    assert bounds.is_valid(parse_val("\"ignored\"")?)
+    assert !bounds.is_valid(parse_val("-10.5")?)
+    assert !bounds.is_valid(parse_val("11")?)
+    assert !bounds.is_valid(parse_val("10.51")?)
+
+    let ex = compile_str("{\"exclusiveMinimum\": 0, \"exclusiveMaximum\": 1}")?
+    assert !ex.is_valid(parse_val("0")?)
+    assert !ex.is_valid(parse_val("1")?)
+    assert ex.is_valid(parse_val("0.5")?)
+
+    let m1 = compile_str("{\"multipleOf\": 0.1}")?
+    assert m1.is_valid(parse_val("0.3")?)
+    assert m1.is_valid(parse_val("-0.3")?)
+    assert m1.is_valid(parse_val("0")?)
+    assert m1.is_valid(parse_val("10")?)
+    assert !m1.is_valid(parse_val("0.35")?)
+
+    let m2 = compile_str("{\"multipleOf\": 0.0001}")?
+    assert m2.is_valid(parse_val("0.0075")?)
+    assert !m2.is_valid(parse_val("0.00751")?)
+
+    let m3 = compile_str("{\"multipleOf\": 0.125}")?
+    assert m3.is_valid(parse_val("1e308")?)
+    assert m3.is_valid(parse_val("0.375")?)
+    assert !m3.is_valid(parse_val("0.1")?)
+
+    let m4 = compile_str("{\"multipleOf\": 3}")?
+    assert !m4.is_valid(parse_val("1e308")?)
+    assert m4.is_valid(parse_val("3e308")?)
+
+    let m5 = compile_str("{\"multipleOf\": 0.6}")?
+    assert m5.is_valid(parse_val("15")?)
+    assert !m5.is_valid(parse_val("1.5")?)
+
+    let big = compile_str("{\"multipleOf\": 100000000000000000001}")?
+    assert big.is_valid(parse_val("300000000000000000003")?)
+    assert !big.is_valid(parse_val("300000000000000000004")?)
+}
+
+test "string minLength, maxLength Unicode code points, and pattern with PCRE fallback" {
+    let len_s = compile_str("{\"minLength\": 2.0, \"maxLength\": 3}")?
+    assert len_s.is_valid(parse_val("\"😀🎉\"")?)
+    assert len_s.is_valid(parse_val("\"日本語\"")?)
+    assert len_s.is_valid(parse_val("\"éa\"")?)
+    assert !len_s.is_valid(parse_val("\"😀\"")?)
+    assert !len_s.is_valid(parse_val("\"😀🎉🚀✨\"")?)
+    assert len_s.is_valid(parse_val("12345")?)
+
+    let huge_max = compile_str("{\"maxLength\": 1e30}")?
+    assert huge_max.is_valid(parse_val("\"hello\"")?)
+    let huge_min = compile_str("{\"minLength\": 1e30}")?
+    assert !huge_min.is_valid(parse_val("\"hello\"")?)
+
+    let unanchored = compile_str("{\"pattern\": \"bar\"}")?
+    assert unanchored.is_valid(parse_val("\"foobarbaz\"")?)
+    assert !unanchored.is_valid(parse_val("\"foobaz\"")?)
+
+    let anchored = compile_str("{\"pattern\": \"^[a-z]+$$\"}")?
+    assert anchored.is_valid(parse_val("\"abc\"")?)
+    assert !anchored.is_valid(parse_val("\"abc\\n\"")?)
+
+    let neg_lookahead = compile_str("{\"pattern\": \"^(?!public$$)[A-Za-z0-9._:-]+$$\"}")?
+    assert neg_lookahead.is_valid(parse_val("\"public2\"")?)
+    assert neg_lookahead.is_valid(parse_val("\"read:all\"")?)
+    assert !neg_lookahead.is_valid(parse_val("\"public\"")?)
+    assert !neg_lookahead.is_valid(parse_val("\"read\\n\"")?)
+
+    let backref = compile_str("{\"pattern\": \"^([a-z]+)-\\\\1$$\"}")?
+    assert backref.is_valid(parse_val("\"foo-foo\"")?)
+    assert !backref.is_valid(parse_val("\"foo-bar\"")?)
+}
+
+test "array prefixItems, items, contains, minContains, maxContains, minItems, maxItems, uniqueItems" {
+    let tuple = compile_str("{\"prefixItems\": [{\"type\": \"string\"}, {\"type\": \"integer\"}], \"items\": false}")?
+    assert tuple.is_valid(parse_val("[\"a\"]")?)
+    assert tuple.is_valid(parse_val("[\"a\", 2.0]")?)
+    assert !tuple.is_valid(parse_val("[\"a\", 2.5]")?)
+    assert !tuple.is_valid(parse_val("[\"a\", 2, \"extra\"]")?)
+
+    let tail = compile_str("{\"prefixItems\": [{\"type\": \"string\"}], \"items\": {\"type\": \"boolean\"}}")?
+    assert tail.is_valid(parse_val("[\"x\", true, false]")?)
+    assert !tail.is_valid(parse_val("[\"x\", true, 1]")?)
+
+    let cont = compile_str("{\"contains\": {\"type\": \"integer\"}, \"minContains\": 2, \"maxContains\": 3}")?
+    assert !cont.is_valid(parse_val("[\"a\", 1]")?)
+    assert cont.is_valid(parse_val("[\"a\", 1, 2.0]")?)
+    assert cont.is_valid(parse_val("[1, 2, 3]")?)
+    assert !cont.is_valid(parse_val("[1, 2, 3, 4]")?)
+
+    let zero_cont = compile_str("{\"contains\": {\"type\": \"integer\"}, \"minContains\": 0, \"maxContains\": 1}")?
+    assert zero_cont.is_valid(parse_val("[\"a\", \"b\"]")?)
+    assert zero_cont.is_valid(parse_val("[\"a\", 1]")?)
+    assert !zero_cont.is_valid(parse_val("[1, 2]")?)
+
+    let no_contains = compile_str("{\"minContains\": 5}")?
+    assert no_contains.is_valid(parse_val("[]")?)
+
+    let uniq = compile_str("{\"minItems\": 2, \"maxItems\": 4, \"uniqueItems\": true}")?
+    assert uniq.is_valid(parse_val("[1, true]")?)
+    assert !uniq.is_valid(parse_val("[1, 1.0]")?)
+    assert !uniq.is_valid(parse_val("[0, -0]")?)
+    assert !uniq.is_valid(parse_val("[{\"a\": 1, \"b\": 2}, {\"b\": 2, \"a\": 1}]")?)
+    assert !uniq.is_valid(parse_val("[1]")?)
+    assert !uniq.is_valid(parse_val("[1, 2, 3, 4, 5]")?)
+
+    let uniq_big = compile_str("{\"uniqueItems\": true}")?
+    assert uniq_big.is_valid(parse_val("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18]")?)
+    assert !uniq_big.is_valid(parse_val("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,1.0]")?)
+}
+
+test "object properties, patternProperties, additionalProperties, propertyNames, required, and dependencies" {
+    let obj_s = compile_str("{\"type\": \"object\", \"minProperties\": 1, \"maxProperties\": 4, \"required\": [\"id\"], \"properties\": {\"id\": {\"type\": \"integer\"}}, \"patternProperties\": {\"^x-\": {\"type\": \"string\"}}, \"additionalProperties\": false, \"propertyNames\": {\"minLength\": 2}}")?
+    assert obj_s.is_valid(parse_val("{\"id\": 1, \"x-note\": \"ok\"}")?)
+    assert !obj_s.is_valid(parse_val("{}")?)
+    assert !obj_s.is_valid(parse_val("{\"id\": 1, \"extra\": 2}")?)
+    assert !obj_s.is_valid(parse_val("{\"id\": 1, \"x-note\": 99}")?)
+
+    let pn_fail = compile_str("{\"propertyNames\": {\"pattern\": \"^[a-z]+$$\"}}")?
+    assert pn_fail.is_valid(parse_val("{\"abc\": 1}")?)
+    assert !pn_fail.is_valid(parse_val("{\"ABC\": 1}")?)
+
+    let deps = compile_str("{\"dependentRequired\": {\"card\": [\"billing\"]}, \"dependentSchemas\": {\"billing\": {\"properties\": {\"zip\": {\"type\": \"string\"}}, \"required\": [\"zip\"]}}}")?
+    assert deps.is_valid(parse_val("{}")?)
+    assert !deps.is_valid(parse_val("{\"card\": \"1234\"}")?)
+    assert !deps.is_valid(parse_val("{\"card\": \"1234\", \"billing\": \"home\"}")?)
+    assert deps.is_valid(parse_val("{\"card\": \"1234\", \"billing\": \"home\", \"zip\": \"10001\"}")?)
+
+    let ap_local_only = compile_str("{\"allOf\": [{\"properties\": {\"a\": true}}], \"additionalProperties\": false}")?
+    assert !ap_local_only.is_valid(parse_val("{\"a\": 1}")?)
+}
+
+test "applicators allOf, anyOf, oneOf, not, and if-then-else" {
+    let all_s = compile_str("{\"allOf\": [{\"type\": \"integer\"}, {\"minimum\": 5}]}")?
+    assert all_s.is_valid(parse_val("5")?)
+    assert !all_s.is_valid(parse_val("4")?)
+
+    let any_s = compile_str("{\"anyOf\": [{\"type\": \"string\"}, {\"type\": \"integer\"}]}")?
+    assert any_s.is_valid(parse_val("\"hi\"")?)
+    assert any_s.is_valid(parse_val("7")?)
+    assert !any_s.is_valid(parse_val("true")?)
+
+    let one_s = compile_str("{\"oneOf\": [{\"multipleOf\": 3}, {\"multipleOf\": 5}]}")?
+    assert one_s.is_valid(parse_val("6")?)
+    assert one_s.is_valid(parse_val("10")?)
+    assert !one_s.is_valid(parse_val("15")?)
+    assert !one_s.is_valid(parse_val("7")?)
+
+    let not_s = compile_str("{\"not\": {\"type\": \"string\"}}")?
+    assert not_s.is_valid(parse_val("123")?)
+    assert !not_s.is_valid(parse_val("\"no\"")?)
+
+    let ite = compile_str("{\"if\": {\"properties\": {\"kind\": {\"const\": \"a\"}}, \"required\": [\"kind\"]}, \"then\": {\"required\": [\"aVal\"]}, \"else\": {\"required\": [\"bVal\"]}}")?
+    assert ite.is_valid(parse_val("{\"kind\": \"a\", \"aVal\": 1}")?)
+    assert !ite.is_valid(parse_val("{\"kind\": \"a\", \"bVal\": 1}")?)
+    assert ite.is_valid(parse_val("{\"kind\": \"b\", \"bVal\": 1}")?)
+    assert !ite.is_valid(parse_val("{\"kind\": \"b\", \"aVal\": 1}")?)
+
+    let no_if = compile_str("{\"then\": false, \"else\": false}")?
+    assert no_if.is_valid(parse_val("123")?)
+}
+
+test "unevaluatedProperties propagates annotations across draft 2020-12 applicators" {
+    let all_of_up = compile_str("{\"allOf\": [{\"properties\": {\"a\": true}}, {\"properties\": {\"b\": true}}], \"unevaluatedProperties\": false}")?
+    assert all_of_up.is_valid(parse_val("{\"a\": 1, \"b\": 2}")?)
+    assert !all_of_up.is_valid(parse_val("{\"a\": 1, \"b\": 2, \"c\": 3}")?)
+
+    let any_of_up = compile_str("{\"anyOf\": [{\"properties\": {\"a\": {\"type\": \"string\"}}}, {\"properties\": {\"b\": true}}], \"unevaluatedProperties\": false}")?
+    assert any_of_up.is_valid(parse_val("{\"a\": \"ok\", \"b\": 2}")?)
+    assert !any_of_up.is_valid(parse_val("{\"a\": 123, \"b\": 2}")?)
+
+    let one_of_up = compile_str("{\"oneOf\": [{\"required\": [\"a\"], \"properties\": {\"a\": true}}, {\"required\": [\"b\"], \"properties\": {\"b\": true}}], \"unevaluatedProperties\": false}")?
+    assert one_of_up.is_valid(parse_val("{\"a\": 1}")?)
+    assert !one_of_up.is_valid(parse_val("{\"a\": 1, \"c\": 2}")?)
+
+    let not_up = compile_str("{\"not\": {\"properties\": {\"a\": {\"type\": \"string\"}}}, \"unevaluatedProperties\": false}")?
+    assert !not_up.is_valid(parse_val("{\"a\": 1}")?)
+
+    let ite_up = compile_str("{\"if\": {\"properties\": {\"kind\": {\"const\": \"x\"}}, \"required\": [\"kind\"]}, \"then\": {\"properties\": {\"xVal\": true}}, \"else\": {\"properties\": {\"yVal\": true}}, \"unevaluatedProperties\": false}")?
+    assert ite_up.is_valid(parse_val("{\"kind\": \"x\", \"xVal\": 1}")?)
+    assert !ite_up.is_valid(parse_val("{\"kind\": \"x\", \"yVal\": 1}")?)
+    assert ite_up.is_valid(parse_val("{\"yVal\": 1}")?)
+    assert !ite_up.is_valid(parse_val("{\"kind\": \"other\", \"yVal\": 1}")?)
+
+    let ref_up = compile_str("{\"$$defs\": {\"base\": {\"properties\": {\"a\": true}}}, \"$$ref\": \"#/$$defs/base\", \"properties\": {\"b\": true}, \"unevaluatedProperties\": false}")?
+    assert ref_up.is_valid(parse_val("{\"a\": 1, \"b\": 2}")?)
+    assert !ref_up.is_valid(parse_val("{\"a\": 1, \"b\": 2, \"c\": 3}")?)
+
+    let dep_up = compile_str("{\"properties\": {\"a\": true}, \"dependentSchemas\": {\"a\": {\"properties\": {\"b\": true}}}, \"unevaluatedProperties\": false}")?
+    assert dep_up.is_valid(parse_val("{\"a\": 1, \"b\": 2}")?)
+    assert !dep_up.is_valid(parse_val("{\"b\": 2}")?)
+
+    let pn_not_eval = compile_str("{\"propertyNames\": {\"type\": \"string\"}, \"unevaluatedProperties\": false}")?
+    assert !pn_not_eval.is_valid(parse_val("{\"a\": 1}")?)
+    assert pn_not_eval.is_valid(parse_val("{}")?)
+
+    let nested_up = compile_str("{\"allOf\": [{\"unevaluatedProperties\": {\"type\": \"string\"}}], \"unevaluatedProperties\": false}")?
+    assert nested_up.is_valid(parse_val("{\"a\": \"ok\"}")?)
+    assert !nested_up.is_valid(parse_val("{\"a\": 1}")?)
+}
+
+test "unevaluatedItems propagates annotations including contains and prefixItems" {
+    let ui_prefix = compile_str("{\"allOf\": [{\"prefixItems\": [{\"type\": \"string\"}]}], \"unevaluatedItems\": {\"type\": \"integer\"}}")?
+    assert ui_prefix.is_valid(parse_val("[\"a\", 1, 2]")?)
+    assert !ui_prefix.is_valid(parse_val("[\"a\", 1, \"bad\"]")?)
+
+    let ui_contains = compile_str("{\"contains\": {\"type\": \"integer\"}, \"unevaluatedItems\": false}")?
+    assert ui_contains.is_valid(parse_val("[1, 2, 3]")?)
+    assert !ui_contains.is_valid(parse_val("[1, \"str\", 2]")?)
+
+    let ui_items_ref = compile_str("{\"$$defs\": {\"nums\": {\"items\": {\"type\": \"number\"}}}, \"$$ref\": \"#/$$defs/nums\", \"unevaluatedItems\": false}")?
+    assert ui_items_ref.is_valid(parse_val("[1, 2, 3]")?)
+    assert !ui_items_ref.is_valid(parse_val("[1, \"x\"]")?)
+
+    let items_ignores_allof_prefix = compile_str("{\"allOf\": [{\"prefixItems\": [{\"type\": \"string\"}]}], \"items\": {\"type\": \"number\"}}")?
+    assert !items_ignores_allof_prefix.is_valid(parse_val("[\"a\", 1]")?)
+}
+
+test "refs, JSON pointer escapes, ids, anchors, and dynamicRef" {
+    let ptr_esc = compile_str("{\"$$defs\": {\"a/b\": {\"type\": \"string\"}, \"c~d\": {\"type\": \"integer\"}, \"~1\": {\"type\": \"boolean\"}, \"with space\": {\"const\": 7}}, \"type\": \"object\", \"properties\": {\"slash\": {\"$$ref\": \"#/$$defs/a~1b\"}, \"tilde\": {\"$$ref\": \"#/$$defs/c~0d\"}, \"tildeOne\": {\"$$ref\": \"#/$$defs/~01\"}, \"space\": {\"$$ref\": \"#/$$defs/with%20space\"}}}")?
+    assert ptr_esc.is_valid(parse_val("{\"slash\": \"ok\", \"tilde\": 3, \"tildeOne\": true, \"space\": 7}")?)
+    assert !ptr_esc.is_valid(parse_val("{\"tildeOne\": \"not-bool\"}")?)
+
+    let custom_ptr = compile_str("{\"x-custom\": {\"num\": {\"type\": \"integer\", \"minimum\": 10}}, \"$$ref\": \"#/x-custom/num\"}")?
+    assert custom_ptr.is_valid(parse_val("12")?)
+    assert !custom_ptr.is_valid(parse_val("5")?)
+
+    let sibling_ref = compile_str("{\"$$defs\": {\"str\": {\"type\": \"string\"}}, \"$$ref\": \"#/$$defs/str\", \"minLength\": 3}")?
+    assert sibling_ref.is_valid(parse_val("\"abc\"")?)
+    assert !sibling_ref.is_valid(parse_val("\"ab\"")?)
+
+    let id_anchor = compile_str("{\"$$id\": \"https://example.com/root.json\", \"$$defs\": {\"sub\": {\"$$id\": \"sub/child.json\", \"$$defs\": {\"leaf\": {\"$$anchor\": \"myLeaf\", \"type\": \"integer\"}}}, \"direct\": {\"$$anchor\": \"rootAnchor\", \"type\": \"string\"}}, \"type\": \"object\", \"properties\": {\"a\": {\"$$ref\": \"sub/child.json#myLeaf\"}, \"b\": {\"$$ref\": \"#rootAnchor\"}}}")?
+    assert id_anchor.is_valid(parse_val("{\"a\": 42, \"b\": \"hi\"}")?)
+    assert !id_anchor.is_valid(parse_val("{\"a\": \"nope\", \"b\": \"hi\"}")?)
+
+    let recursive_list = compile_str("{\"type\": \"object\", \"required\": [\"value\"], \"properties\": {\"value\": {\"type\": \"integer\"}, \"next\": {\"$$ref\": \"#\"}}, \"additionalProperties\": false}")?
+    assert recursive_list.is_valid(parse_val("{\"value\": 1, \"next\": {\"value\": 2, \"next\": {\"value\": 3}}}")?)
+    assert !recursive_list.is_valid(parse_val("{\"value\": 1, \"next\": {\"value\": \"bad\"}}")?)
+
+    let dyn_tree = compile_str("{\"$$id\": \"https://example.com/strict-tree\", \"$$dynamicAnchor\": \"node\", \"$$ref\": \"tree\", \"unevaluatedProperties\": false, \"$$defs\": {\"tree\": {\"$$id\": \"https://example.com/tree\", \"$$dynamicAnchor\": \"node\", \"type\": \"object\", \"properties\": {\"data\": true, \"children\": {\"type\": \"array\", \"items\": {\"$$dynamicRef\": \"#node\"}}}}}}")?
+    assert dyn_tree.is_valid(parse_val("{\"data\": 1, \"children\": [{\"data\": 2}]}")?)
+    assert !dyn_tree.is_valid(parse_val("{\"data\": 1, \"children\": [{\"data\": 2, \"extra\": true}]}")?)
+
+    let dyn_static_only = compile_str("{\"$$id\": \"https://example.com/outer\", \"$$dynamicAnchor\": \"meta\", \"type\": \"string\", \"$$defs\": {\"inner\": {\"$$id\": \"https://example.com/inner\", \"$$anchor\": \"meta\", \"type\": \"integer\"}}, \"allOf\": [{\"$$ref\": \"https://example.com/inner\"}]}")?
+    assert !dyn_static_only.is_valid(parse_val("\"x\"")?)
+
+    let dyn_no_initial = compile_str("{\"$$id\": \"https://example.com/outer\", \"$$dynamicAnchor\": \"foo\", \"type\": \"string\", \"$$defs\": {\"inner\": {\"$$id\": \"https://example.com/inner\", \"$$defs\": {\"target\": {\"$$anchor\": \"foo\", \"type\": \"integer\"}}, \"$$dynamicRef\": \"#foo\"}} , \"$$ref\": \"https://example.com/inner\"}")?
+    assert !dyn_no_initial.is_valid(parse_val("\"abc\"")?)
+    assert !dyn_no_initial.is_valid(parse_val("123")?)
+}
+
+test "compile errors, cycles, error paths, and hostile inputs do not trap" {
+    assert expect_compile_err("42")?
+    assert expect_compile_err("\"str\"")?
+    assert expect_compile_err("null")?
+    assert expect_compile_err("[]")?
+    assert expect_compile_err("{\"type\": \"bogus\"}")?
+    assert expect_compile_err("{\"type\": []}")?
+    assert expect_compile_err("{\"type\": [\"string\", \"string\"]}")?
+    assert expect_compile_err("{\"minLength\": -1}")?
+    assert expect_compile_err("{\"minLength\": 1.5}")?
+    assert expect_compile_err("{\"multipleOf\": 0}")?
+    assert expect_compile_err("{\"multipleOf\": -2}")?
+    assert expect_compile_err("{\"pattern\": \"[unclosed\"}")?
+    assert expect_compile_err("{\"patternProperties\": {\"[unclosed\": true}}")?
+    assert expect_compile_err("{\"$$anchor\": \"1bad\"}")?
+    assert expect_compile_err("{\"$$id\": \"https://example.com/a#frag\"}")?
+    assert expect_compile_err("{\"$$ref\": \"#/$$defs/missing\"}")?
+    assert expect_compile_err("{\"$$dynamicRef\": \"#missing\"}")?
+    assert expect_compile_err("{\"$$ref\": \"#/%ZZ\"}")?
+
+    let self_cycle = compile_str("{\"$$ref\": \"#\"}")?
+    let cyc_res = self_cycle.validate(parse_val("1")?)
+    assert !cyc_res.valid
+
+    let mutual_cycle = compile_str("{\"$$defs\": {\"a\": {\"$$ref\": \"#/$$defs/b\"}, \"b\": {\"$$ref\": \"#/$$defs/a\"}}, \"$$ref\": \"#/$$defs/a\"}")?
+    assert !mutual_cycle.is_valid(parse_val("{}")?)
+
+    let nan_raw = std.json.Value.Number { value: std.json.Number { text: "NaN" } }
+    let inf_raw = std.json.Value.Number { value: std.json.Number { text: "Infinity" } }
+    let nan_num = compile_str("{\"minimum\": 0}")?
+    assert !nan_num.is_valid(nan_raw)
+    assert !nan_num.is_valid(inf_raw)
+    let type_num = compile_str("{\"type\": \"number\"}")?
+    assert !type_num.is_valid(nan_raw)
+    assert !type_num.is_valid(inf_raw)
+
+    let deep_schema = compile_str("{\"type\": \"array\", \"items\": {\"$$ref\": \"#\"}}")?
+    let empty_items: Vec<std.json.Value> = []
+    let deep_val = std.json.Value.List { items: empty_items.items }
+    for _ in 0u64..300u64 {
+        let wrap: Vec<std.json.Value> = [move deep_val]
+        deep_val = std.json.Value.List { items: wrap.items }
+    }
+    assert !deep_schema.is_valid(deep_val)
+
+    let escaped_err = compile_str("{\"properties\": {\"a/b\": {\"properties\": {\"c~d\": {\"type\": \"integer\"}}}}}")?
+    let res = escaped_err.validate(parse_val("{\"a/b\": {\"c~d\": \"oops\"}}")?)
+    assert !res.valid
+    assert res.errors.len() == 1u64
+    let .Some(e) = res.errors.get_view(0u64) else {
+        assert false
+        return
+    }
+    assert e.instance_path == "/a~1b/c~0d"
+    assert e.keyword == "type"
+}
+
+test "validates real AcidCat catalog schema against aircon, conformance fixture, and broken catalogs" {
+    provide { std.sys.Host } {
+        let schema_text = read_repo_file("schemas/catalog.schema.json")?
+        let schema = compile_str(schema_text)?
+
+        let aircon_text = read_repo_file("examples/aircon/acidcatgen/aircon.acidcat.json")?
+        let aircon_res = schema.validate(parse_val(aircon_text)?)
+        assert aircon_res.valid
+        assert aircon_res.errors.len() == 0u64
+
+        let fixture_text = read_repo_file("packages/cli/conformance/acidcatgen/fixture.acidcat.json")?
+        let fixture_res = schema.validate(parse_val(fixture_text)?)
+        assert fixture_res.valid
+        assert fixture_res.errors.len() == 0u64
+
+        let missing_required = parse_val("{\"targets\": {}, \"capabilities\": {}}")?
+        assert !schema.is_valid(missing_required)
+
+        let wrong_version = parse_val("{\"acidcat\": \"0.2\", \"targets\": {}, \"capabilities\": {}}")?
+        assert !schema.is_valid(wrong_version)
+
+        let reserved_public_scope = parse_val("{\"acidcat\": \"0.1\", \"targets\": {}, \"scopes\": [\"public\"], \"capabilities\": {}}")?
+        let pub_res = schema.validate(reserved_public_scope)
+        assert !pub_res.valid
+
+        let valid_scope = parse_val("{\"acidcat\": \"0.1\", \"targets\": {}, \"scopes\": [\"public-read\", \"admin:write\"], \"capabilities\": {}}")?
+        assert schema.is_valid(valid_scope)
+
+        let bad_cap_id = parse_val("{\"acidcat\": \"0.1\", \"targets\": {}, \"capabilities\": {\"BadId\": {\"description\": \"Valid text.\"}}}")?
+        assert !schema.is_valid(bad_cap_id)
+
+        let blank_desc = parse_val("{\"acidcat\": \"0.1\", \"targets\": {}, \"capabilities\": {\"app.ping\": {\"description\": \"   \"}}}")?
+        assert !schema.is_valid(blank_desc)
+
+        let dup_surfaces = parse_val("{\"acidcat\": \"0.1\", \"targets\": {\"cli\": {\"surfaces\": [\"cli\", \"cli\"]}}, \"capabilities\": {}}")?
+        assert !schema.is_valid(dup_surfaces)
+
+        let bad_view = parse_val("{\"acidcat\": \"0.1\", \"targets\": {}, \"capabilities\": {\"app.ping\": {\"description\": \"Ping.\", \"views\": {\"summary\": {\"select\": \"/ok\", \"contentMediaType\": \"text/plain\", \"extra\": true}}}}}")?
+        assert !schema.is_valid(bad_view)
+    }
+}
+
+test "relative parent ids, 3-level dynamicRef, and error formatting" {
+    let rel_id = compile_str("{\"$$id\": \"https://example.com/a/b/root.json\", \"$$defs\": {\"peer\": {\"$$id\": \"../peer.json\", \"type\": \"integer\"}}, \"$$ref\": \"https://example.com/a/peer.json\"}")?
+    assert rel_id.is_valid(parse_val("7")?)
+    assert !rel_id.is_valid(parse_val("\"7\"")?)
+
+    let three_level = compile_str("{\"$$id\": \"https://example.com/outer\", \"$$ref\": \"https://example.com/mid\", \"$$defs\": {\"mid\": {\"$$id\": \"https://example.com/mid\", \"$$ref\": \"https://example.com/inner\", \"$$defs\": {\"elem\": {\"$$dynamicAnchor\": \"item\", \"type\": \"integer\"}, \"inner\": {\"$$id\": \"https://example.com/inner\", \"$$defs\": {\"elem\": {\"$$dynamicAnchor\": \"item\", \"type\": \"string\"}}, \"type\": \"array\", \"items\": {\"$$dynamicRef\": \"#item\"}}}}}}")?
+    assert three_level.is_valid(parse_val("[1, 2]")?)
+    assert !three_level.is_valid(parse_val("[\"a\", \"b\"]")?)
+
+    let ap_to_up = compile_str("{\"allOf\": [{\"additionalProperties\": {\"type\": \"string\"}}], \"unevaluatedProperties\": false}")?
+    assert ap_to_up.is_valid(parse_val("{\"x\": \"ok\"}")?)
+    assert !ap_to_up.is_valid(parse_val("{\"x\": 1}")?)
+
+    let bad_schema_val = parse_val("{\"type\": 123}")?
+    let err_schema: Option<SchemaError> = try {
+        let _ = Schema.compile(bad_schema_val)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err_schema is .Some(_)
+    if err_schema is .Some(se) {
+        assert se.format().contains("/type")
+    }
+
+    let simple = compile_str("{\"type\": \"string\"}")?
+    let res = simple.validate(parse_val("42")?)
+    assert !res.valid
+    if res.errors.get_view(0u64) is .Some(ve) {
+        assert ve.format().contains("(type)")
+    } else {
+        assert false
+    }
+}

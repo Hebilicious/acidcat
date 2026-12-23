@@ -1,0 +1,220 @@
+namespace acidcat.jsonschema
+
+priv struct UriParts {
+    scheme: Option<str>,
+    authority: Option<str>,
+    path: str,
+    query: Option<str>,
+}
+
+priv fn split_fragment(uri: str) -> (str, Option<str>) {
+    for i in 0..uri.len() {
+        if uri.byte(i) == 35u8 {
+            return (uri[0..i].clone(), .Some(uri[(i + 1)..uri.len()].clone()))
+        }
+    }
+    (uri.clone(), .None)
+}
+
+priv fn is_valid_anchor(name: str) -> bool {
+    if name.len() == 0 { return false }
+    let first = name.byte(0)
+    if !(is_ascii_alpha(first) || first == 95u8) { return false }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        if !(is_ascii_alpha(b) || is_ascii_digit(b) || b == 45u8 || b == 46u8 || b == 95u8) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_scheme_char(b: u8) -> bool {
+    is_ascii_alpha(b) || is_ascii_digit(b) || b == 43u8 || b == 45u8 || b == 46u8
+}
+
+priv fn parse_uri_no_frag(s: str) -> UriParts {
+    let pos: u64 = 0
+    let scheme: Option<str> = .None
+    if s.len() > 0 && is_ascii_alpha(s.byte(0)) {
+        let i: u64 = 1
+        while i < s.len() && is_scheme_char(s.byte(i)) {
+            i = i + 1
+        }
+        if i < s.len() && s.byte(i) == 58u8 {
+            scheme = .Some(s[0..i].clone())
+            pos = i + 1
+        }
+    }
+
+    let authority: Option<str> = .None
+    if pos + 1 < s.len() && s.byte(pos) == 47u8 && s.byte(pos + 1) == 47u8 {
+        pos = pos + 2
+        let auth_start = pos
+        while pos < s.len() && s.byte(pos) != 47u8 && s.byte(pos) != 63u8 {
+            pos = pos + 1
+        }
+        authority = .Some(s[auth_start..pos].clone())
+    }
+
+    let path_start = pos
+    while pos < s.len() && s.byte(pos) != 63u8 {
+        pos = pos + 1
+    }
+    let path = s[path_start..pos].clone()
+
+    let query: Option<str> = if pos < s.len() && s.byte(pos) == 63u8 {
+        .Some(s[(pos + 1)..s.len()].clone())
+    } else {
+        .None
+    }
+
+    UriParts { scheme, authority, path, query }
+}
+
+priv fn format_uri_parts(p: UriParts) -> str {
+    let out = ""
+    if p.scheme is .Some(sc) {
+        out.push(sc)
+        out.push(":")
+    }
+    if p.authority is .Some(au) {
+        out.push("//")
+        out.push(au)
+    }
+    out.push(p.path)
+    if p.query is .Some(q) {
+        out.push("?")
+        out.push(q)
+    }
+    out
+}
+
+priv fn merge_paths(base_has_auth: bool, base_path: str, rel_path: str) -> str {
+    if base_has_auth && base_path.len() == 0 {
+        return "/${rel_path}"
+    }
+    let last_slash: Option<u64> = .None
+    for i in 0..base_path.len() {
+        if base_path.byte(i) == 47u8 {
+            last_slash = .Some(i)
+        }
+    }
+    match last_slash {
+        .Some(idx) => {
+            let prefix = base_path[0..(idx + 1)]
+            "${prefix}${rel_path}"
+        },
+        .None => rel_path.clone(),
+    }
+}
+
+priv fn remove_dot_segments(path: str) -> str {
+    let out: Vec<str> = []
+    let input = path.clone()
+    while input.len() > 0 {
+        if input.starts_with("../") {
+            input = input[3..input.len()].clone()
+        } else if input.starts_with("./") {
+            input = input[2..input.len()].clone()
+        } else if input.starts_with("/./") {
+            input = input[2..input.len()].clone()
+        } else if input == "/." {
+            input = "/"
+        } else if input.starts_with("/../") {
+            input = input[3..input.len()].clone()
+            if out.len() > 0u64 { out.truncate(out.len() - 1u64) }
+        } else if input == "/.." {
+            input = "/"
+            if out.len() > 0u64 { out.truncate(out.len() - 1u64) }
+        } else if input == "." || input == ".." {
+            input = ""
+        } else {
+            let start: u64 = if input.byte(0) == 47u8 { 1 } else { 0 }
+            let next_slash: u64 = start
+            while next_slash < input.len() && input.byte(next_slash) != 47u8 {
+                next_slash = next_slash + 1
+            }
+            out.push(input[0..next_slash].clone())
+            input = input[next_slash..input.len()].clone()
+        }
+    }
+    let result = ""
+    for seg in out {
+        result.push(seg)
+    }
+    result
+}
+
+priv fn resolve_uri_no_frag(base_no_frag: str, ref_no_frag: str) -> str {
+    if ref_no_frag.len() == 0 {
+        return base_no_frag.clone()
+    }
+    let r = parse_uri_no_frag(ref_no_frag)
+    if r.scheme is .Some(_) {
+        let norm = UriParts {
+            scheme: r.scheme,
+            authority: r.authority,
+            path: remove_dot_segments(r.path),
+            query: r.query,
+        }
+        return format_uri_parts(norm)
+    }
+    if base_no_frag.len() == 0 {
+        let norm = UriParts {
+            scheme: .None,
+            authority: r.authority,
+            path: remove_dot_segments(r.path),
+            query: r.query,
+        }
+        return format_uri_parts(norm)
+    }
+    let b = parse_uri_no_frag(base_no_frag)
+    if r.authority is .Some(_) {
+        let norm = UriParts {
+            scheme: b.scheme,
+            authority: r.authority,
+            path: remove_dot_segments(r.path),
+            query: r.query,
+        }
+        return format_uri_parts(norm)
+    }
+    if r.path.len() == 0 {
+        let q = match r.query {
+            .Some(_) => r.query,
+            .None => b.query,
+        }
+        return format_uri_parts(UriParts {
+            scheme: b.scheme,
+            authority: b.authority,
+            path: b.path,
+            query: q,
+        })
+    }
+    let target_path = if r.path.byte(0) == 47u8 {
+        remove_dot_segments(r.path)
+    } else {
+        remove_dot_segments(merge_paths(b.authority is .Some(_), b.path, r.path))
+    }
+    format_uri_parts(UriParts {
+        scheme: b.scheme,
+        authority: b.authority,
+        path: target_path,
+        query: r.query,
+    })
+}
+
+priv fn resolve_ref_uri(base_uri: str, ref_str: str) -> (str, str) {
+    let (base_no_frag, _) = split_fragment(base_uri)
+    let (ref_no_frag, ref_frag) = split_fragment(ref_str)
+    let resolved_base = resolve_uri_no_frag(base_no_frag, ref_no_frag)
+    let frag = match ref_frag {
+        .Some(f) => f,
+        .None => "",
+    }
+    (resolved_base, frag)
+}

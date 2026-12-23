@@ -103,7 +103,7 @@ jobs:
       - run: moon run catalog-pkl:test catalog-python:test catalog-python:package
 
   blood:
-    name: Blood catalog
+    name: Blood packages
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.blood != 'false' }}
     runs-on: ubuntu-latest
@@ -115,7 +115,7 @@ jobs:
         with:
           tools: "blood"
           cache-key: blood
-      - run: moon run catalog-blood:test
+      - run: moon run catalog-blood:test jsonschema-blood:test
 
   model:
     name: Formal models

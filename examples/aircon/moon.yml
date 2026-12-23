@@ -208,7 +208,7 @@ tasks:
     outputs: [".out/programs/**/*"]
 
   test:
-    deps: ["test-programs", "test-rust", "test-go"]
+    deps: ["acid-cat:blood-fetch", "test-programs", "test-rust", "test-go"]
     description: "Write the catalog in each language, run the application on each core and its command line, and call each API."
     script: "node --test --test-timeout=60000 'test/!(webmcp-page).test.ts'"
     env:
@@ -237,6 +237,7 @@ tasks:
       - "/packages/catalog/rust/src/**/*.rs"
       - "/packages/catalog/rust/Cargo.toml"
       - "/packages/catalog/blood/**/*"
+      - "/package.lock"
       - "/workspace.blood"
       - "/packages/core-rust/src/**/*.rs"
       - "/packages/core-go/**/*.go"

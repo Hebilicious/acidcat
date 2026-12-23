@@ -1,0 +1,82 @@
+namespace acidcat.jsonschema
+
+priv enum CompiledRegex {
+    Fast { matcher: regex.Matcher },
+    Pcre { matcher: regex.PcreMatcher },
+}
+
+priv fn compile_regex(pattern: str) -> CompiledRegex fails { regex.Refused } {
+    if !regex.pcre_only_semantics(pattern) {
+        let fast: Option<regex.Matcher> = try {
+            .Some(regex.Matcher.compile(
+                pattern,
+                regex.CompileOptions { unicode: true, budget: regex.BudgetMode.Runtime },
+            )?)
+        } catch {
+            regex.Refused { .. } => .None,
+        }
+        if fast is .Some(m) {
+            return CompiledRegex.Fast { matcher: move m }
+        }
+    }
+    let pcre_pat = rewrite_ecma_dollar_for_pcre(pattern)
+    let pm = regex.compile_pcre_with(pcre_pat, regex.PcreOptions { need_captures: false })?
+    CompiledRegex.Pcre { matcher: move pm }
+}
+
+priv fn regex_matches(r: CompiledRegex, hay: str) -> bool {
+    match r {
+        .Fast { matcher } => regex.is_match(matcher, hay),
+        .Pcre { matcher } => try {
+            matcher.try_is_match(hay)?
+        } catch {
+            regex.MatchLimitExceeded { .. } => false,
+        },
+    }
+}
+
+priv fn rewrite_ecma_dollar_for_pcre(pattern: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let in_class = false
+    let i: u64 = 0
+    while i < pattern.len() {
+        let b = pattern.byte(i)
+        if b == 92u8 {
+            out.push_byte(b)
+            i = i + 1
+            if i < pattern.len() {
+                let step = std.text.scalar_len(pattern.byte(i))
+                let end = std.num.min<u64>(i + step, pattern.len())
+                while i < end {
+                    out.push_byte(pattern.byte(i))
+                    i = i + 1
+                }
+            }
+        } else if b == 91u8 && !in_class {
+            in_class = true
+            out.push_byte(b)
+            i = i + 1
+            if i < pattern.len() && pattern.byte(i) == 94u8 {
+                out.push_byte(94u8)
+                i = i + 1
+            }
+            if i < pattern.len() && pattern.byte(i) == 93u8 {
+                out.push_byte(93u8)
+                i = i + 1
+            }
+        } else if b == 93u8 && in_class {
+            in_class = false
+            out.push_byte(b)
+            i = i + 1
+        } else if b == 36u8 && !in_class {
+            out.push_str("\\z")
+            i = i + 1
+        } else {
+            out.push_byte(b)
+            i = i + 1
+        }
+    }
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => pattern.clone(),
+    }
+}
