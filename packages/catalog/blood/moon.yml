@@ -9,6 +9,8 @@ tasks:
   test:
     description: "Rebuild the example catalogs and the shared test catalogs, byte for byte."
     command: "blood"
-    args: ["--db", ".blood", "test", "acidcat.catalog"]
+    args: ["--db", "packages/catalog/blood/.blood", "test", "acidcat.catalog", "-k", "acidcat.catalog."]
     inputs: ["src/**/*.blood", "examples/**/*.blood", "examples/**/*.acidcat.json", "package.blood", "/workspace.blood", "/packages/catalog/testdata/**/*"]
     toolchains: ["system"]
+    options:
+      runFromWorkspaceRoot: true

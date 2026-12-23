@@ -54,7 +54,7 @@ const RULES = [
   [/^model\/lifecycle\//u, ["model", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
   [/^model\//u, ["model"]],
   [/^examples\//u, ["examples", "site", "site_browsers"]],
-  [/^packages\/.*\/(package\.json|Cargo\.toml|pyproject\.toml|go\.mod)$/u, ["site", "site_browsers"]],
+  [/^packages\/.*\/(package\.json|Cargo\.toml|pyproject\.toml|go\.mod|package\.blood)$/u, ["site", "site_browsers"]],
   [/^packages\/core-[^/]+\/README\.md$/u, ["site", "site_browsers"]],
   [/^packages\/catalog\/pkl\//u, ["catalog_other", "examples"]],
   [/^packages\/catalog\/python\//u, ["catalog_other", "examples"]],
