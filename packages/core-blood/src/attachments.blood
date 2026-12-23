@@ -266,10 +266,6 @@ pub fn SessionAttachments.owner(a: SessionAttachments) -> str {
     }
 }
 
-pub fn SessionAttachments.store_handle(a: SessionAttachments) -> AttachmentStore {
-    a.store.share()
-}
-
 pub fn SessionAttachments.put(
     a: SessionAttachments,
     input: AttachmentPutInput,

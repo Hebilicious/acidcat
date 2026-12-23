@@ -598,7 +598,7 @@ priv fn Session.check_cap_access(
     check_backend_access(access, s.app.declared_scopes, s.scope_cache, s.backend_id)
 }
 
-priv fn check_backend_access(
+pub fn check_backend_access(
     access: Option<std.json.Value>,
     declared_scopes: Option<Vec<str>>,
     cache: ScopeCache,

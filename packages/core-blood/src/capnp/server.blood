@@ -4,11 +4,6 @@ pub const CAPNP_SERVER_POLL_BUSY_NS: u64 = 2_000_000u64
 pub const CAPNP_SERVER_POLL_IDLE_NS: u64 = 15_000_000u64
 pub const CAPNP_GRACEFUL_CLOSE_TIMEOUT_MS: u64 = 3_000u64
 
-pub fn capnp_framing_unpacked() -> acidcat.capnp.FramingMode { acidcat.capnp.FramingMode.Unpacked }
-pub fn capnp_framing_packed() -> acidcat.capnp.FramingMode { acidcat.capnp.FramingMode.Packed }
-pub fn capnp_framing_zstd() -> acidcat.capnp.FramingMode { acidcat.capnp.FramingMode.Zstd }
-pub fn capnp_framing_zstd_stream() -> acidcat.capnp.FramingMode { acidcat.capnp.FramingMode.ZstdStream }
-
 @derive(std.Eq, Copy)
 pub enum CapnpMode {
     Gate,

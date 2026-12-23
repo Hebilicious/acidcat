@@ -1,7 +1,6 @@
 namespace acidcat.core
 
 pub const DEFAULT_BUFFER_LIMIT: u64 = 256u64
-pub const EVENT_INTERNAL_MESSAGE: str = "The event failed."
 
 pub struct SubscribeOptions {
     pub cursor: Option<str> = .None,

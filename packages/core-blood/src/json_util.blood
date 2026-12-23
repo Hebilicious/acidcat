@@ -203,12 +203,6 @@ pub fn sorted_map_keys<V>(m: Map<str, V>) -> Vec<str> {
     out
 }
 
-pub fn sorted_strings(items: Vec<str>) -> Vec<str> {
-    let out = items.clone()
-    out.sort_by { a, b => std.text.cmp(a, b) }
-    out
-}
-
 pub fn json_obj_set(obj: std.json.Value, key: str, move val: std.json.Value) -> std.json.Value {
     let m = json_obj_to_map(obj)
     m.insert(key.clone(), move val)

@@ -13,29 +13,6 @@ priv fn load_fixture_json(rel: str) -> std.json.Value needs { std.sys.Fs } fails
     std.json.Value.parse(text)?
 }
 
-priv fn check(cond: bool, msg: str) {
-    if !cond {
-        let _ = msg
-        assert false
-    }
-}
-
-priv fn eq_str(actual: str, expected: str) {
-    check(actual == expected, "expected '${expected}', got '${actual}'")
-}
-
-priv fn eq_u64(actual: u64, expected: u64) {
-    check(actual == expected, "expected ${expected}, got ${actual}")
-}
-
-priv fn eq_i32(actual: i32, expected: i32) {
-    check(actual == expected, "expected ${expected}, got ${actual}")
-}
-
-priv fn eq_bool(actual: bool, expected: bool) {
-    check(actual == expected, "expected ${expected}, got ${actual}")
-}
-
 priv fn json_items(v: std.json.Value) -> Vec<std.json.Value> {
     match v {
         .List { items } => {
@@ -45,14 +22,6 @@ priv fn json_items(v: std.json.Value) -> Vec<std.json.Value> {
         },
         .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => Vec.with_capacity<std.json.Value>(0u64),
     }
-}
-
-priv fn json_string_array(items: Vec<str>) -> std.json.Value {
-    let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
-    for item in items {
-        out.push(json_str(item))
-    }
-    json_array(move out)
 }
 
 priv fn parse_form(v: std.json.Value) -> OutputForm {
@@ -131,33 +100,43 @@ priv fn parse_fixture_pages(v: std.json.Value) -> Pages {
     Pages { kind: PagesKind.LimitUpTo, maximum: max_val }
 }
 
-priv fn kind_from_name(s: str) -> CallFailureKind {
-    if s == "invalid-input" { return CallFailureKind.InvalidInput }
-    if s == "unauthenticated" { return CallFailureKind.Unauthenticated }
-    if s == "forbidden" { return CallFailureKind.Forbidden }
-    if s == "unavailable" { return CallFailureKind.Unavailable }
-    if s == "rate-limited" { return CallFailureKind.RateLimited }
-    if s == "cancelled" { return CallFailureKind.Cancelled }
-    CallFailureKind.Internal
-}
-
-priv struct TestScopeResolver {
+priv struct AccessCaseState {
     outcomes: Map<str, str>,
     calls: u64,
 }
 
-impl ScopeResolver for TestScopeResolver {
-    fn resolve_scope(mut r: TestScopeResolver, scope_name: str) -> Option<CallFailure> {
-        r.calls = r.calls + 1u64
-        let outcome = match r.outcomes.get_view(scope_name) {
-            .Some(v) => v.to_owned(),
-            .None => "forbidden",
+priv layer AccessCaseBackend(st: std.sync.Shared<std.sync.Mutex<AccessCaseState>>): AppBackend {
+    fn invoke(_bid: u64, _target: str, _id: str, _input: std.json.Value, _att: SessionAttachments, _cancel: CallCancel) -> HandlerOutcome {
+        HandlerOutcome.call_failure(CallFailure.new(CallFailureKind.Internal, "unused"))
+    }
+    fn start_subscription(_bid: u64, _ctx: SubContext, _id: str, _input: std.json.Value, _em: OccurrenceEmitter, _c: CallCancel) -> SubscribeStart {
+        SubscribeStart.Refused { failure: CallFailure.new(CallFailureKind.Internal, "unused") }
+    }
+    fn run_subscription(_bid: u64, _ctx: SubContext, _id: str, _input: std.json.Value, _em: OccurrenceEmitter, _c: CallCancel) {}
+    fn availability(_bid: u64, _id: str) -> Option<AvailabilitySubscription> { .None }
+    fn state(_bid: u64, _id: str) -> Option<StateSubscription> { .None }
+    fn resolve_scope(_bid: u64, scope_name: str) -> Option<CallFailure> {
+        let outcome = std.sync.Shared.with_mutex<AccessCaseState, str>(st) { mut inner =>
+            inner.calls = inner.calls + 1u64
+            match inner.outcomes.get_view(scope_name) {
+                .Some(v) => v.to_owned(),
+                .None => "forbidden",
+            }
         }
         if outcome == "allow" {
             return .None
         }
-        .Some(CallFailure.new(kind_from_name(outcome), outcome))
+        .Some(CallFailure.new(CallFailureKind.from_str(outcome) ?? CallFailureKind.Internal, outcome))
     }
+    fn run_guards(_bid: u64, _id: str) -> Option<CallFailure> { .None }
+    fn on_defect(_bid: u64, _id: str, _msg: str) {}
+    fn is_forwarded(_bid: u64, _id: str) -> bool { false }
+    fn forwarded_capabilities(_bid: u64, _cancel: CancelToken) -> Result<Vec<CapabilityAvailability>, CallFailure> { .Ok([]) }
+    fn forwarded_invoke(_bid: u64, _cancel: CancelToken, _id: str, _input: std.json.Value) -> Outcome {
+        Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "unused"))
+    }
+    fn forwarded_attachment_store(_bid: u64, _id: str) -> Option<AttachmentStore> { .None }
+    fn forwarded_attachment_put(_bid: u64, _id: str, _input: AttachmentPutInput) -> Option<Result<AttachmentMeta, AttachmentError>> { .None }
 }
 
 test "model cases: access-cases.json" {
@@ -165,7 +144,7 @@ test "model cases: access-cases.json" {
     let fixture = load_fixture_json("packages/shared-ts/test/fixtures/access-cases.json")?
     let access_rule = json_get(fixture, "access") ?? json_null()
     let cases = json_items(json_get(fixture, "cases") ?? json_array([]))
-    check(cases.len() > 0u64, "access cases must not be empty")
+    assert cases.len() > 0u64
     for c in cases {
         let outcomes: Map<str, str> = Map.new()
         outcomes.insert("member", json_get_str(c, "member") ?? "forbidden")
@@ -177,22 +156,27 @@ test "model cases: access-cases.json" {
             .None => 0u64,
         }
         let cache = ScopeCache.new()
-        let resolver = TestScopeResolver { outcomes, calls: 0u64 }
+        let st = std.sync.Shared.new_mutex<AccessCaseState>(AccessCaseState { outcomes, calls: 0u64 })
         let declared: Option<Vec<str>> = .Some(["member", "editor", "owner"])
-        let res = check_access<TestScopeResolver>(.Some(access_rule.clone()), declared.clone(), cache, mut resolver)
-        let got = match res {
-            .None => "allow",
-            .Some(cf) => cf.kind.as_str(),
+        provide { AccessCaseBackend(st) } {
+            let res = check_backend_access(.Some(access_rule.clone()), declared, cache, 0u64)
+            let got = match res {
+                .None => "allow",
+                .Some(cf) => cf.kind.as_str(),
+            }
+            assert got == expected_result
+            let calls1 = std.sync.Shared.with_mutex<AccessCaseState, u64>(st) { mut inner => inner.calls }
+            assert calls1 == expected_calls
+            let res2 = check_backend_access(.Some(access_rule.clone()), declared, cache, 0u64)
+            let got2 = match res2 {
+                .None => "allow",
+                .Some(cf) => cf.kind.as_str(),
+            }
+            assert got2 == expected_result
+            let calls2 = std.sync.Shared.with_mutex<AccessCaseState, u64>(st) { mut inner => inner.calls }
+            assert calls2 == expected_calls
         }
-        eq_str(got, expected_result)
-        eq_u64(resolver.calls, expected_calls)
-        let res2 = check_access<TestScopeResolver>(.Some(access_rule.clone()), declared, cache, mut resolver)
-        let got2 = match res2 {
-            .None => "allow",
-            .Some(cf) => cf.kind.as_str(),
-        }
-        eq_str(got2, expected_result)
-        eq_u64(resolver.calls, expected_calls)
+        std.sync.Shared.release_mutex<AccessCaseState>(move st)
         cache.release()
     }
     }
@@ -203,13 +187,13 @@ test "model cases: cli-output-cases.json" {
     let cases = load_fixture_json("packages/shared-ts/test/fixtures/cli-output-cases.json")?
 
     let auto_list = json_items(json_get(cases, "auto") ?? json_array([]))
-    check(auto_list.len() > 0u64, "empty auto cases")
+    assert auto_list.len() > 0u64
     for i in 0..auto_list.len() {
         let c = match auto_list.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let is_term = json_get_bool(c, "isTerminal") ?? false
         let actual = output_form_from_env(is_term, env_from_case(c))
         let expected = parse_form(json_get(c, "form") ?? json_str("json"))
-        check(actual == expected, "auto case ${i} mismatch")
+        assert actual == expected
     }
 
     let prob = json_get(cases, "problems") ?? json_object([])
@@ -225,46 +209,46 @@ test "model cases: cli-output-cases.json" {
         }
     }
     let prob_cases = json_items(json_get(prob, "cases") ?? json_array([]))
-    check(prob_cases.len() > 0u64, "empty problems cases")
+    assert prob_cases.len() > 0u64
     for i in 0..prob_cases.len() {
         let c = match prob_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let out = output_from_fixture_flags(json_get(c, "flags") ?? json_array([]))
         let actual = out.problems(others)
         let expected = json_as_string_vec(json_get(c, "messages") ?? json_array([])) ?? []
-        eq_str(std.text.join(actual, "\n"), std.text.join(expected, "\n"))
+        assert std.text.join(actual, "\n") == std.text.join(expected, "\n")
     }
 
     let choices = json_get(cases, "choices") ?? json_object([])
     let choice_out = output_from_fixture_flags(json_get(choices, "flags") ?? json_array([]))
     let choice_cases = json_items(json_get(choices, "cases") ?? json_array([]))
-    check(choice_cases.len() > 0u64, "empty choices cases")
+    assert choice_cases.len() > 0u64
     for i in 0..choice_cases.len() {
         let c = match choice_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let args = json_as_string_vec(json_get(c, "args") ?? json_array([])) ?? []
         let res = choice_out.choose(args)
         if json_get_str(c, "error") is .Some(exp_err) {
-            eq_str(res.error ?? "", exp_err)
+            assert (res.error ?? "") == exp_err
             continue
         }
-        check(res.error is .None, "choices case ${i} unexpected error")
+        assert res.error is .None
         match json_get(c, "form") {
-            .Some(.Null) | .None => check(res.form is .None, "choices case ${i} expected no form"),
+            .Some(.Null) | .None => assert res.form is .None,
             .Some(fv) => {
                 let exp_form = parse_form(fv)
                 match res.form {
-                    .Some(got_f) => check(got_f == exp_form, "choices case ${i} form mismatch"),
-                    .None => check(false, "choices case ${i} missing form"),
+                    .Some(got_f) => assert got_f == exp_form,
+                    .None => assert false,
                 }
             },
         }
         let exp_rest = json_as_string_vec(json_get(c, "rest") ?? json_array([])) ?? []
-        eq_str(std.text.join(res.rest, "\u{1f}"), std.text.join(exp_rest, "\u{1f}"))
+        assert std.text.join(res.rest, "\u{1f}") == std.text.join(exp_rest, "\u{1f}")
     }
 
     let decisions = json_get(cases, "decisions") ?? json_object([])
     let dec_flags = json_get(decisions, "flags") ?? json_array([])
     let dec_cases = json_items(json_get(decisions, "cases") ?? json_array([]))
-    check(dec_cases.len() > 0u64, "empty decisions cases")
+    assert dec_cases.len() > 0u64
     for i in 0..dec_cases.len() {
         let c = match dec_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let out = output_from_fixture_flags(dec_flags)
@@ -279,30 +263,30 @@ test "model cases: cli-output-cases.json" {
                 .Some(v) => (json_as_i64(v) ?? 0i64).to_i32(),
                 .None => 0i32,
             }
-            eq_str(res.error ?? "", exp_err)
-            eq_i32(res.exit_code, exp_code)
+            assert (res.error ?? "") == exp_err
+            assert res.exit_code == exp_code
             continue
         }
-        check(res.error is .None, "decisions case ${i} unexpected error")
+        assert res.error is .None
         let exp_form = parse_form(json_get(c, "form") ?? json_str("json"))
-        check(res.form == exp_form, "decisions case ${i} form mismatch")
+        assert res.form == exp_form
         let exp_rest = json_as_string_vec(json_get(c, "rest") ?? json_array([])) ?? []
-        eq_str(std.text.join(res.rest, "\u{1f}"), std.text.join(exp_rest, "\u{1f}"))
+        assert std.text.join(res.rest, "\u{1f}") == std.text.join(exp_rest, "\u{1f}")
     }
 
     let help_cases = json_items(json_get(cases, "help") ?? json_array([]))
-    check(help_cases.len() > 0u64, "empty help cases")
+    assert help_cases.len() > 0u64
     for i in 0..help_cases.len() {
         let c = match help_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let out = CliOutput.new()
         add_fixture_flag(mut out, json_get(c, "flag") ?? json_object([]))
         let got = out.help_lines()
         let exp_line = json_get_str(c, "line") ?? ""
-        eq_str(std.text.join(got, "\n"), exp_line)
+        assert std.text.join(got, "\n") == exp_line
     }
 
     let res_cases = json_items(json_get(cases, "results") ?? json_array([]))
-    check(res_cases.len() > 0u64, "empty results cases")
+    assert res_cases.len() > 0u64
     for i in 0..res_cases.len() {
         let c = match res_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let end_str = json_get_str(c, "end") ?? ""
@@ -321,12 +305,12 @@ test "model cases: cli-output-cases.json" {
         let got_kind = output_kind_of(out_schema, defs)
         let want_kind_str = json_get_str(c, "kind") ?? ""
         if want_kind_str == "none" {
-            check(got_kind.kind == OutputKindTag.None, "results case ${i} expected none")
+            assert got_kind.kind == OutputKindTag.None
         } else if want_kind_str == "document" {
-            check(got_kind.kind == OutputKindTag.Document, "results case ${i} expected document")
-            eq_str(got_kind.media_type, json_get_str(c, "mediaType") ?? "")
+            assert got_kind.kind == OutputKindTag.Document
+            assert got_kind.media_type == (json_get_str(c, "mediaType") ?? "")
         } else {
-            check(got_kind.kind == OutputKindTag.Other, "results case ${i} expected other")
+            assert got_kind.kind == OutputKindTag.Other
         }
         let got_written = written_of(outcome, got_kind)
         let want_written = json_get_str(c, "written") ?? ""
@@ -335,11 +319,11 @@ test "model cases: cli-output-cases.json" {
             .Document => "document",
             .Form => "form",
         }
-        eq_str(got_w_str, want_written)
+        assert got_w_str == want_written
     }
 
     let inp_cases = json_items(json_get(cases, "inputs") ?? json_array([]))
-    check(inp_cases.len() > 0u64, "empty inputs cases")
+    assert inp_cases.len() > 0u64
     for i in 0..inp_cases.len() {
         let c = match inp_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let defs = defs_map(c)
@@ -350,11 +334,11 @@ test "model cases: cli-output-cases.json" {
             .Document => "document",
             .Json => "json",
         }
-        eq_str(got_s, json_get_str(c, "reads") ?? "")
+        assert got_s == (json_get_str(c, "reads") ?? "")
     }
 
     let pag_cases = json_items(json_get(cases, "pagings") ?? json_array([]))
-    check(pag_cases.len() > 0u64, "empty pagings cases")
+    assert pag_cases.len() > 0u64
     for i in 0..pag_cases.len() {
         let c = match pag_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let defs = defs_map(c)
@@ -368,41 +352,41 @@ test "model cases: cli-output-cases.json" {
         }
         let got = pages_of(in_sc, out_sc, defs)
         match json_get(c, "pages") {
-            .Some(.Null) | .None => check(got is .None, "pagings case ${i} expected none"),
+            .Some(.Null) | .None => assert got is .None,
             .Some(pv) => {
                 let want = parse_fixture_pages(pv)
                 match got {
-                    .Some(gp) => check(gp == want, "pagings case ${i} mismatch"),
-                    .None => check(false, "pagings case ${i} expected pages"),
+                    .Some(gp) => assert gp == want,
+                    .None => assert false,
                 }
             },
         }
     }
 
     let fp_cases = json_items(json_get(cases, "firstPages") ?? json_array([]))
-    check(fp_cases.len() > 0u64, "empty firstPages cases")
+    assert fp_cases.len() > 0u64
     for i in 0..fp_cases.len() {
         let c = match fp_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let p = parse_fixture_pages(json_get(c, "pages") ?? json_object([]))
         let got = first_page(p, json_get(c, "input") ?? json_object([]))
         let want = json_get(c, "sent") ?? json_object([])
-        check(json_equal(got, want), "firstPages case ${i} mismatch")
+        assert json_equal(got, want)
     }
 
     let ps_cases = json_items(json_get(cases, "pageSteps") ?? json_array([]))
-    check(ps_cases.len() > 0u64, "empty pageSteps cases")
+    assert ps_cases.len() > 0u64
     for i in 0..ps_cases.len() {
         let c = match ps_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let p = parse_fixture_pages(json_get(c, "pages") ?? json_object([]))
         let items_vec = json_items(json_get(c, "items") ?? json_array([]))
         let step = after_page(p, json_get(c, "input") ?? json_object([]), items_vec, json_get(c, "page") ?? json_object([]))
         if json_get(c, "last") is .Some(last_want) {
-            check(step.done, "pageSteps case ${i} expected done")
-            check(json_equal(step.last, last_want), "pageSteps case ${i} last mismatch")
+            assert step.done
+            assert json_equal(step.last, last_want)
         } else {
-            check(!step.done, "pageSteps case ${i} expected not done")
-            check(json_equal(step.next_input, json_get(c, "next") ?? json_object([])), "pageSteps case ${i} next mismatch")
-            check(json_equal(json_array(step.gathered), json_get(c, "gathered") ?? json_array([])), "pageSteps case ${i} gathered mismatch")
+            assert !step.done
+            assert json_equal(step.next_input, json_get(c, "next") ?? json_object([]))
+            assert json_equal(json_array(step.gathered), json_get(c, "gathered") ?? json_array([]))
         }
     }
     }
@@ -435,7 +419,7 @@ test "model cases: cli-alias-cases.json" {
     let events = build_alias_target_entries(json_get(fixture, "events") ?? json_array([]))
 
     let alias_cases = json_items(json_get(fixture, "cases") ?? json_array([]))
-    check(alias_cases.len() > 0u64, "empty alias cases")
+    assert alias_cases.len() > 0u64
     for i in 0..alias_cases.len() {
         let c = match alias_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let has_surface = json_get_bool(c, "surface") ?? false
@@ -461,7 +445,7 @@ test "model cases: cli-alias-cases.json" {
                 fields.push(("input", fi.clone()))
             }
             if a.arguments.len() > 0u64 {
-                fields.push(("arguments", json_string_array(a.arguments)))
+                fields.push(("arguments", json_strings(a.arguments)))
             }
             aliases_json.push(json_object(move fields))
         }
@@ -470,7 +454,7 @@ test "model cases: cli-alias-cases.json" {
             .None => json_null(),
         }
         let actual = json_object([
-            ("errors", json_string_array(res.errors)),
+            ("errors", json_strings(res.errors)),
             ("aliases", json_array(move aliases_json)),
             ("default", def_val),
         ])
@@ -487,14 +471,14 @@ test "model cases: cli-alias-cases.json" {
             ("aliases", json_get(c, "aliases") ?? json_array([])),
             ("default", json_get(c, "default") ?? json_null()),
         ])
-        check(json_equal(actual, expected), "alias case ${i} mismatch:\ngot:  ${actual.encode()}\nwant: ${expected.encode()}")
+        assert json_equal(actual, expected)
     }
 
     let generic = json_get(fixture, "generic") ?? json_object([])
     let g_caps = build_alias_target_entries(json_get(generic, "capabilities") ?? json_array([]))
     let g_evs = build_alias_target_entries(json_get(generic, "events") ?? json_array([]))
     let g_cases = json_items(json_get(generic, "cases") ?? json_array([]))
-    check(g_cases.len() > 0u64, "empty generic cases")
+    assert g_cases.len() > 0u64
     for i in 0..g_cases.len() {
         let c = match g_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let settings = json_get(c, "settings") ?? json_object([])
@@ -504,23 +488,23 @@ test "model cases: cli-alias-cases.json" {
             ("events", g_evs.clone()),
         ])
         let res = check_aliases(cat, target)
-        let got_errs = json_string_array(res.errors)
+        let got_errs = json_strings(res.errors)
         let exp_errs = json_get(c, "errors") ?? json_array([])
-        check(json_equal(got_errs, exp_errs), "generic case ${i} errors mismatch")
+        assert json_equal(got_errs, exp_errs)
         if res.errors.len() > 0u64 { continue }
         let actual_cmds = json_object([
             (CMD_CALL_CAPABILITY.clone(), if res.generic.call.len() == 0u64 { json_null() } else { json_str(res.generic.call) }),
             (CMD_LIST_CATALOG.clone(), if res.generic.list.len() == 0u64 { json_null() } else { json_str(res.generic.list) }),
             (CMD_WATCH_EVENT.clone(), if res.generic.watch.len() == 0u64 { json_null() } else { json_str(res.generic.watch) }),
         ])
-        check(json_equal(actual_cmds, json_get(c, "commands") ?? json_object([])), "generic case ${i} commands mismatch")
-        eq_bool(res.generic.help, json_get_bool(c, "help") ?? false)
+        assert json_equal(actual_cmds, json_get(c, "commands") ?? json_object([]))
+        assert res.generic.help == (json_get_bool(c, "help") ?? false)
     }
 
     let readings = json_get(fixture, "readings") ?? json_object([])
     let vflags = json_as_string_vec(json_get(readings, "valueFlags") ?? json_array([])) ?? []
     let r_cases = json_items(json_get(readings, "cases") ?? json_array([]))
-    check(r_cases.len() > 0u64, "empty readings cases")
+    assert r_cases.len() > 0u64
     for i in 0..r_cases.len() {
         let c = match r_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let positions: Vec<Position> = []
@@ -536,12 +520,12 @@ test "model cases: cli-alias-cases.json" {
         let args = json_as_string_vec(json_get(c, "args") ?? json_array([])) ?? []
         let got = read_arguments(args, positions, vflags)
         if json_get(c, "read") is .Some(want_read) {
-            check(got.missing_value is .None, "readings case ${i} unexpected missingValue")
+            assert got.missing_value is .None
             let want_vec = json_as_string_vec(want_read) ?? []
-            eq_str(std.text.join(got.args, "\u{1f}"), std.text.join(want_vec, "\u{1f}"))
+            assert std.text.join(got.args, "\u{1f}") == std.text.join(want_vec, "\u{1f}")
         } else {
             let want_flag = json_get_str(c, "missingValue") ?? ""
-            eq_str(got.missing_value ?? "", want_flag)
+            assert (got.missing_value ?? "") == want_flag
         }
     }
     }
@@ -560,22 +544,22 @@ test "model cases: cli-filter-cases.json" {
         }
     }
     let cases = json_items(json_get(fixture, "cases") ?? json_array([]))
-    check(cases.len() > 0u64, "empty filter cases")
+    assert cases.len() > 0u64
     for i in 0..cases.len() {
         let c = match cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let texts = json_as_string_vec(json_get(c, "texts") ?? json_array([])) ?? []
         let parsed = parse_filters(fields, texts)
         if json_get_str(c, "error") is .Some(exp_err) {
             match parsed {
-                .Ok(_) => check(false, "filter case ${i} expected error: ${exp_err}"),
-                .Err(e) => eq_str(e.message, exp_err),
+                .Ok(_) => assert false,
+                .Err(e) => assert e.message == exp_err,
             }
         } else {
             match parsed {
-                .Err(e) => check(false, "filter case ${i} unexpected error: ${e.message}"),
+                .Err(e) => assert false,
                 .Ok(got_filters) => {
                     let want = json_get(c, "filters") ?? json_array([])
-                    check(json_equal(json_array(got_filters), want), "filter case ${i} mismatch")
+                    assert json_equal(json_array(got_filters), want)
                 },
             }
         }
@@ -600,7 +584,7 @@ test "model cases: cli-flagsets-cases.json" {
     let fixture = load_fixture_json("packages/spec-ts/test/fixtures/cli-flagsets-cases.json")?
 
     let val_cases = json_items(json_get(fixture, "validationCases") ?? json_array([]))
-    check(val_cases.len() > 0u64, "empty flagset validation cases")
+    assert val_cases.len() > 0u64
     for i in 0..val_cases.len() {
         let row = match val_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let inp = json_get(row, "input") ?? json_object([])
@@ -616,7 +600,7 @@ test "model cases: cli-flagsets-cases.json" {
                 ("properties", json_object(move child_props)),
             ]
             if json_get_bool(inp, "primaryRequired") ?? false {
-                fields.push(("required", json_string_array(["address"])))
+                fields.push(("required", json_strings(["address"])))
             }
             json_object(move fields)
         } else {
@@ -639,14 +623,14 @@ test "model cases: cli-flagsets-cases.json" {
             cli_opts_fields.push(("aliases", json_object([
                 ("run", json_object([
                     ("capability", json_str("impl.run")),
-                    ("arguments", json_string_array(["capnp"])),
+                    ("arguments", json_strings(["capnp"])),
                 ])),
             ])))
         }
         let audience = if json_get_bool(inp, "inTarget") ?? false {
-            json_string_array(["cli", "other"])
+            json_strings(["cli", "other"])
         } else {
-            json_string_array(["other"])
+            json_strings(["other"])
         }
         let cap_fields: Vec<(str, std.json.Value)> = [
             ("description", json_str("Run.")),
@@ -654,13 +638,13 @@ test "model cases: cli-flagsets-cases.json" {
             ("input", json_object([("type", json_str("object")), ("properties", json_object(move top_props))])),
         ]
         if !(json_get_bool(inp, "propVisible") ?? true) {
-            cap_fields.push(("inputPropertyAudience", json_object([("capnp", json_string_array(["other"]))])))
+            cap_fields.push(("inputPropertyAudience", json_object([("capnp", json_strings(["other"]))])))
         }
         let catalog = json_object([
             ("acidcat", json_str("0.1")),
             ("targets", json_object([
-                ("cli", json_object([("surfaces", json_string_array(["cli"])), ("options", json_object([("cli", json_object(move cli_opts_fields))]))])),
-                ("other", json_object([("surfaces", json_string_array(["http"]))])),
+                ("cli", json_object([("surfaces", json_strings(["cli"])), ("options", json_object([("cli", json_object(move cli_opts_fields))]))])),
+                ("other", json_object([("surfaces", json_strings(["http"]))])),
             ])),
             ("capabilities", json_object([("impl.run", json_object(move cap_fields))])),
         ])
@@ -668,11 +652,11 @@ test "model cases: cli-flagsets-cases.json" {
         let alias_errs = check_aliases(project_target_catalog(catalog, "cli"), "cli").errors
         let is_valid = flag_errs.len() == 0u64 && alias_errs.len() == 0u64
         let want_valid = json_get_bool(row, "valid") ?? false
-        eq_bool(is_valid, want_valid)
+        assert is_valid == want_valid
     }
 
     let run_cases = json_items(json_get(fixture, "runtimeCases") ?? json_array([]))
-    check(run_cases.len() > 0u64, "empty flagset runtime cases")
+    assert run_cases.len() > 0u64
     for i in 0..run_cases.len() {
         let row = match run_cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let inp = json_get(row, "input") ?? json_object([])
@@ -686,7 +670,7 @@ test "model cases: cli-flagsets-cases.json" {
             ])),
         ]
         if json_get_bool(inp, "hasRequiredChild") ?? false {
-            wh_fields.push(("required", json_string_array(["cert"])))
+            wh_fields.push(("required", json_strings(["cert"])))
         }
         let in_fields: Vec<(str, std.json.Value)> = [
             ("type", json_str("object")),
@@ -696,7 +680,7 @@ test "model cases: cli-flagsets-cases.json" {
             ])),
         ]
         if json_get_bool(inp, "topRequired") ?? false {
-            in_fields.push(("required", json_string_array(["webhook"])))
+            in_fields.push(("required", json_strings(["webhook"])))
         }
         let args: Vec<str> = []
         if json_get_bool(inp, "stdinRequested") ?? false {
@@ -721,25 +705,25 @@ test "model cases: cli-flagsets-cases.json" {
         let want_outcome = json_get_str(want, "outcome") ?? ""
         if want_outcome == "missing-required" {
             match parsed_res {
-                .Ok(_) => check(false, "flagset runtime case ${i} expected missing-required"),
+                .Ok(_) => assert false,
                 .Err(u) => {
                     let want_code = match json_get(want, "exitCode") {
                         .Some(v) => (json_as_i64(v) ?? 0i64).to_i32(),
                         .None => EXIT_INVALID_INPUT,
                     }
-                    eq_i32(u.code, want_code)
-                    check(u.message.contains("--webhook-cert"), "flagset runtime case ${i} expected --webhook-cert in ${u.message}")
+                    assert u.code == want_code
+                    assert u.message.contains("--webhook-cert")
                 },
             }
         } else {
             match parsed_res {
-                .Err(u) => check(false, "flagset runtime case ${i} unexpected error: ${u.message}"),
+                .Err(u) => assert false,
                 .Ok(parsed) => {
                     let has_wh = parsed.get_view("webhook") is .Some(_)
                     let want_inc = json_get_bool(want, "includeProperty") ?? false
-                    eq_bool(has_wh, want_inc)
+                    assert has_wh == want_inc
                     if want_outcome == "empty-object" {
-                        check(json_equal(json_get(parsed, "webhook") ?? json_null(), json_object([])), "expected empty object")
+                        assert json_equal(json_get(parsed, "webhook") ?? json_null(), json_object([]))
                     }
                 },
             }
@@ -752,21 +736,24 @@ test "model cases: verdict.json" {
     provide { std.sys.Host } {
     let fixture = load_fixture_json("test-support/verdict.json")?
     let cases = json_items(fixture)
-    check(cases.len() > 0u64, "empty verdict cases")
+    assert cases.len() > 0u64
     for i in 0..cases.len() {
         let c = match cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let negative = json_get_bool(c, "negative") ?? false
+        let want_exit_code = (json_get_i64(c, "exitCode") ?? 0i64).to_i32()
+        let want_is_error = json_get_bool(c, "isError") ?? false
         let out = if negative {
             Outcome.negative_value(json_object([("n", json_int(1i64))]))
         } else {
             Outcome.value(json_object([("n", json_int(1i64))]))
         }
         match out {
-            .Value { negative: got_neg, .. } => eq_bool(got_neg, negative),
-            .Failure { .. } | .CallFailure { .. } => check(false, "expected Value outcome"),
+            .Value { negative: got_neg, .. } => assert got_neg == negative,
+            .Failure { .. } | .CallFailure { .. } => assert false,
         }
-        eq_i32(verdict_cli_exit_code(negative), if negative { EXIT_FAILURE } else { EXIT_VALUE })
-        eq_bool(verdict_mcp_is_error(negative), negative)
+        assert verdict_cli_exit_code(negative) == want_exit_code
+        let mcp_res = mcp_tool_result(out, true)
+        assert (json_get_bool(mcp_res, "isError") ?? false) == want_is_error
     }
     }
 }
@@ -798,7 +785,7 @@ test "model cases: input-property-audience.json" {
     provide { std.sys.Host } {
     let fixture = load_fixture_json("test-support/input-property-audience.json")?
     let cases = json_items(fixture)
-    check(cases.len() > 0u64, "empty input-property-audience cases")
+    assert cases.len() > 0u64
     for i in 0..cases.len() {
         let c = match cases.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
         let restricted = json_get_bool(c, "restricted") ?? false
@@ -806,7 +793,7 @@ test "model cases: input-property-audience.json" {
         let visible = json_get_bool(c, "visible") ?? false
         let cap_fields: Vec<(str, std.json.Value)> = [
             ("description", json_str("Check the unit.")),
-            ("audience", json_string_array(["cli", "mcp"])),
+            ("audience", json_strings(["cli", "mcp"])),
             ("input", json_object([
                 ("type", json_str("object")),
                 ("properties", json_object([("strict", json_object([("type", json_str("boolean"))]))])),
@@ -814,21 +801,21 @@ test "model cases: input-property-audience.json" {
             ("output", json_object([("type", json_str("boolean"))])),
         ]
         if restricted {
-            let targets = if listed { json_string_array(["cli", "mcp"]) } else { json_string_array(["cli"]) }
+            let targets = if listed { json_strings(["cli", "mcp"]) } else { json_strings(["cli"]) }
             cap_fields.push(("inputPropertyAudience", json_object([("strict", targets)])))
         }
         let catalog = json_object([
             ("acidcat", json_str("0.1")),
             ("targets", json_object([
-                ("cli", json_object([("surfaces", json_string_array(["cli"]))])),
-                ("mcp", json_object([("surfaces", json_string_array(["mcp"]))])),
+                ("cli", json_object([("surfaces", json_strings(["cli"]))])),
+                ("mcp", json_object([("surfaces", json_strings(["mcp"]))])),
             ])),
             ("capabilities", json_object([("unit.check", json_object(move cap_fields))])),
         ])
         let app = match App.from_json(catalog, AppBuildOptions {}) {
             .Ok(a) => a,
             .Err(msg) => {
-                check(false, "App.build failed: ${msg}")
+                assert false
                 return
             },
         }
@@ -839,20 +826,20 @@ test "model cases: input-property-audience.json" {
         let p_in = json_get(p_entry, "input") ?? json_object([])
         let p_props = json_get(p_in, "properties") ?? json_object([])
         let is_vis = p_props.get_view("strict") is .Some(_)
-        eq_bool(is_vis, visible)
+        assert is_vis == visible
         let cancel = CancelToken.new()
         let out = provide { EchoBackend } {
             sess.invoke(cancel, "unit.check", json_object([("strict", json_bool(true))]))
         }
         if visible {
             match out {
-                .Value { value, .. } => check(json_equal(value, json_bool(true)), "expected true"),
-                .Failure { .. } | .CallFailure { .. } => check(false, "expected value when visible"),
+                .Value { value, .. } => assert json_equal(value, json_bool(true)),
+                .Failure { .. } | .CallFailure { .. } => assert false,
             }
         } else {
             match out {
-                .CallFailure { failure } => check(failure.kind == CallFailureKind.InvalidInput, "expected invalid-input when hidden"),
-                .Value { .. } | .Failure { .. } => check(false, "expected call failure when hidden"),
+                .CallFailure { failure } => assert failure.kind == CallFailureKind.InvalidInput,
+                .Value { .. } | .Failure { .. } => assert false,
             }
         }
         cancel.release()
@@ -866,7 +853,7 @@ test "model cases: output-views.json" {
     provide { std.sys.Host } {
     let fixture = load_fixture_json("test-support/output-views.json")?
     let cases = json_items(fixture)
-    check(cases.len() > 0u64, "empty output-views cases")
+    assert cases.len() > 0u64
     let views = json_object([
         ("first", json_object([("select", json_str("/a~1b~0c")), ("contentMediaType", json_str("text/plain"))])),
         ("second", json_object([("select", json_str("/second")), ("contentMediaType", json_str("text/plain"))])),
@@ -892,19 +879,19 @@ test "model cases: output-views.json" {
         let parsed = parse_view_args(entry, args, [], ViewChoice {})
         match parsed {
             .Err(cf) => {
-                eq_str(selected, "error")
-                check(cf.kind == CallFailureKind.InvalidInput, "expected invalid-input")
+                assert selected == "error"
+                assert cf.kind == CallFailureKind.InvalidInput
             },
             .Ok(va) => {
                 let proj = project_view(va.choice, views, ["first", "second"], report)
                 if selected == "error" {
                     match proj {
-                        .Err(cf) => check(cf.kind == CallFailureKind.InvalidInput, "expected invalid-input"),
-                        .Ok(_) => check(false, "output-views case ${i} expected error"),
+                        .Err(cf) => assert cf.kind == CallFailureKind.InvalidInput,
+                        .Ok(_) => assert false,
                     }
                 } else {
                     match proj {
-                        .Err(cf) => check(false, "output-views case ${i} unexpected error: ${cf.message}"),
+                        .Err(cf) => assert false,
                         .Ok(pr) => {
                             let want_val = if selected == "first" {
                                 json_str("")
@@ -914,8 +901,8 @@ test "model cases: output-views.json" {
                                 report
                             }
                             let want_media = if selected == "full" { "application/json" } else { "text/plain" }
-                            eq_str(pr.media_type, want_media)
-                            check(json_equal(pr.value, want_val), "output-views case ${i} value mismatch")
+                            assert pr.media_type == want_media
+                            assert json_equal(pr.value, want_val)
                         },
                     }
                 }
@@ -929,16 +916,16 @@ test "runtime: watch, occurrences ring buffer, and attachment store" {
     provide { std.sys.Host } {
     let aw = AvailabilityWatch.new(Availability.available())
     let sub = aw.subscribe()
-    check(aw.get().available, "initial available")
+    assert aw.get().available
     aw.set(Availability.unavailable("offline"))
     let cancel = CancelToken.new()
     let cc = CallCancel.single(cancel.share())
-    check(sub.changed(cc), "expected availability update")
+    assert sub.changed(cc)
     let v = sub.snapshot()
-    check(!v.available, "updated unavailable")
-    eq_str(v.reason, "offline")
+    assert !v.available
+    assert v.reason == "offline"
     aw.close()
-    check(!sub.changed(cc), "expected false after close")
+    assert !sub.changed(cc)
     cc.release()
     sub.release()
     aw.release()
@@ -951,19 +938,19 @@ test "runtime: watch, occurrences ring buffer, and attachment store" {
     em.end_complete()
     match occ.next(cancel) {
         .Value { occurrence: o1 } => {
-            check(o1.truncated, "first surviving item after drop must be truncated")
-            check(json_equal(o1.data, json_int(2i64)), "expected 2")
+            assert o1.truncated
+            assert json_equal(o1.data, json_int(2i64))
         },
-        .Error { .. } | .Done => check(false, "expected o1"),
+        .Error { .. } | .Done => assert false,
     }
     match occ.next(cancel) {
         .Value { occurrence: o2 } => {
-            check(!o2.truncated, "subsequent item not truncated")
-            check(json_equal(o2.data, json_int(3i64)), "expected 3")
+            assert !o2.truncated
+            assert json_equal(o2.data, json_int(3i64))
         },
-        .Error { .. } | .Done => check(false, "expected o2"),
+        .Error { .. } | .Done => assert false,
     }
-    check(occ.next(cancel) is .Done, "expected Done")
+    assert occ.next(cancel) is .Done
     em.release()
     occ.release()
 
@@ -980,16 +967,16 @@ test "runtime: watch, occurrences ring buffer, and attachment store" {
     let meta = match put_ok {
         .Ok(m) => m,
         .Err(e) => {
-            check(false, "put failed: ${e.message}")
+            assert false
             store.release()
             cancel.release()
             return
         },
     }
-    eq_u64(meta.size, 5u64)
-    eq_str(meta.sha256, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
-    check(store.get(meta.handle, "sess-b") is .None, "cross-owner get must fail")
-    check(store.get(meta.handle, "sess-a") is .Some(_), "same-owner get must succeed")
+    assert meta.size == 5u64
+    assert meta.sha256 == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    assert store.get(meta.handle, "sess-b") is .None
+    assert store.get(meta.handle, "sess-a") is .Some(_)
     let too_big = store.put(
         StorePutOptions { owner: "sess-a" },
         AttachmentPutInput {
@@ -1000,14 +987,14 @@ test "runtime: watch, occurrences ring buffer, and attachment store" {
         },
     )
     match too_big {
-        .Err(e) => check(e.kind == AttachmentErrorKind.TooLarge, "expected TooLarge"),
-        .Ok(_) => check(false, "expected TooLarge"),
+        .Err(e) => assert e.kind == AttachmentErrorKind.TooLarge,
+        .Ok(_) => assert false,
     }
-    check(store.keep(meta.handle, "sess-a"), "keep must succeed")
+    assert store.keep(meta.handle, "sess-a")
     store.delete(meta.handle, "sess-a", DeleteOptions { force: false })
-    check(store.head(meta.handle, "sess-a") is .Some(_), "kept attachment survives session cleanup")
+    assert store.head(meta.handle, "sess-a") is .Some(_)
     store.delete(meta.handle, "sess-a", DeleteOptions { force: true })
-    check(store.head(meta.handle, "sess-a") is .None, "removed when force=true")
+    assert store.head(meta.handle, "sess-a") is .None
     store.release()
     cancel.release()
     }
@@ -1031,27 +1018,27 @@ test "cli: shared failure-tag formatters and validation" {
     formats.add_failure_tag("Offline")
     formats.add_failure("probe.second")
     let probs = formats.problems("cli", ["probe.first", "probe.second"], [], ["Offline"])
-    eq_u64(probs.len(), 0u64)
+    assert probs.len() == 0u64
 
     let ui = CliUi.new(false)
     let err_val = json_object([("_tag", json_str("Offline")), ("reason", json_str("cable"))])
     let r1 = provide { CustomTagFormatter } {
         formats.render(FormattedKind.Failure, "probe.first", err_val, ui)
     }
-    eq_str(r1, "offline: cable")
+    assert r1 == "offline: cable"
     let r2 = provide { CustomTagFormatter } {
         formats.render(FormattedKind.Failure, "probe.second", err_val, ui)
     }
-    eq_str(r2, "second-override")
+    assert r2 == "second-override"
 
     let dup = CliFormats.new()
     dup.add_failure_tag("Offline")
     dup.add_failure_tag("Offline")
-    eq_u64(dup.problems("cli", [], [], ["Offline"]).len(), 1u64)
+    assert dup.problems("cli", [], [], ["Offline"]).len() == 1u64
 
     let unknown = CliFormats.new()
     unknown.add_failure_tag("Unused")
-    eq_u64(unknown.problems("cli", [], [], ["Offline"]).len(), 1u64)
+    assert unknown.problems("cli", [], [], ["Offline"]).len() == 1u64
 }
 
 priv struct RefreshHookState {
@@ -1218,7 +1205,7 @@ priv fn drop_http_test_server_item(move item: HttpTestServerItem) {
 test "model cases: test-support/http-refresh.json and HTTP Unix socket round-trip" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let .Some(mixed_app) = build_mixed_http_app() else {
-            check(false, "mixed app build failed")
+            assert false
             return
         }
         let srv_state = std.sync.Shared.new_mutex<MixedServerState>(MixedServerState {
@@ -1264,7 +1251,7 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
 
             let base_url_opt: Option<str> = try { .Some(ready_ch.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
             let base_url = base_url_opt ?? "unready"
-            check(base_url.starts_with("http://127.0.0.1:"), "expected bound TCP URL")
+            assert base_url.starts_with("http://127.0.0.1:")
 
             let client_res = HttpClient.new("${base_url}/api")
             let hook_state = std.sync.Shared.new_mutex<RefreshHookState>(RefreshHookState {
@@ -1283,28 +1270,28 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
                 provide { RefreshClientHooks(hook_state) } {
                     let req_cancel = CancelToken.new()
                     match client.capabilities(req_cancel) {
-                        .Ok(listed) => eq_u64(listed.len(), 4u64),
-                        .Err(cf) => check(false, "capabilities failed: ${cf.message}"),
+                        .Ok(listed) => assert listed.len() == 4u64,
+                        .Err(cf) => assert false,
                     }
 
                     match client.invoke(req_cancel, "mixed.me", json_object([])) {
-                        .CallFailure { failure } => check(failure.kind == CallFailureKind.Unauthenticated, "expected unauthenticated"),
-                        .Value { .. } | .Failure { .. } => check(false, "expected call failure"),
+                        .CallFailure { failure } => assert failure.kind == CallFailureKind.Unauthenticated,
+                        .Value { .. } | .Failure { .. } => assert false,
                     }
                     let (ls, lwa) = std.sync.Shared.with_mutex<RefreshHookState, (u16, str)>(hook_state) { mut h =>
                         (h.last_status, h.last_www_auth.clone())
                     }
-                    eq_u64(ls.to_u64(), 401u64)
-                    eq_str(lwa, "Bearer realm=\"api\"")
+                    assert ls.to_u64() == 401u64
+                    assert lwa == "Bearer realm=\"api\""
 
                     let raw_opt: Option<std.json.Value> = try {
                         .Some(load_fixture_json("test-support/http-refresh.json")?)
                     } catch {
                         std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .None,
                     }
-                    check(raw_opt is .Some(_), "failed to load test-support/http-refresh.json")
+                    assert raw_opt is .Some(_)
                     if raw_opt is .Some(.List { items: cases }) {
-                        check(cases.len() >= 7u64, "expected at least 7 http-refresh cases")
+                        assert cases.len() >= 7u64
                         for i in 0..cases.len() {
                             let c = cases.get(i).clone()
                             let cid = json_get_str(c, "id") ?? ""
@@ -1338,32 +1325,32 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
                             let (got_hooks, got_statuses, wrong_id) = std.sync.Shared.with_mutex<RefreshHookState, (u64, Vec<u16>, bool)>(hook_state) { mut h =>
                                 (h.hooks, h.statuses.clone(), h.wrong_id)
                             }
-                            check(!wrong_id, "refresh case ${i} received wrong capability id")
-                            eq_u64(got_hooks, want_hooks)
-                            eq_u64(got_statuses.len(), want_statuses.len())
+                            assert !wrong_id
+                            assert got_hooks == want_hooks
+                            assert got_statuses.len() == want_statuses.len()
                             for j in 0..want_statuses.len() {
-                                eq_u64(got_statuses[j].to_u64(), want_statuses[j].to_u64())
+                                assert got_statuses[j].to_u64() == want_statuses[j].to_u64()
                             }
                             let final_status = want_statuses[want_statuses.len() - 1u64]
                             if final_status == 200u16 {
-                                check(out is .Value { .. }, "case ${i} expected Value")
+                                assert out is .Value { .. }
                             } else if final_status == 401u16 {
                                 match out {
-                                    .CallFailure { failure } => check(failure.kind == CallFailureKind.Unauthenticated, "case ${i} expected 401"),
-                                    .Value { .. } | .Failure { .. } => check(false, "case ${i} expected 401"),
+                                    .CallFailure { failure } => assert failure.kind == CallFailureKind.Unauthenticated,
+                                    .Value { .. } | .Failure { .. } => assert false,
                                 }
                             } else if final_status == 403u16 {
                                 match out {
-                                    .CallFailure { failure } => check(failure.kind == CallFailureKind.Forbidden, "case ${i} expected 403"),
-                                    .Value { .. } | .Failure { .. } => check(false, "case ${i} expected 403"),
+                                    .CallFailure { failure } => assert failure.kind == CallFailureKind.Forbidden,
+                                    .Value { .. } | .Failure { .. } => assert false,
                                 }
                             } else if final_status == 429u16 {
                                 match out {
                                     .CallFailure { failure } => {
-                                        check(failure.kind == CallFailureKind.RateLimited, "case ${i} expected 429")
-                                        check(failure.retry_after_seconds == .Some(30u64), "case ${i} expected retryAfterSeconds 30")
+                                        assert failure.kind == CallFailureKind.RateLimited
+                                        assert failure.retry_after_seconds == .Some(30u64)
                                     },
-                                    .Value { .. } | .Failure { .. } => check(false, "case ${i} expected 429"),
+                                    .Value { .. } | .Failure { .. } => assert false,
                                 }
                             }
                         }
@@ -1375,28 +1362,28 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
                         media_type: "application/octet-stream",
                         data: payload,
                     }) {
-                        .Err(e) => check(false, "upload failed: ${e.message}"),
+                        .Err(e) => assert false,
                         .Ok(meta) => {
-                            eq_u64(meta.size, 6u64)
+                            assert meta.size == 6u64
                             match client.head_attachment(req_cancel, meta.handle) {
-                                .Ok(.Some(hm)) => eq_u64(hm.size, 6u64),
-                                .Ok(.None) | .Err(_) => check(false, "head_attachment failed"),
+                                .Ok(.Some(hm)) => assert hm.size == 6u64,
+                                .Ok(.None) | .Err(_) => assert false,
                             }
                             match client.download_attachment(req_cancel, meta.handle) {
-                                .Ok(.Some(att)) => eq_u64(att.data.len(), 6u64),
-                                .Ok(.None) | .Err(_) => check(false, "download_attachment failed"),
+                                .Ok(.Some(att)) => assert att.data.len() == 6u64,
+                                .Ok(.None) | .Err(_) => assert false,
                             }
-                            check(client.delete_attachment(req_cancel, meta.handle).is_ok(), "delete_attachment failed")
+                            assert client.delete_attachment(req_cancel, meta.handle).is_ok()
                             match client.head_attachment(req_cancel, meta.handle) {
                                 .Ok(.None) => {},
-                                .Ok(.Some(_)) | .Err(_) => check(false, "expected 404 after delete"),
+                                .Ok(.Some(_)) | .Err(_) => assert false,
                             }
                         },
                     }
                     req_cancel.release()
                 }
             } else {
-                check(false, "HttpClient.new failed")
+                assert false
             }
 
             std.sync.Shared.release_mutex<RefreshHookState>(move hook_state)
@@ -1415,7 +1402,7 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
             std.sys.IoError { .. } => .None,
         }
         let .Some(tmp_dir) = move tmp_opt else {
-            check(false, "tempdir failed")
+            assert false
             return
         }
         let sock_path = std.path.join(tmp_dir.path(), "api.sock")
@@ -1455,22 +1442,22 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
                 }
             }
             let u_ready_ok: bool = try { let _ = u_ready.recv()?; true } catch { std.sync.ChannelClosed { .. } => false }
-            check(u_ready_ok, "expected unix server ready")
+            assert u_ready_ok
             if HttpClient.new("http://localhost/api") is .Ok(base_c) {
                 let u_client = base_c.with_unix_socket(sock_path)
                 provide { NoopClientHooks } {
                     let c_tok = CancelToken.new()
                     match u_client.invoke(c_tok, "mixed.public", json_object([])) {
                         .Value { value, negative } => {
-                            check(!negative, "expected positive verdict")
-                            check(json_get_bool(value, "ok") == .Some(true), "expected ok=true over Unix socket")
+                            assert !negative
+                            assert json_get_bool(value, "ok") == .Some(true)
                         },
-                        .Failure { .. } | .CallFailure { .. } => check(false, "Unix socket invoke failed"),
+                        .Failure { .. } | .CallFailure { .. } => assert false,
                     }
                     c_tok.release()
                 }
             } else {
-                check(false, "unix client failed")
+                assert false
             }
             u_stop.cancel()
             std.tasks.Task.join_ok<()>(move u_task)
@@ -1488,43 +1475,43 @@ test "model cases: server-card-names.json default card names, card validation, C
     provide { std.sys.Host } {
         let cases_raw = try { load_fixture_json("test-support/server-card-names.json")? } catch { _ => { assert false; json_null() } }
         let cases = json_items(cases_raw)
-        check(cases.len() >= 10u64, "expected server-card-names cases")
+        assert cases.len() >= 10u64
         for c in cases {
             let host = json_get_str(c, "host") ?? ""
             let name = json_get_str(c, "name") ?? ""
             let expected = json_get_str(c, "expected") ?? ""
-            eq_str(mcp_default_card_name(host, name), expected)
+            assert mcp_default_card_name(host, name) == expected
         }
 
-        check(mcp_is_card_name("com.example/aircon"), "valid card name")
-        check(!mcp_is_card_name("no-slash"), "missing slash")
-        check(!mcp_is_card_name("a/"), "empty server name")
-        check(!mcp_is_card_name("/b"), "empty namespace")
-        check(mcp_is_version_range("^1.2.3"), "caret is range")
-        check(mcp_is_version_range("1.x"), "1.x is range")
-        check(mcp_is_version_range("1.0.0 - 2.0.0"), "hyphen range")
-        check(!mcp_is_version_range("1.2.3-beta.1"), "prerelease is not range")
-        eq_str(mcp_default_card_description(["", "", ""]), "MCP server")
+        assert mcp_is_card_name("com.example/aircon")
+        assert !mcp_is_card_name("no-slash")
+        assert !mcp_is_card_name("a/")
+        assert !mcp_is_card_name("/b")
+        assert mcp_is_version_range("^1.2.3")
+        assert mcp_is_version_range("1.x")
+        assert mcp_is_version_range("1.0.0 - 2.0.0")
+        assert !mcp_is_version_range("1.2.3-beta.1")
+        assert mcp_default_card_description(["", "", ""]) == "MCP server"
         let long_desc = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         let clipped = mcp_default_card_description([long_desc])
-        check(clipped.ends_with("…"), "long description truncated with ellipsis")
+        assert clipped.ends_with("…")
         match mcp_ascii_host("bücher.example") {
-            .Some(h) => eq_str(h, "xn--bcher-kva.example"),
-            .None => check(false, "punycode host failed"),
+            .Some(h) => assert h == "xn--bcher-kva.example",
+            .None => assert false,
         }
 
-        check(mcp_is_valid_cidr("203.0.113.0/24"), "valid IPv4 CIDR")
-        check(mcp_is_valid_cidr("2001:db8::/32"), "valid IPv6 CIDR")
-        check(!mcp_is_valid_cidr("203.0.113.0/33"), "IPv4 prefix > 32 invalid")
-        check(!mcp_is_valid_cidr("203.0.113.0/08"), "leading zero invalid")
+        assert mcp_is_valid_cidr("203.0.113.0/24")
+        assert mcp_is_valid_cidr("2001:db8::/32")
+        assert !mcp_is_valid_cidr("203.0.113.0/33")
+        assert !mcp_is_valid_cidr("203.0.113.0/08")
         let lo_addr = try { std.sys.SocketAddr.parse_ip("127.0.0.1", 443u16)? } catch { std.Malformed { .. } => { assert false; std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0u32 }, port: 0u16 } } }
         let pub_addr = try { std.sys.SocketAddr.parse_ip("93.184.216.34", 443u16)? } catch { std.Malformed { .. } => { assert false; std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0u32 }, port: 0u16 } } }
-        check(!mcp_is_globally_routable(lo_addr), "127.0.0.1 must not be globally routable")
-        check(mcp_is_globally_routable(pub_addr), "93.184.216.34 must be globally routable")
+        assert !mcp_is_globally_routable(lo_addr)
+        assert mcp_is_globally_routable(pub_addr)
 
-        check(is_skill_name("fixture-guide"), "valid skill name")
-        check(!is_skill_name("Bad-Name"), "uppercase rejected")
-        check(!is_skill_name("bad--name"), "double hyphen rejected")
+        assert is_skill_name("fixture-guide")
+        assert !is_skill_name("Bad-Name")
+        assert !is_skill_name("bad--name")
         let sk_dir = if std.sys.Fs.exists("packages/cli/conformance/mcp-skills/fixture-guide") ?? false {
             "packages/cli/conformance/mcp-skills/fixture-guide"
         } else {
@@ -1533,19 +1520,19 @@ test "model cases: server-card-names.json default card names, card validation, C
         match Skill.from_dir("fixture-guide", sk_dir) {
             .Ok(sk) => match build_served_skill("fixture-guide", .Some(sk)) {
                 .Ok(served) => {
-                    eq_str(served.uri, "skill://fixture-guide/SKILL.md")
-                    eq_str(served.name, "fixture-guide")
-                    check(served.files.len() == 3u64, "expected 3 files in fixture-guide")
+                    assert served.uri == "skill://fixture-guide/SKILL.md"
+                    assert served.name == "fixture-guide"
+                    assert served.files.len() == 3u64
                 },
-                .Err(_) => check(false, "build_served_skill failed"),
+                .Err(_) => assert false,
             },
-            .Err(_) => check(false, "Skill.from_dir failed"),
+            .Err(_) => assert false,
         }
         let defined = Skill.define("demo", json_object([("name", json_str("demo")), ("description", json_str("Demo skill"))]))
             .with_file("SKILL.md", std.bytes.of_str("# Demo"))
         match build_served_skill("demo", .Some(defined)) {
-            .Ok(served) => eq_str(served.description(), "Demo skill"),
-            .Err(_) => check(false, "Skill.define failed"),
+            .Ok(served) => assert served.description() == "Demo skill",
+            .Err(_) => assert false,
         }
     }
 }

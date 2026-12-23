@@ -212,7 +212,3 @@ pub struct CapabilityAvailability {
 pub fn verdict_cli_exit_code(negative: bool) -> i32 {
     if negative { EXIT_FAILURE } else { EXIT_VALUE }
 }
-
-pub fn verdict_mcp_is_error(negative: bool) -> bool {
-    negative
-}
