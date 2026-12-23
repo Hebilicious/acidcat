@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..", "..");
 const INTERRUPT_DEADLINE_MS = 10_000;
+const ALLOWED_ORIGIN = "https://allowed.acid-cat.invalid";
 
 let tempRoot = "";
 let fixtureBin = "";
@@ -298,6 +299,65 @@ async function runHostSignalMode(mode: string): Promise<HostSignalResult> {
   return { code, signal, stderr };
 }
 
+interface FixtureServer {
+  readonly url: string;
+  readonly stop: () => Promise<void>;
+}
+
+async function startFixtureServer(extraArgs: readonly string[] = []): Promise<FixtureServer> {
+  const child = spawn(fixtureBin, ["serve", ...extraArgs], {
+    cwd: REPO_ROOT,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+  });
+
+  const url = await new Promise<string>((resolveUrl, rejectUrl) => {
+    let buf = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      rejectUrl(new Error(`timed out waiting for fixture server URL\nstderr:\n${stderr}`));
+    }, INTERRUPT_DEADLINE_MS);
+    child.once("exit", (code, sig) => {
+      clearTimeout(timer);
+      rejectUrl(new Error(`fixture server exited (${String(code ?? sig)}) before printing URL\nstderr:\n${stderr}`));
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      const nl = buf.indexOf("\n");
+      if (nl !== -1) {
+        clearTimeout(timer);
+        resolveUrl(buf.slice(0, nl).trim());
+      }
+    });
+  });
+
+  const stop = async (): Promise<void> => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
+    const exited = new Promise<void>((resolveExit) => {
+      child.once("exit", () => {
+        resolveExit();
+      });
+    });
+    child.kill("SIGTERM");
+    await Promise.race([
+      exited,
+      new Promise<void>((r) => {
+        setTimeout(() => {
+          child.kill("SIGKILL");
+          r();
+        }, 5000);
+      }),
+    ]);
+  };
+
+  return { url, stop };
+}
+
 describe("core-blood conformance", () => {
   test("catalog passes acid-cat check --strict and matches fixture.acidcat.json shape", () => {
     const out = execFileSync(fixtureBin, ["catalog"], { cwd: REPO_ROOT, encoding: "utf8" });
@@ -384,5 +444,80 @@ describe("core-blood conformance", () => {
     assert.equal(r3.code, null, JSON.stringify(r3));
     assert.equal(r3.signal, "SIGINT");
     assert.equal(r3.stderr, "returned\n");
+  });
+
+  test("HTTP surface passes acid-cat conform --cors-credentials, --http, and core-suite --context-http", async () => {
+    const server = await startFixtureServer(["--allowed-origin", ALLOWED_ORIGIN]);
+    try {
+      runJsonTool(
+        ["exec", "acid-cat", "conform"],
+        "conform --cors-credentials",
+        ["--cors-credentials", server.url, "--allowed-origin", ALLOWED_ORIGIN],
+        2,
+      );
+      runJsonTool(
+        ["exec", "acid-cat", "conform"],
+        "conform --http",
+        ["--http", `${server.url}/api`, "--allowed-origin", ALLOWED_ORIGIN],
+        20,
+      );
+      runJsonTool(
+        ["exec", "core-suite"],
+        "core-suite --context-http",
+        [
+          "--context-http",
+          `${server.url}/context-api`,
+          "--context-token",
+          "conform-token",
+          "--context-caller",
+          "conform-caller",
+        ],
+        3,
+      );
+      const decorated = await fetch(`${server.url}/context-api/capabilities/fixture.context`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer conform-token",
+          Origin: ALLOWED_ORIGIN,
+        },
+        body: "{}",
+      });
+      assert.equal(decorated.status, 200);
+      assert.match(decorated.headers.get("X-Request-Id") ?? "", /^req-\d+$/u);
+      assert.equal(decorated.headers.get("Access-Control-Allow-Credentials"), "true");
+      await decorated.body?.cancel();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("forwarded CLI passes acid-cat conform --cli and core-suite --forwarded-cli", async () => {
+    const server = await startFixtureServer();
+    try {
+      runJsonTool(
+        ["exec", "acid-cat", "conform"],
+        "conform --cli (forwarded)",
+        ["--cli", `${fixtureBin} cli-forwarded ${server.url}/cli`],
+        20,
+      );
+      runJsonTool(
+        ["exec", "core-suite"],
+        "core-suite --forwarded-cli",
+        ["--forwarded-cli", `${fixtureBin} cli-forwarded`],
+        5,
+      );
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("HTTP server stop passes acid-cat conform --stop-server", () => {
+    runJsonTool(
+      ["exec", "acid-cat", "conform"],
+      "conform --stop-server",
+      ["--stop-server", `${fixtureBin} serve-stop`],
+      3,
+    );
   });
 });

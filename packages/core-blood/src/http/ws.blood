@@ -1,0 +1,900 @@
+namespace acidcat.core
+
+priv const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+priv const WS_ACK: str = "{\"type\":\"connection_ack\"}"
+priv const WS_POLL_SLICE_NS: u64 = 15_000_000u64
+
+pub fn is_ws_upgrade_request(req: HttpRequestHead) -> bool {
+    if req.method != "GET" { return false }
+    let up = headers_get(req.headers, "Upgrade") ?? ""
+    ascii_eq_ignore_case(up.trim(), "websocket")
+}
+
+pub fn ws_accept_key(client_key: str) -> str {
+    let combined = "${client_key}${WS_GUID}"
+    let raw = std.bytes.of_str(combined)
+    let digest: [u8; 20] = std.crypto.sha1(raw.view_of())
+    std.enc.base64_str(digest, std.enc.Base64.Standard)
+}
+
+priv fn ws_is_protected_header(name: str) -> bool {
+    let lower = ascii_lower(name)
+    for prot in http_ws_protected_headers() {
+        if lower == prot { return true }
+    }
+    lower.starts_with(HTTP_WS_PROTECTED_HEADER_PREFIX)
+}
+
+priv fn ws_merge_init_headers(
+    upgrade_headers: Vec<HttpHeader>,
+    init_headers: Vec<HttpHeader>,
+) -> Option<Vec<HttpHeader>> {
+    let merged = upgrade_headers.clone()
+    for h in init_headers {
+        if !is_http_token(h.name) || !is_valid_header_value(h.value) {
+            return .None
+        }
+        if !ws_is_protected_header(h.name) && !headers_has(merged, h.name) {
+            merged.push(HttpHeader { name: h.name.clone(), value: h.value.clone() })
+        }
+    }
+    .Some(merged)
+}
+
+pub fn ws_truncate_close_reason(message: str) -> str {
+    if message.len() <= HTTP_WS_CLOSE_REASON_MAX_BYTES {
+        return message.clone()
+    }
+    let end = message.floor_char_boundary(HTTP_WS_CLOSE_REASON_MAX_BYTES)
+    message[0..end].clone()
+}
+
+priv fn ws_encode_frame(opcode: u8, payload: [u8]) -> std.bytes.Bytes {
+    let plen = payload.len
+    let extra: u64 = if plen <= 125u64 { 2u64 } else if plen <= 65535u64 { 4u64 } else { 10u64 }
+    let out = std.bytes.Bytes.with_capacity(extra + plen)
+    out.push_byte(0x80u8 | (opcode & 0x0fu8))
+    if plen <= 125u64 {
+        out.push_byte(plen.to_u8())
+    } else if plen <= 65535u64 {
+        out.push_byte(126u8)
+        out.push_u16_be(plen.to_u16())
+    } else {
+        out.push_byte(127u8)
+        out.push_u64_be(plen)
+    }
+    out.push_bytes(payload)
+    out
+}
+
+pub fn ws_send_text(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let raw = std.bytes.of_str(text)
+    let frame = ws_encode_frame(0x1u8, raw.view_of())
+    send_all_bytes(fd, frame.view_of())
+}
+
+pub fn ws_send_pong_control(fd: std.os.Fd, payload: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let frame = ws_encode_frame(0xau8, payload)
+    send_all_bytes(fd, frame.view_of())
+}
+
+pub fn ws_send_close(fd: std.os.Fd, code: u16, reason: str) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let safe_reason = ws_truncate_close_reason(reason)
+    let reason_bytes = std.bytes.of_str(safe_reason)
+    let body = std.bytes.Bytes.with_capacity(2u64 + reason_bytes.len())
+    body.push_u16_be(code)
+    body.push_bytes(reason_bytes.view_of())
+    let frame = ws_encode_frame(0x8u8, body.view_of())
+    send_all_bytes(fd, frame.view_of())
+}
+
+priv enum WsFrameStep {
+    Text { text: str },
+    Binary,
+    PingControl { payload: Vec<u8> },
+    PongControl,
+    CloseControl,
+    TooBig,
+    BadFrame,
+    NeedMore,
+}
+
+priv struct WsFrameReader {
+    buf: std.bytes.Bytes,
+    max_bytes: u64,
+    in_fragment: bool,
+    frag_opcode: u8,
+    frag_data: Vec<u8>,
+}
+
+priv fn WsFrameReader.new(initial: std.bytes.Bytes, max_bytes: u64) -> WsFrameReader {
+    WsFrameReader {
+        buf: initial.clone(),
+        max_bytes,
+        in_fragment: false,
+        frag_opcode: 0u8,
+        frag_data: [],
+    }
+}
+
+priv fn WsFrameReader.try_decode(mut r: WsFrameReader) -> WsFrameStep {
+    loop {
+        if r.buf.len() < 2u64 {
+            return WsFrameStep.NeedMore
+        }
+        let b0 = r.buf.byte(0u64)
+        let b1 = r.buf.byte(1u64)
+        let fin = (b0 & 0x80u8) != 0u8
+        let rsv = b0 & 0x70u8
+        let opcode = b0 & 0x0fu8
+        let masked = (b1 & 0x80u8) != 0u8
+        let len7 = (b1 & 0x7fu8).to_u64()
+        if rsv != 0u8 {
+            return WsFrameStep.BadFrame
+        }
+        let header_len: u64 = 2u64
+        let payload_len: u64 = len7
+        if len7 == 126u64 {
+            if r.buf.len() < 4u64 { return WsFrameStep.NeedMore }
+            let hi = r.buf.byte(2u64).to_u64()
+            let lo = r.buf.byte(3u64).to_u64()
+            payload_len = (hi << 8u64) | lo
+            header_len = 4u64
+        } else if len7 == 127u64 {
+            if r.buf.len() < 10u64 { return WsFrameStep.NeedMore }
+            let acc: u64 = 0u64
+            for i in 0..8u64 {
+                acc = (acc << 8u64) | r.buf.byte(2u64 + i).to_u64()
+            }
+            if (acc & (1u64 << 63u64)) != 0u64 {
+                return WsFrameStep.BadFrame
+            }
+            payload_len = acc
+            header_len = 10u64
+        }
+        let is_control = (opcode & 0x08u8) != 0u8
+        if is_control {
+            if !fin || payload_len > 125u64 {
+                return WsFrameStep.BadFrame
+            }
+        } else {
+            if payload_len > r.max_bytes {
+                return WsFrameStep.TooBig
+            }
+            if r.in_fragment && r.frag_data.len() > r.max_bytes - payload_len {
+                return WsFrameStep.TooBig
+            }
+        }
+        let mask_len: u64 = if masked { 4u64 } else { 0u64 }
+        if header_len > u64.MAX - mask_len || (header_len + mask_len) > u64.MAX - payload_len {
+            return WsFrameStep.TooBig
+        }
+        let total_frame = header_len + mask_len + payload_len
+        if r.buf.len() < total_frame {
+            return WsFrameStep.NeedMore
+        }
+
+        let mask_key: [u8; 4] = if masked {
+            [
+                r.buf.byte(header_len),
+                r.buf.byte(header_len + 1u64),
+                r.buf.byte(header_len + 2u64),
+                r.buf.byte(header_len + 3u64),
+            ]
+        } else {
+            [0u8, 0u8, 0u8, 0u8]
+        }
+        let payload_start = header_len + mask_len
+        let payload: Vec<u8> = Vec.with_capacity(payload_len)
+        for i in 0..payload_len {
+            let raw_b = r.buf.byte(payload_start + i)
+            let b = if masked { raw_b ^ mask_key[i & 3u64] } else { raw_b }
+            payload.push(b)
+        }
+        bytes_consume_prefix(mut r.buf, total_frame)
+
+        if opcode == 0x8u8 {
+            return WsFrameStep.CloseControl
+        }
+        if opcode == 0x9u8 {
+            return WsFrameStep.PingControl { payload }
+        }
+        if opcode == 0xau8 {
+            return WsFrameStep.PongControl
+        }
+        if opcode == 0x2u8 {
+            return WsFrameStep.Binary
+        }
+        if opcode == 0x1u8 {
+            if r.in_fragment { return WsFrameStep.BadFrame }
+            if fin {
+                let text_opt: Option<str> = try {
+                    .Some(std.text.from_utf8_slice(payload.view_of())?)
+                } catch {
+                    std.Malformed { .. } => .None,
+                }
+                return match text_opt {
+                    .Some(t) => WsFrameStep.Text { text: t },
+                    .None => WsFrameStep.BadFrame,
+                }
+            }
+            r.in_fragment = true
+            r.frag_opcode = 0x1u8
+            r.frag_data = payload
+            continue
+        }
+        if opcode == 0x0u8 {
+            if !r.in_fragment { return WsFrameStep.BadFrame }
+            for b in payload { r.frag_data.push(b) }
+            if fin {
+                let full = std.mem.replace<Vec<u8>>(mut r.frag_data, [])
+                r.in_fragment = false
+                r.frag_opcode = 0u8
+                let text_opt: Option<str> = try {
+                    .Some(std.text.from_utf8_slice(full.view_of())?)
+                } catch {
+                    std.Malformed { .. } => .None,
+                }
+                return match text_opt {
+                    .Some(t) => WsFrameStep.Text { text: t },
+                    .None => WsFrameStep.BadFrame,
+                }
+            }
+            continue
+        }
+        return WsFrameStep.BadFrame
+    }
+}
+
+priv enum WsClientMsg {
+    ConnectionInit { headers: Vec<HttpHeader> },
+    Ping,
+    Pong,
+    Subscribe {
+        id: str,
+        event: str,
+        input: std.json.Value,
+        has_cursor: bool,
+        cursor_raw: std.json.Value,
+        has_max_age: bool,
+        max_age_raw: std.json.Value,
+    },
+    Complete { id: str },
+}
+
+priv fn parse_ws_client_msg(text: str) -> Option<WsClientMsg> {
+    let .Some(val) = json_parse(text) else { return .None }
+    if !val.is_object() { return .None }
+    let .Some(msg_type) = json_get_str(val, "type") else { return .None }
+    if msg_type == "ping" { return .Some(WsClientMsg.Ping) }
+    if msg_type == "pong" { return .Some(WsClientMsg.Pong) }
+    if msg_type == "connection_init" {
+        let headers: Vec<HttpHeader> = []
+        if json_get(val, "headers") is .Some(raw_h) {
+            if !raw_h.is_object() { return .None }
+            let m = json_obj_to_map(raw_h)
+            for k in sorted_map_keys<std.json.Value>(m) {
+                if !is_http_token(k) { return .None }
+                let .Some(v) = m.get_view(k) else { return .None }
+                let .Some(s) = v.as_str_view() else { return .None }
+                let s_owned = s.to_owned()
+                if !is_valid_header_value(s_owned) { return .None }
+                headers.push(HttpHeader { name: k.clone(), value: s_owned })
+            }
+        }
+        return .Some(WsClientMsg.ConnectionInit { headers })
+    }
+    if msg_type == "complete" {
+        let .Some(id) = json_get_str(val, "id") else { return .None }
+        if id.len() == 0u64 { return .None }
+        return .Some(WsClientMsg.Complete { id })
+    }
+    if msg_type == "subscribe" {
+        let .Some(id) = json_get_str(val, "id") else { return .None }
+        if id.len() == 0u64 { return .None }
+        let .Some(event) = json_get_str(val, "event") else { return .None }
+        let input = json_get(val, "input") ?? json_object([])
+        let (has_cursor, cursor_raw) = match json_get(val, "cursor") {
+            .Some(v) => (true, v),
+            .None => (false, json_null()),
+        }
+        let (has_max_age, max_age_raw) = match json_get(val, "maxAgeMs") {
+            .Some(v) => (true, v),
+            .None => (false, json_null()),
+        }
+        return .Some(WsClientMsg.Subscribe {
+            id,
+            event,
+            input,
+            has_cursor,
+            cursor_raw,
+            has_max_age,
+            max_age_raw,
+        })
+    }
+    .None
+}
+
+priv fn ws_subscribed_frame(id: str) -> str {
+    json_encode_compact(json_object([
+        ("type", json_str("subscribed")),
+        ("id", json_str(id)),
+    ]))
+}
+
+priv fn ws_next_frame(id: str, occ: Occurrence) -> str {
+    json_encode_compact(json_object([
+        ("type", json_str("next")),
+        ("id", json_str(id)),
+        ("payload", occ.to_json()),
+    ]))
+}
+
+priv fn ws_complete_frame(id: str) -> str {
+    json_encode_compact(json_object([
+        ("type", json_str("complete")),
+        ("id", json_str(id)),
+    ]))
+}
+
+priv fn ws_error_frame(id: str, failure: CallFailure) -> str {
+    json_encode_compact(json_object([
+        ("type", json_str("error")),
+        ("id", json_str(id)),
+        ("payload", failure.to_json()),
+    ]))
+}
+
+priv linear struct ActiveWsSub {
+    id: str,
+    generation: u64,
+    occ: Occurrences,
+    cancel: CancelToken,
+}
+
+priv fn drop_active_ws_sub(move sub: ActiveWsSub) {
+    let ActiveWsSub { id, generation, occ, cancel } = move sub
+    let _ = id
+    let _ = generation
+    cancel.cancel()
+    occ.cancel()
+    cancel.release()
+    occ.release()
+}
+
+pub linear enum ServerWorkJob {
+    Sub {
+        session: Session,
+        runner: SubscriptionRunner,
+    },
+    Invoke {
+        session: Session,
+        cancel: CancelToken,
+        id: str,
+        input: std.json.Value,
+        result_slot: std.sync.Shared<std.sync.Mutex<Option<Outcome>>>,
+        done_wake: Wake,
+    },
+}
+
+pub fn ServerWorkJob.release(move j: ServerWorkJob) {
+    match move j {
+        .Sub { session, runner } => {
+            runner.release()
+            session.release()
+        },
+        .Invoke { session, cancel, id, input, result_slot, done_wake } => {
+            let _ = id
+            let _ = input
+            done_wake.notify()
+            done_wake.release()
+            std.sync.Shared.release_mutex<Option<Outcome>>(move result_slot)
+            cancel.release()
+            session.release()
+        },
+    }
+}
+
+pub fn handle_ws_upgrade_and_serve(
+    fd: std.os.Fd,
+    initial_buf: std.bytes.Bytes,
+    req: HttpRequestHead,
+    app: App,
+    options: HttpSurfaceOptions,
+    move store_opt: Option<AttachmentStore>,
+    server_closing: CancelToken,
+    sub_runner_ch: std.sync.Channel<ServerWorkJob>,
+) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let key = (headers_get(req.headers, "Sec-WebSocket-Key") ?? "").trim()
+    let version = (headers_get(req.headers, "Sec-WebSocket-Version") ?? "").trim()
+    if key.len() == 0u64 || version != "13" {
+        let _ = write_http_response(fd, WriteResponseOptions {
+            status: 400u16,
+            headers: [HttpHeader.new("Cache-Control", "no-store")],
+            keep_alive: false,
+        }, [])
+        if move store_opt is .Some(st) { st.release() }
+        return
+    }
+
+    let resp_headers: Vec<HttpHeader> = [
+        HttpHeader.new("Upgrade", "websocket"),
+        HttpHeader.new("Connection", "Upgrade"),
+        HttpHeader.new("Sec-WebSocket-Accept", ws_accept_key(key)),
+    ]
+    let offered_protos = headers_get(req.headers, "Sec-WebSocket-Protocol") ?? ""
+    for proto in offered_protos.split(",") {
+        if proto.trim() == HTTP_WS_SUBPROTOCOL {
+            resp_headers.push(HttpHeader.new("Sec-WebSocket-Protocol", HTTP_WS_SUBPROTOCOL))
+            break
+        }
+    }
+    if !write_http_response(fd, WriteResponseOptions {
+        status: 101u16,
+        headers: resp_headers,
+        keep_alive: true,
+    }, []) {
+        if move store_opt is .Some(st) { st.release() }
+        return
+    }
+
+    serve_ws_connection(fd, initial_buf, req, app, options, move store_opt, server_closing, sub_runner_ch)
+}
+
+priv fn serve_ws_connection(
+    fd: std.os.Fd,
+    initial_buf: std.bytes.Bytes,
+    req: HttpRequestHead,
+    app: App,
+    options: HttpSurfaceOptions,
+    move store_opt: Option<AttachmentStore>,
+    server_closing: CancelToken,
+    sub_runner_ch: std.sync.Channel<ServerWorkJob>,
+) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let reader = WsFrameReader.new(initial_buf, options.maximum_bytes)
+    let poller_res: Result<std.sys.Poller, ()> = try {
+        let p = std.sys.Poll.open()?
+        std.sys.Poll.register_fd(
+            mut p,
+            fd.borrow(),
+            std.sys.Token { raw: 1u64 },
+            std.sys.Interest.of(std.sys.InterestFlag.Readable),
+        )?
+        .Ok(p)
+    } catch {
+        std.sys.IoError { .. } => .Err(()),
+    }
+    let .Ok(poller) = poller_res else {
+        if move store_opt is .Some(st) { st.release() }
+        return
+    }
+
+    let now_ns = std.sys.Clock.now()
+    let init_deadline_ns: Option<u64> = if !options.disable_ws_init_timeout && options.ws_init_timeout_ms > 0u64 {
+        .Some(now_ns + options.ws_init_timeout_ms * 1_000_000u64)
+    } else {
+        .None
+    }
+    let last_sent_ns = now_ns
+    let keepalive_ns: u64 = if !options.disable_keepalive && options.keepalive_ms > 0u64 {
+        options.keepalive_ms * 1_000_000u64
+    } else {
+        0u64
+    }
+
+    let init_headers_opt: Option<Vec<HttpHeader>> = .None
+    let close_code: u16 = HTTP_WS_CLOSE_NORMAL
+    let close_reason: str = ""
+    let should_send_close = false
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(4u64)
+
+    loop {
+        if server_closing.is_cancelled() {
+            close_code = HTTP_WS_CLOSE_NORMAL
+            should_send_close = true
+            break
+        }
+        let step = reader.try_decode()
+        match step {
+            .NeedMore => {
+                let now = std.sys.Clock.now()
+                if init_deadline_ns is .Some(dl) {
+                    if now >= dl {
+                        close_code = HTTP_WS_CLOSE_INIT_TIMEOUT
+                        close_reason = "Connection initialisation timeout."
+                        should_send_close = true
+                        break
+                    }
+                }
+                if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
+                    if !ws_send_text(fd, HTTP_WS_PING) { break }
+                    last_sent_ns = now
+                }
+                let rd: Result<u64, std.sys.IoKind> = try {
+                    .Ok(std.sys.Net.recv_upto(fd, mut reader.buf, 16384u64)?)
+                } catch {
+                    std.sys.IoError { kind, .. } => .Err(kind),
+                }
+                match rd {
+                    .Ok(n) => if n == 0u64 { break },
+                    .Err(std.sys.IoKind.WouldBlock) => {
+                        events.clear()
+                        let _ = try {
+                            let _ = std.sys.Poll.wait(mut poller, mut events, .Some(WS_POLL_SLICE_NS))?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false,
+                        }
+                    },
+                    .Err(_) => break,
+                }
+            },
+            .TooBig => {
+                close_code = HTTP_WS_CLOSE_MESSAGE_TOO_BIG
+                close_reason = "The message is too large."
+                should_send_close = true
+                break
+            },
+            .Binary | .BadFrame => {
+                close_code = HTTP_WS_CLOSE_BAD_REQUEST
+                close_reason = "Invalid message."
+                should_send_close = true
+                break
+            },
+            .CloseControl => {
+                close_code = HTTP_WS_CLOSE_NORMAL
+                should_send_close = true
+                break
+            },
+            .PingControl { payload } => {
+                if !ws_send_pong_control(fd, payload.view_of()) { break }
+                last_sent_ns = std.sys.Clock.now()
+            },
+            .PongControl => {},
+            .Text { text } => {
+                let .Some(msg) = parse_ws_client_msg(text) else {
+                    close_code = HTTP_WS_CLOSE_BAD_REQUEST
+                    close_reason = "Invalid message."
+                    should_send_close = true
+                    break
+                }
+                match msg {
+                    .Ping => {
+                        if !ws_send_text(fd, HTTP_WS_PONG) { break }
+                        last_sent_ns = std.sys.Clock.now()
+                    },
+                    .Pong => {},
+                    .ConnectionInit { headers } => {
+                        init_headers_opt = .Some(headers)
+                        break
+                    },
+                    .Subscribe { .. } | .Complete { .. } => {
+                        close_code = HTTP_WS_CLOSE_UNAUTHORIZED
+                        close_reason = "Unauthorized."
+                        should_send_close = true
+                        break
+                    },
+                }
+            },
+        }
+    }
+
+    let .Some(init_headers) = init_headers_opt else {
+        if should_send_close {
+            let _ = ws_send_close(fd, close_code, close_reason)
+        }
+        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+        if move store_opt is .Some(st) { st.release() }
+        return
+    }
+
+    let .Some(merged_headers) = ws_merge_init_headers(req.headers, init_headers) else {
+        let _ = ws_send_close(fd, HTTP_WS_CLOSE_BAD_REQUEST, "Invalid headers.")
+        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+        if move store_opt is .Some(st) { st.release() }
+        return
+    }
+    let merged_req = HttpRequestHead {
+        method: req.method.clone(),
+        raw_target: req.raw_target.clone(),
+        raw_path: req.raw_path.clone(),
+        raw_query: req.raw_query.clone(),
+        headers: merged_headers,
+    }
+
+    let (backend_id, context_id, attachment_owner) = match HttpRequestContext.open(options.route_id, merged_req) {
+        .Refused { refusal } => {
+            let _ = ws_send_close(fd, HTTP_WS_REFUSAL_CODE_OFFSET + refusal.status, refusal.message)
+            let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+            if move store_opt is .Some(st) { st.release() }
+            return
+        },
+        .Allowed { backend_id, context_id, attachment_owner } => {
+            let effective_bid = if backend_id != 0u64 { backend_id } else { options.backend_id }
+            (effective_bid, context_id, attachment_owner)
+        },
+    }
+
+    let sess_opts = SessionOptions {
+        backend_id,
+        buffer_limit: options.buffer_limit,
+        attachment_owner,
+        release_attachments_on_close: false,
+    }
+    let session = match move store_opt {
+        .Some(st) => Session.open_with_store(app, options.target, move st, sess_opts),
+        .None => Session.open(app, options.target, sess_opts),
+    }
+
+    if server_closing.is_cancelled() {
+        session.close()
+        session.release()
+        HttpRequestContext.close(options.route_id, context_id)
+        let _ = ws_send_close(fd, HTTP_WS_CLOSE_NORMAL, "")
+        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+        return
+    }
+
+    if !ws_send_text(fd, WS_ACK) {
+        session.close()
+        session.release()
+        HttpRequestContext.close(options.route_id, context_id)
+        let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+        return
+    }
+    last_sent_ns = std.sys.Clock.now()
+
+    let active: Vec<ActiveWsSub> = Vec.new_linear<ActiveWsSub>()
+    let next_gen: u64 = 0u64
+    let graceful_stop = false
+    let end_code: u16 = HTTP_WS_CLOSE_NORMAL
+    let end_reason: str = ""
+    let send_end_close = false
+
+    loop {
+        if server_closing.is_cancelled() {
+            graceful_stop = true
+            end_code = HTTP_WS_CLOSE_NORMAL
+            send_end_close = true
+            break
+        }
+
+        let write_broken = false
+        let did_work = false
+        let keep_active = Vec.new_linear<ActiveWsSub>()
+        let prev_active = std.mem.replace<Vec<ActiveWsSub>>(mut active, move keep_active)
+        std.Vec.drain_with<ActiveWsSub>(move prev_active) { move sub =>
+            if write_broken {
+                drop_active_ws_sub(move sub)
+            } else {
+                let ended = false
+                let batch: u64 = 0u64
+                while batch < 16u64 {
+                    match sub.occ.try_next(sub.cancel) {
+                        .TimedOut => break,
+                        .Ready { item } => {
+                            did_work = true
+                            batch = batch + 1u64
+                            match item {
+                                .Value { occurrence } => {
+                                    if !ws_send_text(fd, ws_next_frame(sub.id, occurrence)) {
+                                        write_broken = true
+                                        ended = true
+                                        break
+                                    }
+                                    last_sent_ns = std.sys.Clock.now()
+                                },
+                                .Done => {
+                                    let _ = ws_send_text(fd, ws_complete_frame(sub.id))
+                                    last_sent_ns = std.sys.Clock.now()
+                                    ended = true
+                                    break
+                                },
+                                .Error { failure } => {
+                                    let _ = ws_send_text(fd, ws_error_frame(sub.id, failure))
+                                    last_sent_ns = std.sys.Clock.now()
+                                    ended = true
+                                    break
+                                },
+                            }
+                        },
+                    }
+                }
+                if ended {
+                    drop_active_ws_sub(move sub)
+                } else {
+                    active.push_linear(move sub)
+                }
+            }
+        }
+        if write_broken {
+            break
+        }
+
+        let step = reader.try_decode()
+        match step {
+            .NeedMore => {
+                let rd: Result<u64, std.sys.IoKind> = try {
+                    .Ok(std.sys.Net.recv_upto(fd, mut reader.buf, 16384u64)?)
+                } catch {
+                    std.sys.IoError { kind, .. } => .Err(kind),
+                }
+                match rd {
+                    .Ok(n) => {
+                        if n == 0u64 { break }
+                        did_work = true
+                    },
+                    .Err(std.sys.IoKind.WouldBlock) => {
+                        if !did_work {
+                            let now = std.sys.Clock.now()
+                            if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
+                                if !ws_send_text(fd, HTTP_WS_PING) { break }
+                                last_sent_ns = now
+                            }
+                            events.clear()
+                            let _ = try {
+                                let _ = std.sys.Poll.wait(mut poller, mut events, .Some(WS_POLL_SLICE_NS))?
+                                true
+                            } catch {
+                                std.sys.IoError { .. } => false,
+                            }
+                        }
+                    },
+                    .Err(_) => break,
+                }
+            },
+            .TooBig => {
+                end_code = HTTP_WS_CLOSE_MESSAGE_TOO_BIG
+                end_reason = "The message is too large."
+                send_end_close = true
+                break
+            },
+            .Binary | .BadFrame => {
+                end_code = HTTP_WS_CLOSE_BAD_REQUEST
+                end_reason = "Invalid message."
+                send_end_close = true
+                break
+            },
+            .CloseControl => {
+                end_code = HTTP_WS_CLOSE_NORMAL
+                send_end_close = true
+                break
+            },
+            .PingControl { payload } => {
+                if !ws_send_pong_control(fd, payload.view_of()) { break }
+                last_sent_ns = std.sys.Clock.now()
+            },
+            .PongControl => {},
+            .Text { text } => {
+                let .Some(msg) = parse_ws_client_msg(text) else {
+                    end_code = HTTP_WS_CLOSE_BAD_REQUEST
+                    end_reason = "Invalid message."
+                    send_end_close = true
+                    break
+                }
+                match msg {
+                    .Ping => {
+                        if !ws_send_text(fd, HTTP_WS_PONG) { break }
+                        last_sent_ns = std.sys.Clock.now()
+                    },
+                    .Pong => {},
+                    .ConnectionInit { .. } => {
+                        end_code = HTTP_WS_CLOSE_TOO_MANY_INITS
+                        end_reason = "Too many initialisation requests."
+                        send_end_close = true
+                        break
+                    },
+                    .Complete { id } => {
+                        let kept = Vec.new_linear<ActiveWsSub>()
+                        let old = std.mem.replace<Vec<ActiveWsSub>>(mut active, move kept)
+                        std.Vec.drain_with<ActiveWsSub>(move old) { move sub =>
+                            if sub.id == id {
+                                drop_active_ws_sub(move sub)
+                            } else {
+                                active.push_linear(move sub)
+                            }
+                        }
+                    },
+                    .Subscribe { id, event, input, has_cursor, cursor_raw, has_max_age, max_age_raw } => {
+                        let dup = for i in 0..active.len() {
+                            if active[i].id == id {
+                                break true
+                            }
+                        } else {
+                            false
+                        }
+                        if dup {
+                            end_code = HTTP_WS_CLOSE_SUBSCRIBER_ALREADY_EXISTS
+                            end_reason = "Subscriber for ${id} already exists."
+                            send_end_close = true
+                            break
+                        }
+                        let cursor_opt: Option<str> = .None
+                        let pre_err: Option<CallFailure> = .None
+                        if has_cursor {
+                            match cursor_raw {
+                                .Str { value } => cursor_opt = .Some(value.clone()),
+                                .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => {
+                                    if session.is_closing() {
+                                        pre_err = .Some(CallFailure.new(CallFailureKind.Cancelled, "The subscription was cancelled."))
+                                    } else if !session.has_event(event) {
+                                        pre_err = .Some(CallFailure.new(CallFailureKind.UnknownCapability, "There is no event ${event}."))
+                                    } else {
+                                        pre_err = .Some(CallFailure.new(CallFailureKind.InvalidInput, "cursor must be a string."))
+                                    }
+                                },
+                            }
+                        }
+                        if pre_err is .Some(cf) {
+                            if !ws_send_text(fd, ws_error_frame(id, cf)) { break }
+                            last_sent_ns = std.sys.Clock.now()
+                            continue
+                        }
+                        let max_age_opt: Option<f64> = if has_max_age {
+                            match json_as_f64(max_age_raw) {
+                                .Some(f) => .Some(f),
+                                .None => .Some(-1.0),
+                            }
+                        } else {
+                            .None
+                        }
+                        let sub_cancel = CancelToken.new()
+                        match session.subscribe(sub_cancel, event, input, SubscribeOptions {
+                            cursor: cursor_opt,
+                            max_age_ms: max_age_opt,
+                        }) {
+                            .Err(cf) => {
+                                sub_cancel.release()
+                                if !ws_send_text(fd, ws_error_frame(id, cf)) { break }
+                                last_sent_ns = std.sys.Clock.now()
+                            },
+                            .Ok(opened) => {
+                                let (occ, runner_opt) = opened.into_parts()
+                                if move runner_opt is .Some(runner) {
+                                    let job = ServerWorkJob.Sub { session: session.share(), runner }
+                                    match sub_runner_ch.try_send(move job) {
+                                        .Ok(_) => {},
+                                        .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+                                    }
+                                }
+                                if !ws_send_text(fd, ws_subscribed_frame(id)) {
+                                    sub_cancel.cancel()
+                                    occ.cancel()
+                                    sub_cancel.release()
+                                    occ.release()
+                                    break
+                                }
+                                last_sent_ns = std.sys.Clock.now()
+                                next_gen = next_gen + 1u64
+                                active.push_linear(ActiveWsSub {
+                                    id: id.clone(),
+                                    generation: next_gen,
+                                    occ,
+                                    cancel: sub_cancel,
+                                })
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    session.close()
+    if graceful_stop {
+        std.Vec.drain_with<ActiveWsSub>(move active) { move sub =>
+            let _ = ws_send_text(fd, ws_complete_frame(sub.id))
+            drop_active_ws_sub(move sub)
+        }
+    } else {
+        std.Vec.drain_with<ActiveWsSub>(move active) { move sub =>
+            drop_active_ws_sub(move sub)
+        }
+    }
+    if send_end_close {
+        let _ = ws_send_close(fd, end_code, end_reason)
+    }
+    session.release()
+    HttpRequestContext.close(options.route_id, context_id)
+    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+}

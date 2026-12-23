@@ -97,11 +97,196 @@ priv fn run_host_signal_mode(app: acidcat.core.App, mode: str, cli_args: Vec<str
     0u8
 }
 
+priv linear struct ServeSigItem {
+    watcher: std.sys.SignalWatcher,
+    stop: acidcat.core.CancelToken,
+    done: acidcat.core.CancelToken,
+}
+
+priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } {
+    let allowed_origins: Vec<str> = []
+    let i: u64 = 1u64
+    while i < args.len() {
+        let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
+        if arg == "--allowed-origin" && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) {
+                allowed_origins.push(v.to_owned())
+            }
+            i = i + 2u64
+        } else {
+            i = i + 1u64
+        }
+    }
+
+    let state = new_fixture_state(false)
+    let routes = Vec.new_linear<acidcat.core.HttpRoute>()
+    if stop_mode {
+        routes.push_linear(acidcat.core.HttpRoute.surface(
+            "/api",
+            app,
+            acidcat.core.HttpSurfaceOptions {
+                target: "api",
+                base: "/api",
+                route_id: ROUTE_API,
+            },
+            .None,
+        ))
+    } else {
+        let context_app = match build_context_fixture_app() {
+            .Ok(a) => a,
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("the context fixture does not conform: ${msg}")
+                release_fixture_state(move state)
+                std.Vec.drain_with<acidcat.core.HttpRoute>(move routes) { move r => r.release() }
+                return 1u8
+            },
+        }
+        let api_store = acidcat.core.AttachmentStore.new_memory()
+        let cli_store = acidcat.core.AttachmentStore.new_memory()
+        routes.push_linear(acidcat.core.HttpRoute.surface(
+            "/api",
+            app,
+            acidcat.core.HttpSurfaceOptions {
+                target: "api",
+                base: "/api",
+                route_id: ROUTE_API,
+                allowed_origins: allowed_origins.clone(),
+                attachments_enabled: true,
+                attachment_max_bytes: 1_048_576u64,
+            },
+            .Some(move api_store),
+        ))
+        routes.push_linear(acidcat.core.HttpRoute.surface(
+            "/cli",
+            app,
+            acidcat.core.HttpSurfaceOptions {
+                target: "cli",
+                base: "/cli",
+                route_id: ROUTE_CLI,
+                attachments_enabled: true,
+            },
+            .Some(move cli_store),
+        ))
+        routes.push_linear(acidcat.core.HttpRoute.surface(
+            "/context-api",
+            context_app,
+            acidcat.core.HttpSurfaceOptions {
+                target: "api",
+                base: "/context-api",
+                route_id: ROUTE_CONTEXT_API,
+                allowed_origins: allowed_origins.clone(),
+                cors: acidcat.core.CorsOptions { credentials: true },
+            },
+            .None,
+        ))
+        routes.push_linear(acidcat.core.HttpRoute.mcp_preflight_stub(
+            "/context-mcp",
+            ROUTE_CONTEXT_MCP,
+            allowed_origins,
+            acidcat.core.CorsOptions {
+                credentials: true,
+                expose_headers: ["WWW-Authenticate", "X-Request-Id"],
+            },
+        ))
+    }
+
+    let stop = acidcat.core.CancelToken.new()
+    let done = acidcat.core.CancelToken.new()
+    let ready_ch: std.sync.Channel<str> = std.sync.Channel.new(1u64)
+
+    let watcher_opt: Option<std.sys.SignalWatcher> = try {
+        .Some(std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int])?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let sig_ch: std.sync.Channel<ServeSigItem> = std.sync.Channel.new(1u64)
+    if move watcher_opt is .Some(w) {
+        match sig_ch.try_send(ServeSigItem { watcher: move w, stop: stop.share(), done: done.share() }) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => {
+                let ServeSigItem { watcher: ww, stop: s_e, done: d_e } = move item
+                s_e.release()
+                d_e.release()
+                let _ = try { std.sys.Signals.close(move ww)?; true } catch { std.sys.IoError { .. } => false }
+            },
+        }
+    }
+
+    let code = scope {
+        let ready_task = fork {
+            let url_opt: Option<str> = try { .Some(ready_ch.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
+            if url_opt is .Some(url) {
+                if stop_mode {
+                    let payload = acidcat.core.json_encode_compact(j_obj([("http", j_str("${url}/api"))]))
+                    write_stdout_line_raw("${payload}\n")
+                } else {
+                    write_stdout_line_raw("${url}\n")
+                }
+            }
+        }
+        let sig_task = fork {
+            let item_opt: Option<ServeSigItem> = match sig_ch.try_recv() {
+                .Ok(it) => .Some(it),
+                .Err(_) => .None,
+            }
+            if move item_opt is .Some(it) {
+                let ServeSigItem { watcher: w, stop: st, done: dn } = move it
+                while !dn.is_cancelled() {
+                    let sig_opt: Option<std.sys.Signal> = try {
+                        std.sys.Signals.wait(w, .Some(50_000_000u64))?
+                    } catch {
+                        std.sys.IoError { .. } => .None,
+                    }
+                    if sig_opt is .Some(_) {
+                        st.cancel()
+                        break
+                    }
+                }
+                let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+                st.release()
+                dn.release()
+            }
+        }
+
+        let res = provide { FixtureBackend(state), FixtureRequestContext(state) } {
+            acidcat.core.serve_http_until_cancelled(
+                acidcat.core.HttpListen.Tcp { host: "127.0.0.1", port: 0u16 },
+                move routes,
+                stop,
+                ready_ch,
+            )
+        }
+        done.cancel()
+        ready_ch.close()
+        std.tasks.Task.join_ok<()>(move ready_task)
+        std.tasks.Task.join_ok<()>(move sig_task)
+        match res {
+            .Ok(_) => 0u8,
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("serve failed: ${msg}")
+                1u8
+            },
+        }
+    }
+
+    std.sync.Channel.close_drain<ServeSigItem>(move sig_ch) { move item =>
+        let ServeSigItem { watcher: w, stop: st, done: dn } = move item
+        st.release()
+        dn.release()
+        let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    ready_ch.release()
+    stop.release()
+    done.release()
+    release_fixture_state(move state)
+    code
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = collect_args()
         if args.len() == 0u64 {
-            std.sys.Stdio.eprintln("Usage: fixture <catalog|cli|cli-target|cli-blocking|cli-finishing|cli-then-host|host-then-cli|cli-then-host-with-no-handler|language> [args]")
+            std.sys.Stdio.eprintln("Usage: fixture <catalog|serve|serve-stop|cli|cli-forwarded|cli-target|cli-blocking|cli-finishing|cli-then-host|host-then-cli|cli-then-host-with-no-handler|language> [args]")
             return 2u8
         }
         let cmd = match args.get_view(0u64) {
@@ -120,6 +305,55 @@ pub fn main() -> u8 {
             let rendered = app.render_catalog()
             write_stdout_line_raw(rendered)
             return 0u8
+        }
+
+        if cmd == "serve" {
+            return run_serve_cmd(app, args, false)
+        }
+
+        if cmd == "serve-stop" {
+            return run_serve_cmd(app, args, true)
+        }
+
+        if cmd == "cli-forwarded" {
+            if args.len() < 2u64 {
+                std.sys.Stdio.eprintln("Usage: fixture cli-forwarded <base-url> [args]")
+                return 2u8
+            }
+            let base_url = match args.get_view(1u64) {
+                .Some(v) => v.to_owned(),
+                .None => return 2u8,
+            }
+            let client = match acidcat.core.HttpClient.new(base_url) {
+                .Ok(c) => c,
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln(msg)
+                    return 1u8
+                },
+            }
+            if std.sys.Env.var("FIXTURE_AUTHORIZATION") is .Some(auth) {
+                if auth.len() > 0u64 {
+                    client = match client.with_header("Authorization", auth) {
+                        .Ok(c) => c,
+                        .Err(msg) => {
+                            std.sys.Stdio.eprintln(msg)
+                            return 1u8
+                        },
+                    }
+                }
+            }
+            let prov_state = acidcat.core.new_http_provider_state(client)
+            let code = provide { acidcat.core.NoopClientHooks } {
+                provide { acidcat.core.HttpProviderBackend(prov_state) } {
+                    acidcat.core.run_cli_process(
+                        app,
+                        acidcat.core.CliOptions { name: "fixture", version: "0.0.0" },
+                        slice_args(args, 2u64),
+                    )
+                }
+            }
+            acidcat.core.release_http_provider_state(move prov_state)
+            return code.to_u8()
         }
 
         if cmd == "cli-finishing" {

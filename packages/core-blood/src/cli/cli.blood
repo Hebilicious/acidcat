@@ -2299,6 +2299,14 @@ priv fn upload_cli_attachment(
         media_type,
         data,
     }
+    if capability_id.len() > 0u64 {
+        if session.upload_forwarded_attachment(capability_id, put_input) is .Some(meta_res) {
+            return match meta_res {
+                .Ok(meta) => .Ok(meta.handle),
+                .Err(e) => .Err(UsageError.new(e.message, EXIT_INVALID_INPUT)),
+            }
+        }
+    }
     let fwd_opt: Option<AttachmentStore> = if capability_id.len() > 0u64 {
         session.forwarded_attachment_store(capability_id)
     } else {

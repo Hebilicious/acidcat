@@ -43,6 +43,7 @@ tasks:
       - "/test-support/input-property-audience.json"
       - "/test-support/verdict.json"
       - "/test-support/output-views.json"
+      - "/test-support/http-refresh.json"
     toolchains: ["system"]
     options:
       runFromWorkspaceRoot: true

@@ -49,6 +49,11 @@ pub enum NextOccurrence {
     Error { failure: CallFailure },
 }
 
+pub enum NextTimeout {
+    Ready { item: NextOccurrence },
+    TimedOut,
+}
+
 priv linear struct OccurrencesInner {
     buffer: Vec<Occurrence>,
     limit: u64,
@@ -215,60 +220,63 @@ priv enum NextStep {
     Waiting { wake: Wake },
 }
 
+priv fn Occurrences.try_step(o: Occurrences) -> NextStep {
+    std.sync.Shared.with_mutex<OccurrencesInner, NextStep>(o.state) { mut inner =>
+        if inner.closed {
+            NextStep.Ready { item: NextOccurrence.Done }
+        } else if inner.buffer.len() > 0u64 {
+            let first: Option<Occurrence> = match inner.buffer.get_view(0u64) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+            let rest: Vec<Occurrence> = Vec.with_capacity(inner.buffer.len() - 1u64)
+            for i in 1..inner.buffer.len() {
+                if inner.buffer.get_view(i) is .Some(v) {
+                    rest.push(v.to_owned())
+                }
+            }
+            inner.buffer = rest
+            match first {
+                .Some(occ) => {
+                    let item = if inner.dropped {
+                        inner.dropped = false
+                        Occurrence {
+                            event_id: occ.event_id,
+                            name: occ.name,
+                            timestamp: occ.timestamp,
+                            data: occ.data,
+                            cursor: occ.cursor,
+                            truncated: true,
+                        }
+                    } else {
+                        occ
+                    }
+                    NextStep.Ready { item: NextOccurrence.Value { occurrence: item } }
+                },
+                .None => NextStep.Ready { item: NextOccurrence.Done },
+            }
+        } else if inner.ending_set {
+            let fail_opt = inner.ending_failure.clone()
+            inner.ending_failure = .None
+            inner.closed = true
+            match fail_opt {
+                .Some(f) => NextStep.Ready { item: NextOccurrence.Error { failure: f } },
+                .None => NextStep.Ready { item: NextOccurrence.Done },
+            }
+        } else {
+            let w = Wake.new()
+            inner.waiters.push_linear(w.share())
+            NextStep.Waiting { wake: w }
+        }
+    }
+}
+
 pub fn Occurrences.next(o: Occurrences, cancel: CancelToken) -> NextOccurrence {
     loop {
         if cancel.is_cancelled() {
             return NextOccurrence.Done
         }
-        let step: NextStep = std.sync.Shared.with_mutex<OccurrencesInner, NextStep>(o.state) { mut inner =>
-            if inner.closed {
-                NextStep.Ready { item: NextOccurrence.Done }
-            } else if inner.buffer.len() > 0u64 {
-                let first: Option<Occurrence> = match inner.buffer.get_view(0u64) {
-                    .Some(v) => .Some(v.to_owned()),
-                    .None => .None,
-                }
-                let rest: Vec<Occurrence> = Vec.with_capacity(inner.buffer.len() - 1u64)
-                for i in 1..inner.buffer.len() {
-                    if inner.buffer.get_view(i) is .Some(v) {
-                        rest.push(v.to_owned())
-                    }
-                }
-                inner.buffer = rest
-                match first {
-                    .Some(occ) => {
-                        let item = if inner.dropped {
-                            inner.dropped = false
-                            Occurrence {
-                                event_id: occ.event_id,
-                                name: occ.name,
-                                timestamp: occ.timestamp,
-                                data: occ.data,
-                                cursor: occ.cursor,
-                                truncated: true,
-                            }
-                        } else {
-                            occ
-                        }
-                        NextStep.Ready { item: NextOccurrence.Value { occurrence: item } }
-                    },
-                    .None => NextStep.Ready { item: NextOccurrence.Done },
-                }
-            } else if inner.ending_set {
-                let fail_opt = inner.ending_failure.clone()
-                inner.ending_failure = .None
-                inner.closed = true
-                match fail_opt {
-                    .Some(f) => NextStep.Ready { item: NextOccurrence.Error { failure: f } },
-                    .None => NextStep.Ready { item: NextOccurrence.Done },
-                }
-            } else {
-                let w = Wake.new()
-                inner.waiters.push_linear(w.share())
-                NextStep.Waiting { wake: w }
-            }
-        }
-        match move step {
+        match o.try_step() {
             .Ready { item } => return item,
             .Waiting { wake } => {
                 cancel.register_wake(wake.share())
@@ -276,6 +284,87 @@ pub fn Occurrences.next(o: Occurrences, cancel: CancelToken) -> NextOccurrence {
                 wake.release()
             },
         }
+    }
+}
+
+pub fn Occurrences.try_next(o: Occurrences, cancel: CancelToken) -> NextTimeout {
+    if cancel.is_cancelled() {
+        return NextTimeout.Ready { item: NextOccurrence.Done }
+    }
+    std.sync.Shared.with_mutex<OccurrencesInner, NextTimeout>(o.state) { mut inner =>
+        if inner.closed {
+            NextTimeout.Ready { item: NextOccurrence.Done }
+        } else if inner.buffer.len() > 0u64 {
+            let first: Option<Occurrence> = match inner.buffer.get_view(0u64) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+            let rest: Vec<Occurrence> = Vec.with_capacity(inner.buffer.len() - 1u64)
+            for i in 1..inner.buffer.len() {
+                if inner.buffer.get_view(i) is .Some(v) {
+                    rest.push(v.to_owned())
+                }
+            }
+            inner.buffer = rest
+            match first {
+                .Some(occ) => {
+                    let item = if inner.dropped {
+                        inner.dropped = false
+                        Occurrence {
+                            event_id: occ.event_id,
+                            name: occ.name,
+                            timestamp: occ.timestamp,
+                            data: occ.data,
+                            cursor: occ.cursor,
+                            truncated: true,
+                        }
+                    } else {
+                        occ
+                    }
+                    NextTimeout.Ready { item: NextOccurrence.Value { occurrence: item } }
+                },
+                .None => NextTimeout.Ready { item: NextOccurrence.Done },
+            }
+        } else if inner.ending_set {
+            let fail_opt = inner.ending_failure.clone()
+            inner.ending_failure = .None
+            inner.closed = true
+            match fail_opt {
+                .Some(f) => NextTimeout.Ready { item: NextOccurrence.Error { failure: f } },
+                .None => NextTimeout.Ready { item: NextOccurrence.Done },
+            }
+        } else {
+            NextTimeout.TimedOut
+        }
+    }
+}
+
+pub fn Occurrences.next_timeout(
+    o: Occurrences,
+    cancel: CancelToken,
+    timeout_ns: u64,
+) -> NextTimeout {
+    if cancel.is_cancelled() {
+        return NextTimeout.Ready { item: NextOccurrence.Done }
+    }
+    match o.try_step() {
+        .Ready { item } => return NextTimeout.Ready { item },
+        .Waiting { wake } => {
+            cancel.register_wake(wake.share())
+            let _ = wake.wait_timeout(timeout_ns)
+            wake.release()
+        },
+    }
+    if cancel.is_cancelled() {
+        return NextTimeout.Ready { item: NextOccurrence.Done }
+    }
+    match o.try_step() {
+        .Ready { item } => NextTimeout.Ready { item },
+        .Waiting { wake } => {
+            wake.notify()
+            wake.release()
+            NextTimeout.TimedOut
+        },
     }
 }
 

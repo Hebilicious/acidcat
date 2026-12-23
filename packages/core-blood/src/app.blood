@@ -52,6 +52,39 @@ pub shareable service AppBackend {
     fn forwarded_capabilities(backend_id: u64, cancel: CancelToken) -> Result<Vec<CapabilityAvailability>, CallFailure>
     fn forwarded_invoke(backend_id: u64, cancel: CancelToken, id: str, input: std.json.Value) -> Outcome
     fn forwarded_attachment_store(backend_id: u64, id: str) -> Option<AttachmentStore>
+    fn forwarded_attachment_put(backend_id: u64, id: str, input: AttachmentPutInput) -> Option<Result<AttachmentMeta, AttachmentError>>
+}
+
+pub enum CapabilityUpdate {
+    AvailabilityUpdate { capabilities: Vec<CapabilityAvailability> },
+    StateUpdate { id: str, value: std.json.Value },
+}
+
+pub fn CapabilityUpdate.to_json(u: CapabilityUpdate) -> std.json.Value {
+    match u {
+        .AvailabilityUpdate { capabilities } => {
+            let items: Vec<std.json.Value> = Vec.with_capacity(capabilities.len())
+            for c in capabilities {
+                let entry: Vec<(str, std.json.Value)> = [
+                    ("id", json_str(c.id)),
+                    ("available", json_bool(c.availability.available)),
+                ]
+                if !c.availability.available {
+                    entry.push(("reason", json_str(c.availability.reason)))
+                }
+                items.push(json_object(move entry))
+            }
+            json_object([
+                ("type", json_str("availability")),
+                ("capabilities", json_array(move items)),
+            ])
+        },
+        .StateUpdate { id, value } => json_object([
+            ("type", json_str("state")),
+            ("id", json_str(id)),
+            ("value", value.clone()),
+        ]),
+    }
 }
 
 priv struct CompiledCapability {
@@ -488,6 +521,14 @@ pub fn Session.attachments(s: Session) -> SessionAttachments {
     s.attachments.share()
 }
 
+pub fn Session.has_event(s: Session, id: str) -> bool {
+    s.event_ids.contains(id)
+}
+
+pub fn Session.has_capability(s: Session, id: str) -> bool {
+    s.capability_ids.contains(id)
+}
+
 pub fn Session.forwarded_attachment_store(s: Session, id: str) -> Option<AttachmentStore> needs { AppBackend } {
     if !s.capability_ids.contains(id) {
         return .None
@@ -496,6 +537,20 @@ pub fn Session.forwarded_attachment_store(s: Session, id: str) -> Option<Attachm
         return .None
     }
     AppBackend.forwarded_attachment_store(s.backend_id, id)
+}
+
+pub fn Session.upload_forwarded_attachment(
+    s: Session,
+    id: str,
+    input: AttachmentPutInput,
+) -> Option<Result<AttachmentMeta, AttachmentError>> needs { AppBackend } {
+    if !s.capability_ids.contains(id) {
+        return .None
+    }
+    if !AppBackend.is_forwarded(s.backend_id, id) {
+        return .None
+    }
+    AppBackend.forwarded_attachment_put(s.backend_id, id, input)
 }
 
 priv fn Session.check_cap_access(
@@ -663,6 +718,69 @@ pub fn Session.state(s: Session, id: str) -> Option<StateSubscription> needs { A
     AppBackend.state(s.backend_id, id)
 }
 
+pub fn Session.state_value(
+    s: Session,
+    cancel: CancelToken,
+    id: str,
+) -> Result<std.json.Value, CallFailure> needs { AppBackend } {
+    if s.is_closing() || cancel.is_cancelled() {
+        return .Err(CallFailure.cancelled())
+    }
+    if !s.capability_ids.contains(id) {
+        return .Err(CallFailure.new(
+            CallFailureKind.UnknownCapability,
+            "There is no capability ${id}.",
+        ))
+    }
+    let access: Option<std.json.Value> = match s.app.capabilities.get_view(id) {
+        .Some(c) => c.access.clone(),
+        .None => return .Err(CallFailure.new(
+            CallFailureKind.UnknownCapability,
+            "There is no capability ${id}.",
+        )),
+    }
+    if s.check_cap_access(access) is .Some(denied) {
+        return .Err(denied)
+    }
+    match s.state(id) {
+        .Some(sub) => {
+            let val = sub.peek()
+            sub.release()
+            .Ok(val)
+        },
+        .None => .Err(CallFailure.new(
+            CallFailureKind.UnknownCapability,
+            "There is no state for capability ${id}.",
+        )),
+    }
+}
+
+pub fn Session.watch_capabilities(s: Session) -> (Vec<(str, std.json.Value)>, CapabilityWatcher) needs { AppBackend } {
+    let avail_subs = Vec.new_linear<AvailabilitySubscription>()
+    let state_subs = Vec.new_linear<NamedStateSub>()
+    let initial_states: Vec<(str, std.json.Value)> = []
+    for id in s.capability_ids {
+        let access: Option<std.json.Value> = match s.app.capabilities.get_view(id) {
+            .Some(c) => c.access.clone(),
+            .None => .None,
+        }
+        if s.check_cap_access(access) is .Some(_) {
+            continue
+        }
+        let avail_opt = AppBackend.availability(s.backend_id, id)
+        if move avail_opt is .Some(asub) {
+            avail_subs.push_linear(move asub)
+        }
+        let state_opt = s.state(id)
+        if move state_opt is .Some(ssub) {
+            let snap = ssub.snapshot()
+            initial_states.push((id.clone(), snap))
+            state_subs.push_linear(NamedStateSub { id: id.clone(), sub: ssub })
+        }
+    }
+    (initial_states, CapabilityWatcher.new(move avail_subs, move state_subs, s.closing.share()))
+}
+
 pub fn Session.capabilities(
     s: Session,
     cancel: CancelToken,
@@ -686,6 +804,9 @@ pub fn Session.capabilities(
                 }
             },
             .Err(cf) => {
+                if cf.kind == CallFailureKind.Cancelled || cancel.is_cancelled() {
+                    return .Err(CallFailure.cancelled())
+                }
                 forwarded_err = .Some(cf)
             },
         }
@@ -882,6 +1003,7 @@ pub fn Session.subscribe(
     let sub_cancel = CancelToken.new()
     let (occurrences, emitter) = Occurrences.new(s.buffer_limit, sub_cancel.share())
     let combined_cancel = CallCancel.new(move sub_cancel, s.closing.share())
+    let start_cancel = CallCancel.new(cancel.share(), s.closing.share())
     let ctx = SubContext {
         target: s.target.clone(),
         cursor: options.cursor.clone(),
@@ -894,8 +1016,9 @@ pub fn Session.subscribe(
         id,
         input,
         emitter,
-        combined_cancel,
+        start_cancel,
     )
+    start_cancel.release()
     match move start_res {
         .Refused { failure } => {
             occurrences.cancel()

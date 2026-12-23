@@ -791,6 +791,7 @@ priv layer EchoBackend: AppBackend {
         Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "not forwarded"))
     }
     fn forwarded_attachment_store(_bid: u64, _id: str) -> Option<AttachmentStore> { .None }
+    fn forwarded_attachment_put(_bid: u64, _id: str, _input: AttachmentPutInput) -> Option<Result<AttachmentMeta, AttachmentError>> { .None }
 }
 
 test "model cases: input-property-audience.json" {
@@ -1051,4 +1052,434 @@ test "cli: shared failure-tag formatters and validation" {
     let unknown = CliFormats.new()
     unknown.add_failure_tag("Unused")
     eq_u64(unknown.problems("cli", [], [], ["Offline"]).len(), 1u64)
+}
+
+priv struct RefreshHookState {
+    role: str,
+    refreshed: str,
+    expected_id: str,
+    retry: bool,
+    hooks: u64,
+    statuses: Vec<u16>,
+    last_status: u16,
+    last_www_auth: str,
+    wrong_id: bool,
+}
+
+priv layer RefreshClientHooks(st: std.sync.Shared<std.sync.Mutex<RefreshHookState>>): HttpClientHooks {
+    fn dynamic_headers(_client_id: u64) -> Vec<HttpHeader> {
+        let role = std.sync.Shared.with_mutex<RefreshHookState, str>(st) { mut inner =>
+            inner.role.clone()
+        }
+        if role.len() == 0u64 { return [] }
+        [HttpHeader.new("Authorization", "Bearer ${role}")]
+    }
+
+    fn on_unauthorized(_client_id: u64, capability_id: str) -> bool {
+        std.sync.Shared.with_mutex<RefreshHookState, bool>(st) { mut inner =>
+            if inner.expected_id.len() > 0u64 && capability_id != inner.expected_id {
+                inner.wrong_id = true
+            }
+            inner.hooks = inner.hooks + 1u64
+            inner.role = inner.refreshed.clone()
+            inner.retry
+        }
+    }
+
+    fn on_response(_client_id: u64, status: u16, headers: Vec<HttpHeader>) {
+        let wa = headers_get(headers, "WWW-Authenticate") ?? ""
+        std.sync.Shared.with_mutex<RefreshHookState, ()>(st) { mut inner =>
+            inner.statuses.push(status)
+            inner.last_status = status
+            inner.last_www_auth = wa.clone()
+        }
+    }
+}
+
+priv struct MixedServerState {
+    next_ctx: u64,
+    roles: Map<u64, str>,
+}
+
+priv layer MixedRequestContext(st: std.sync.Shared<std.sync.Mutex<MixedServerState>>): HttpRequestContext {
+    fn open(_route_id: u64, req: HttpRequestHead) -> RequestContextOutcome {
+        let auth = headers_get(req.headers, "Authorization") ?? ""
+        let role = if auth.starts_with("Bearer ") { auth[7..auth.len()].clone() } else { "" }
+        let cid = std.sync.Shared.with_mutex<MixedServerState, u64>(st) { mut inner =>
+            inner.next_ctx = inner.next_ctx + 1u64
+            let id = inner.next_ctx
+            inner.roles.insert(id, role.clone())
+            id
+        }
+        RequestContextOutcome.Allowed {
+            backend_id: cid,
+            context_id: cid,
+            attachment_owner: .Some("default"),
+        }
+    }
+
+    fn close(_route_id: u64, context_id: u64) {
+        std.sync.Shared.with_mutex<MixedServerState, ()>(st) { mut inner =>
+            let _ = inner.roles.remove(context_id)
+        }
+    }
+
+    fn on_response(_route_id: u64, _req: HttpRequestHead, status: u16, _context_id: u64) -> Vec<HttpHeader> {
+        if status == 401u16 {
+            return [HttpHeader.new("WWW-Authenticate", "Bearer realm=\"api\"")]
+        }
+        []
+    }
+}
+
+priv layer MixedBackend(st: std.sync.Shared<std.sync.Mutex<MixedServerState>>): AppBackend {
+    fn invoke(
+        backend_id: u64,
+        _target: str,
+        id: str,
+        _input: std.json.Value,
+        _attachments: SessionAttachments,
+        _cancel: CallCancel,
+    ) -> HandlerOutcome {
+        let role = std.sync.Shared.with_mutex<MixedServerState, str>(st) { mut inner =>
+            match inner.roles.get_view(backend_id) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+        }
+        if id == "mixed.public" {
+            return HandlerOutcome.value(json_object([("ok", json_bool(true))]))
+        }
+        if id == "mixed.me" {
+            if role.len() == 0u64 {
+                return HandlerOutcome.call_failure(CallFailure.new(CallFailureKind.Unauthenticated, "Sign in."))
+            }
+            return HandlerOutcome.value(json_object([("role", json_str(role))]))
+        }
+        if id == "mixed.admin" {
+            if role.len() == 0u64 {
+                return HandlerOutcome.call_failure(CallFailure.new(CallFailureKind.Unauthenticated, "Sign in."))
+            }
+            if role != "admin" {
+                return HandlerOutcome.call_failure(CallFailure.new(CallFailureKind.Forbidden, "Admin required."))
+            }
+            return HandlerOutcome.value(json_object([("admin", json_bool(true))]))
+        }
+        if id == "mixed.limited" {
+            return HandlerOutcome.call_failure(CallFailure.new(CallFailureKind.RateLimited, "Slow down.").with_retry_after(30u64))
+        }
+        HandlerOutcome.call_failure(CallFailure.new(CallFailureKind.UnknownCapability, "Unknown."))
+    }
+
+    fn start_subscription(_bid: u64, _ctx: SubContext, _id: str, _input: std.json.Value, _em: OccurrenceEmitter, _c: CallCancel) -> SubscribeStart {
+        SubscribeStart.Refused { failure: CallFailure.new(CallFailureKind.UnknownCapability, "none") }
+    }
+    fn run_subscription(_bid: u64, _ctx: SubContext, _id: str, _input: std.json.Value, _em: OccurrenceEmitter, _c: CallCancel) {}
+    fn availability(_bid: u64, _id: str) -> Option<AvailabilitySubscription> { .None }
+    fn state(_bid: u64, _id: str) -> Option<StateSubscription> { .None }
+    fn resolve_scope(_bid: u64, _scope: str) -> Option<CallFailure> { .None }
+    fn run_guards(_bid: u64, _id: str) -> Option<CallFailure> { .None }
+    fn on_defect(_bid: u64, _id: str, _msg: str) {}
+    fn is_forwarded(_bid: u64, _id: str) -> bool { false }
+    fn forwarded_capabilities(_bid: u64, _cancel: CancelToken) -> Result<Vec<CapabilityAvailability>, CallFailure> { .Ok([]) }
+    fn forwarded_invoke(_bid: u64, _cancel: CancelToken, _id: str, _input: std.json.Value) -> Outcome {
+        Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "none"))
+    }
+    fn forwarded_attachment_store(_bid: u64, _id: str) -> Option<AttachmentStore> { .None }
+    fn forwarded_attachment_put(_bid: u64, _id: str, _input: AttachmentPutInput) -> Option<Result<AttachmentMeta, AttachmentError>> { .None }
+}
+
+priv fn build_mixed_http_app() -> Option<App> {
+    let c = acidcat.catalog.Catalog.new(.Some("Mixed"), .None)
+    c.target("api", acidcat.catalog.Target { surfaces: ["http"], options: .None })
+    c.capability("mixed.public", acidcat.catalog.Capability { description: "Public.", audience: ["api"] })
+    c.capability("mixed.me", acidcat.catalog.Capability { description: "Authenticated.", audience: ["api"] })
+    c.capability("mixed.admin", acidcat.catalog.Capability { description: "Admin.", audience: ["api"] })
+    c.capability("mixed.limited", acidcat.catalog.Capability { description: "Limited.", audience: ["api"] })
+    match App.from_catalog(c, AppBuildOptions {}) {
+        .Ok(a) => .Some(a),
+        .Err(_) => .None,
+    }
+}
+
+priv linear struct HttpTestServerItem {
+    routes: Vec<HttpRoute>,
+    stop: CancelToken,
+    listen: HttpListen,
+}
+
+priv fn drop_http_test_server_item(move item: HttpTestServerItem) {
+    let HttpTestServerItem { routes, stop, listen } = move item
+    let _ = listen
+    std.Vec.drain_with<HttpRoute>(move routes) { move r => r.release() }
+    stop.release()
+}
+
+test "model cases: test-support/http-refresh.json and HTTP Unix socket round-trip" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(mixed_app) = build_mixed_http_app() else {
+            check(false, "mixed app build failed")
+            return
+        }
+        let srv_state = std.sync.Shared.new_mutex<MixedServerState>(MixedServerState {
+            next_ctx: 0u64,
+            roles: Map.new(),
+        })
+        let stop = CancelToken.new()
+        let ready_ch: std.sync.Channel<str> = std.sync.Channel.new(1u64)
+        let srv_ch: std.sync.Channel<HttpTestServerItem> = std.sync.Channel.new(1u64)
+        let routes = Vec.new_linear<HttpRoute>()
+        let att_store = AttachmentStore.new_memory()
+        routes.push_linear(HttpRoute.surface(
+            "/api",
+            mixed_app,
+            HttpSurfaceOptions {
+                target: "api",
+                base: "/api",
+                attachments_enabled: true,
+            },
+            .Some(move att_store),
+        ))
+        match srv_ch.try_send(HttpTestServerItem {
+            routes: move routes,
+            stop: stop.share(),
+            listen: HttpListen.Tcp { host: "127.0.0.1", port: 0u16 },
+        }) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => drop_http_test_server_item(move item),
+        }
+
+        scope {
+            let srv_task = fork {
+                if srv_ch.try_recv() is .Ok(item) {
+                    let HttpTestServerItem { routes: rts, stop: st, listen } = move item
+                    let _ = provide { MixedBackend(srv_state), MixedRequestContext(srv_state) } {
+                        provide { std.sys.Unix.Live } {
+                            serve_http_until_cancelled(listen, move rts, st, ready_ch)
+                        }
+                    }
+                    st.release()
+                }
+            }
+
+            let base_url_opt: Option<str> = try { .Some(ready_ch.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
+            let base_url = base_url_opt ?? "unready"
+            check(base_url.starts_with("http://127.0.0.1:"), "expected bound TCP URL")
+
+            let client_res = HttpClient.new("${base_url}/api")
+            let hook_state = std.sync.Shared.new_mutex<RefreshHookState>(RefreshHookState {
+                role: "",
+                refreshed: "",
+                expected_id: "",
+                retry: false,
+                hooks: 0u64,
+                statuses: [],
+                last_status: 0u16,
+                last_www_auth: "",
+                wrong_id: false,
+            })
+
+            if client_res is .Ok(client) {
+                provide { RefreshClientHooks(hook_state) } {
+                    let req_cancel = CancelToken.new()
+                    match client.capabilities(req_cancel) {
+                        .Ok(listed) => eq_u64(listed.len(), 4u64),
+                        .Err(cf) => check(false, "capabilities failed: ${cf.message}"),
+                    }
+
+                    match client.invoke(req_cancel, "mixed.me", json_object([])) {
+                        .CallFailure { failure } => check(failure.kind == CallFailureKind.Unauthenticated, "expected unauthenticated"),
+                        .Value { .. } | .Failure { .. } => check(false, "expected call failure"),
+                    }
+                    let (ls, lwa) = std.sync.Shared.with_mutex<RefreshHookState, (u16, str)>(hook_state) { mut h =>
+                        (h.last_status, h.last_www_auth.clone())
+                    }
+                    eq_u64(ls.to_u64(), 401u64)
+                    eq_str(lwa, "Bearer realm=\"api\"")
+
+                    let raw_opt: Option<std.json.Value> = try {
+                        .Some(load_fixture_json("test-support/http-refresh.json")?)
+                    } catch {
+                        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .None,
+                    }
+                    check(raw_opt is .Some(_), "failed to load test-support/http-refresh.json")
+                    if raw_opt is .Some(.List { items: cases }) {
+                        check(cases.len() >= 7u64, "expected at least 7 http-refresh cases")
+                        for i in 0..cases.len() {
+                            let c = cases.get(i).clone()
+                            let cid = json_get_str(c, "id") ?? ""
+                            let initial = json_get_str(c, "initial") ?? ""
+                            let refreshed = json_get_str(c, "refreshed") ?? ""
+                            let retry = json_get_bool(c, "retry") ?? false
+                            let want_hooks = match json_get(c, "hooks") {
+                                .Some(v) => json_as_u64(v) ?? 0u64,
+                                .None => 0u64,
+                            }
+                            let want_statuses: Vec<u16> = []
+                            if json_get(c, "statuses") is .Some(.List { items: st_items }) {
+                                for j in 0..st_items.len() {
+                                    if json_as_u64(st_items.get(j).clone()) is .Some(n) {
+                                        want_statuses.push(n.to_u16())
+                                    }
+                                }
+                            }
+
+                            std.sync.Shared.with_mutex<RefreshHookState, ()>(hook_state) { mut h =>
+                                h.role = initial.clone()
+                                h.refreshed = refreshed.clone()
+                                h.expected_id = cid.clone()
+                                h.retry = retry
+                                h.hooks = 0u64
+                                h.statuses = []
+                                h.wrong_id = false
+                            }
+
+                            let out = client.invoke(req_cancel, cid, json_object([]))
+                            let (got_hooks, got_statuses, wrong_id) = std.sync.Shared.with_mutex<RefreshHookState, (u64, Vec<u16>, bool)>(hook_state) { mut h =>
+                                (h.hooks, h.statuses.clone(), h.wrong_id)
+                            }
+                            check(!wrong_id, "refresh case ${i} received wrong capability id")
+                            eq_u64(got_hooks, want_hooks)
+                            eq_u64(got_statuses.len(), want_statuses.len())
+                            for j in 0..want_statuses.len() {
+                                eq_u64(got_statuses[j].to_u64(), want_statuses[j].to_u64())
+                            }
+                            let final_status = want_statuses[want_statuses.len() - 1u64]
+                            if final_status == 200u16 {
+                                check(out is .Value { .. }, "case ${i} expected Value")
+                            } else if final_status == 401u16 {
+                                match out {
+                                    .CallFailure { failure } => check(failure.kind == CallFailureKind.Unauthenticated, "case ${i} expected 401"),
+                                    .Value { .. } | .Failure { .. } => check(false, "case ${i} expected 401"),
+                                }
+                            } else if final_status == 403u16 {
+                                match out {
+                                    .CallFailure { failure } => check(failure.kind == CallFailureKind.Forbidden, "case ${i} expected 403"),
+                                    .Value { .. } | .Failure { .. } => check(false, "case ${i} expected 403"),
+                                }
+                            } else if final_status == 429u16 {
+                                match out {
+                                    .CallFailure { failure } => {
+                                        check(failure.kind == CallFailureKind.RateLimited, "case ${i} expected 429")
+                                        check(failure.retry_after_seconds == .Some(30u64), "case ${i} expected retryAfterSeconds 30")
+                                    },
+                                    .Value { .. } | .Failure { .. } => check(false, "case ${i} expected 429"),
+                                }
+                            }
+                        }
+                    }
+
+                    let payload: Vec<u8> = [65u8, 67u8, 73u8, 68u8, 0u8, 255u8]
+                    match client.upload_attachment(req_cancel, AttachmentPutInput {
+                        name: "probe.bin",
+                        media_type: "application/octet-stream",
+                        data: payload,
+                    }) {
+                        .Err(e) => check(false, "upload failed: ${e.message}"),
+                        .Ok(meta) => {
+                            eq_u64(meta.size, 6u64)
+                            match client.head_attachment(req_cancel, meta.handle) {
+                                .Ok(.Some(hm)) => eq_u64(hm.size, 6u64),
+                                .Ok(.None) | .Err(_) => check(false, "head_attachment failed"),
+                            }
+                            match client.download_attachment(req_cancel, meta.handle) {
+                                .Ok(.Some(att)) => eq_u64(att.data.len(), 6u64),
+                                .Ok(.None) | .Err(_) => check(false, "download_attachment failed"),
+                            }
+                            check(client.delete_attachment(req_cancel, meta.handle).is_ok(), "delete_attachment failed")
+                            match client.head_attachment(req_cancel, meta.handle) {
+                                .Ok(.None) => {},
+                                .Ok(.Some(_)) | .Err(_) => check(false, "expected 404 after delete"),
+                            }
+                        },
+                    }
+                    req_cancel.release()
+                }
+            } else {
+                check(false, "HttpClient.new failed")
+            }
+
+            std.sync.Shared.release_mutex<RefreshHookState>(move hook_state)
+            stop.cancel()
+            std.tasks.Task.join_ok<()>(move srv_task)
+        }
+
+        std.sync.Channel.close_drain<HttpTestServerItem>(move srv_ch) { move it => drop_http_test_server_item(move it) }
+        ready_ch.release()
+        stop.release()
+        std.sync.Shared.release_mutex<MixedServerState>(move srv_state)
+
+        let tmp_opt: Option<std.r#test.TempDir> = try {
+            .Some(std.r#test.TempDir.with_prefix("acidcat-http-unix-")?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        let .Some(tmp_dir) = move tmp_opt else {
+            check(false, "tempdir failed")
+            return
+        }
+        let sock_path = std.path.join(tmp_dir.path(), "api.sock")
+        let u_state = std.sync.Shared.new_mutex<MixedServerState>(MixedServerState {
+            next_ctx: 0u64,
+            roles: Map.new(),
+        })
+        let u_stop = CancelToken.new()
+        let u_ready: std.sync.Channel<str> = std.sync.Channel.new(1u64)
+        let u_srv_ch: std.sync.Channel<HttpTestServerItem> = std.sync.Channel.new(1u64)
+        let u_routes = Vec.new_linear<HttpRoute>()
+        u_routes.push_linear(HttpRoute.surface(
+            "/api",
+            mixed_app,
+            HttpSurfaceOptions { target: "api", base: "/api" },
+            .None,
+        ))
+        match u_srv_ch.try_send(HttpTestServerItem {
+            routes: move u_routes,
+            stop: u_stop.share(),
+            listen: HttpListen.Unix { path: sock_path.clone() },
+        }) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => drop_http_test_server_item(move item),
+        }
+
+        scope {
+            let u_task = fork {
+                if u_srv_ch.try_recv() is .Ok(item) {
+                    let HttpTestServerItem { routes: rts, stop: st, listen } = move item
+                    let _ = provide { MixedBackend(u_state), MixedRequestContext(u_state) } {
+                        provide { std.sys.Unix.Live } {
+                            serve_http_until_cancelled(listen, move rts, st, u_ready)
+                        }
+                    }
+                    st.release()
+                }
+            }
+            let u_ready_ok: bool = try { let _ = u_ready.recv()?; true } catch { std.sync.ChannelClosed { .. } => false }
+            check(u_ready_ok, "expected unix server ready")
+            if HttpClient.new("http://localhost/api") is .Ok(base_c) {
+                let u_client = base_c.with_unix_socket(sock_path)
+                provide { NoopClientHooks } {
+                    let c_tok = CancelToken.new()
+                    match u_client.invoke(c_tok, "mixed.public", json_object([])) {
+                        .Value { value, negative } => {
+                            check(!negative, "expected positive verdict")
+                            check(json_get_bool(value, "ok") == .Some(true), "expected ok=true over Unix socket")
+                        },
+                        .Failure { .. } | .CallFailure { .. } => check(false, "Unix socket invoke failed"),
+                    }
+                    c_tok.release()
+                }
+            } else {
+                check(false, "unix client failed")
+            }
+            u_stop.cancel()
+            std.tasks.Task.join_ok<()>(move u_task)
+        }
+
+        std.sync.Channel.close_drain<HttpTestServerItem>(move u_srv_ch) { move it => drop_http_test_server_item(move it) }
+        u_ready.release()
+        u_stop.release()
+        std.sync.Shared.release_mutex<MixedServerState>(move u_state)
+        let _ = try { tmp_dir.close()?; true } catch { std.sys.IoError { .. } => false }
+    }
 }

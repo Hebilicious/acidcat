@@ -15,6 +15,11 @@ priv linear struct WatcherEntry {
     wake: acidcat.core.Wake,
 }
 
+pub const ROUTE_API: u64 = 1u64
+pub const ROUTE_CLI: u64 = 2u64
+pub const ROUTE_CONTEXT_API: u64 = 3u64
+pub const ROUTE_CONTEXT_MCP: u64 = 4u64
+
 pub linear struct FixtureInner {
     blocks: bool,
     next_hold: u64,
@@ -25,15 +30,23 @@ pub linear struct FixtureInner {
     starts_ticks: i64,
     switch_avail: acidcat.core.AvailabilityWatch,
     switch_state: acidcat.core.StateWatch,
+    ctx_acquired: i64,
+    ctx_released: i64,
+    next_ctx_id: u64,
+    ctx_callers: Map<u64, str>,
 }
 
 priv fn drop_fixture_inner(move inner: FixtureInner) {
-    let FixtureInner { blocks, next_hold, holds, next_watcher, watchers, starts_echo, starts_ticks, switch_avail, switch_state } = move inner
+    let FixtureInner { blocks, next_hold, holds, next_watcher, watchers, starts_echo, starts_ticks, switch_avail, switch_state, ctx_acquired, ctx_released, next_ctx_id, ctx_callers } = move inner
     let _ = blocks
     let _ = next_hold
     let _ = next_watcher
     let _ = starts_echo
     let _ = starts_ticks
+    let _ = ctx_acquired
+    let _ = ctx_released
+    let _ = next_ctx_id
+    let _ = ctx_callers
     switch_avail.close()
     switch_state.close()
     switch_avail.release()
@@ -57,6 +70,10 @@ pub fn new_fixture_state(blocks: bool) -> std.sync.Shared<std.sync.Mutex<Fixture
         starts_ticks: 0i64,
         switch_avail: acidcat.core.AvailabilityWatch.new(acidcat.core.Availability.available()),
         switch_state: acidcat.core.StateWatch.new(j_obj([("on", j_bool(true))])),
+        ctx_acquired: 0i64,
+        ctx_released: 0i64,
+        next_ctx_id: 0u64,
+        ctx_callers: Map.new(),
     }
     std.sync.Shared.new_mutex<FixtureInner>(move inner)
 }
@@ -196,12 +213,91 @@ priv fn state_claim_watcher(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, ke
     }
 }
 
-priv fn state_pop_watcher_values(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, id: u64) -> Vec<str> {
-    std.sync.Shared.with_mutex<FixtureInner, Vec<str>>(s) { mut inner =>
+priv fn state_pop_or_arm_watcher(
+    s: std.sync.Shared<std.sync.Mutex<FixtureInner>>,
+    id: u64,
+    move next_wake: acidcat.core.Wake,
+) -> Vec<str> {
+    let (vals, discarded) = std.sync.Shared.with_mutex<FixtureInner, (Vec<str>, Option<acidcat.core.Wake>)>(s) { mut inner =>
         for i in 0..inner.watchers.len() {
             if inner.watchers[i].id == id {
-                return std.mem.replace<Vec<str>>(mut inner.watchers[i].queue, [])
+                if inner.watchers[i].queue.len() > 0u64 {
+                    let popped = std.mem.replace<Vec<str>>(mut inner.watchers[i].queue, [])
+                    return (popped, .Some(move next_wake))
+                }
+                let old_wake = std.mem.replace<acidcat.core.Wake>(mut inner.watchers[i].wake, move next_wake)
+                return ([], .Some(move old_wake))
             }
+        }
+        ([], .Some(move next_wake))
+    }
+    if move discarded is .Some(w) {
+        w.release()
+    }
+    vals
+}
+
+priv fn state_acquire_context(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, caller: str) -> u64 {
+    std.sync.Shared.with_mutex<FixtureInner, u64>(s) { mut inner =>
+        inner.ctx_acquired = inner.ctx_acquired + 1i64
+        inner.next_ctx_id = inner.next_ctx_id + 1u64
+        let cid = inner.next_ctx_id
+        inner.ctx_callers.insert(cid, caller.clone())
+        cid
+    }
+}
+
+priv fn state_release_context(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, cid: u64) {
+    std.sync.Shared.with_mutex<FixtureInner, ()>(s) { mut inner =>
+        if inner.ctx_callers.remove(cid) is .Some(_) {
+            inner.ctx_released = inner.ctx_released + 1i64
+        }
+    }
+}
+
+priv fn state_context_info(s: std.sync.Shared<std.sync.Mutex<FixtureInner>>, cid: u64) -> (str, i64, i64) {
+    std.sync.Shared.with_mutex<FixtureInner, (str, i64, i64)>(s) { mut inner =>
+        let caller = match inner.ctx_callers.get_view(cid) {
+            .Some(v) => v.to_owned(),
+            .None => "",
+        }
+        (caller, inner.ctx_acquired, inner.ctx_released)
+    }
+}
+
+pub layer FixtureRequestContext(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): acidcat.core.HttpRequestContext {
+    fn open(route_id: u64, req: acidcat.core.HttpRequestHead) -> acidcat.core.RequestContextOutcome {
+        if route_id == ROUTE_CONTEXT_API || route_id == ROUTE_CONTEXT_MCP {
+            let auth = acidcat.core.headers_get(req.headers, "Authorization") ?? ""
+            if auth != "Bearer conform-token" {
+                let refusal = acidcat.core.HttpRefusal.new(401u16, "Give a valid token.")
+                    .with_header("WWW-Authenticate", "Bearer")
+                return acidcat.core.RequestContextOutcome.Refused { refusal }
+            }
+            let cid = state_acquire_context(state, "conform-caller")
+            return acidcat.core.RequestContextOutcome.Allowed {
+                backend_id: cid,
+                context_id: cid,
+                attachment_owner: .Some("conform-caller"),
+            }
+        }
+        acidcat.core.RequestContextOutcome.Allowed {
+            backend_id: 0u64,
+            context_id: 0u64,
+            attachment_owner: .Some("default"),
+        }
+    }
+
+    fn close(route_id: u64, context_id: u64) {
+        if route_id == ROUTE_CONTEXT_API || route_id == ROUTE_CONTEXT_MCP {
+            state_release_context(state, context_id)
+        }
+    }
+
+    fn on_response(route_id: u64, _req: acidcat.core.HttpRequestHead, _status: u16, context_id: u64) -> Vec<acidcat.core.HttpHeader> {
+        if route_id == ROUTE_CONTEXT_API && context_id > 0u64 {
+            let cid_str = acidcat.core.u64_to_str(context_id)
+            return [acidcat.core.HttpHeader.new("X-Request-Id", "req-${cid_str}")]
         }
         []
     }
@@ -487,13 +583,22 @@ priv fn str_to_bytes(s: str) -> Vec<u8> {
 pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): acidcat.core.AppBackend needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
 
     fn invoke(
-        _backend_id: u64,
-        _target: str,
+        backend_id: u64,
+        target: str,
         id: str,
         input: std.json.Value,
         attachments: acidcat.core.SessionAttachments,
         cancel: acidcat.core.CallCancel,
     ) -> acidcat.core.HandlerOutcome {
+        if id == "fixture.context" {
+            let (caller, acquired, released) = state_context_info(state, backend_id)
+            return acidcat.core.HandlerOutcome.value(j_obj([
+                ("caller", j_str(caller)),
+                ("target", j_str(target)),
+                ("acquired", j_int(acquired)),
+                ("released", j_int(released)),
+            ]))
+        }
         if id == "fixture.serve" {
             let marker = acidcat.core.json_get_str(input, "marker") ?? ""
             let stuck = acidcat.core.json_get_bool(input, "stuck") ?? false
@@ -645,7 +750,7 @@ pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): 
             let text = acidcat.core.json_get_str(input, "text") ?? ""
             let media_type = acidcat.core.json_get_str(input, "mediaType") ?? "text/plain"
             let media = if media_type.len() == 0u64 { "text/plain" } else { media_type }
-            match attachments.put(acidcat.core.AttachmentPutInput {
+            match attachments.put_retained(acidcat.core.AttachmentPutInput {
                 name: "output.txt",
                 media_type: media,
                 data: str_to_bytes(text),
@@ -658,13 +763,24 @@ pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): 
     }
 
     fn start_subscription(
-        _backend_id: u64,
+        backend_id: u64,
         ctx: acidcat.core.SubContext,
         id: str,
         input: std.json.Value,
         emitter: acidcat.core.OccurrenceEmitter,
         _cancel: acidcat.core.CallCancel,
     ) -> acidcat.core.SubscribeStart {
+        if id == "fixture.context.stream" {
+            let (caller, _, _) = state_context_info(state, backend_id)
+            let em = acidcat.core.Emitted {
+                data: j_obj([("caller", j_str(caller)), ("target", j_str(ctx.target))]),
+            }
+            if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                emitter.push(occ)
+            }
+            emitter.end_complete()
+            return acidcat.core.SubscribeStart.Ready
+        }
         if id == "fixture.guarded" {
             return acidcat.core.SubscribeStart.Refused { failure: guard_failure_from_input(input, true) }
         }
@@ -780,13 +896,17 @@ pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): 
             if marker_path.len() > 0u64 {
                 touch_file(marker_path)
             }
-            cancel.register_wake(wake.share())
+            wake.release()
             while !cancel.is_cancelled() && !emitter.is_cancelled() {
-                let vals = state_pop_watcher_values(state, wid)
+                let fresh = acidcat.core.Wake.new()
+                let vals = state_pop_or_arm_watcher(state, wid, fresh.share())
                 if vals.len() == 0u64 {
-                    wake.wait()
+                    cancel.register_wake(fresh.share())
+                    fresh.wait()
+                    fresh.release()
                     continue
                 }
+                fresh.release()
                 for val in vals {
                     if cancel.is_cancelled() || emitter.is_cancelled() { break }
                     let em = acidcat.core.Emitted {
@@ -801,7 +921,6 @@ pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): 
                 remove_file_quiet(marker_path)
             }
             state_remove_watcher(state, wid)
-            wake.release()
             emitter.end_complete()
             return
         }
@@ -828,7 +947,12 @@ pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): 
         .None
     }
 
-    fn resolve_scope(_backend_id: u64, _scope: str) -> Option<acidcat.core.CallFailure> { .None }
+    fn resolve_scope(_backend_id: u64, scope: str) -> Option<acidcat.core.CallFailure> {
+        if scope == "context:read" {
+            return .None
+        }
+        .Some(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Forbidden, "Access denied."))
+    }
     fn run_guards(_backend_id: u64, _id: str) -> Option<acidcat.core.CallFailure> { .None }
     fn on_defect(_backend_id: u64, _id: str, _message: str) {}
     fn is_forwarded(_backend_id: u64, _id: str) -> bool { false }
@@ -837,4 +961,5 @@ pub layer FixtureBackend(state: std.sync.Shared<std.sync.Mutex<FixtureInner>>): 
         acidcat.core.Outcome.call_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, "not forwarded"))
     }
     fn forwarded_attachment_store(_backend_id: u64, _id: str) -> Option<acidcat.core.AttachmentStore> { .None }
+    fn forwarded_attachment_put(_backend_id: u64, _id: str, _input: acidcat.core.AttachmentPutInput) -> Option<Result<acidcat.core.AttachmentMeta, acidcat.core.AttachmentError>> { .None }
 }

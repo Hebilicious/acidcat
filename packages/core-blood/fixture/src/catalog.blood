@@ -743,3 +743,45 @@ pub fn build_finishing_app() -> Result<acidcat.core.App, str> {
         },
     )
 }
+
+pub fn build_context_fixture_app() -> Result<acidcat.core.App, str> {
+    let c = acidcat.catalog.Catalog.new(.Some("AcidCat per-request context fixture"), .None)
+    c.scopes(["context:read", "unused"])
+    c.target("mcp", acidcat.catalog.Target { surfaces: ["mcp"], options: .None })
+    c.target("api", acidcat.catalog.Target { surfaces: ["http", "capnp"], options: .None })
+    c.capability("fixture.context", acidcat.catalog.Capability {
+        description: "Return the caller, target, and per-request context counts.",
+        audience: ["mcp", "api"],
+        access: .Some(acidcat.catalog.Access.All {
+            rules: [
+                acidcat.catalog.Access.Public,
+                acidcat.catalog.Access.Scope { name: "context:read" },
+            ],
+        }),
+        read_only: true,
+        output: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["caller", "target", "acquired", "released"])),
+            ("properties", j_obj([
+                ("caller", j_obj([("type", j_str("string"))])),
+                ("target", j_obj([("type", j_str("string"))])),
+                ("acquired", j_obj([("type", j_str("integer"))])),
+                ("released", j_obj([("type", j_str("integer"))])),
+            ])),
+        ])),
+    })
+    c.event("fixture.context.stream", acidcat.catalog.Event {
+        description: "Give one occurrence with the caller and the target of the subscription, then end.",
+        audience: ["mcp", "api"],
+        access: .Some(acidcat.catalog.Access.Public),
+        payload: .Some(j_obj([
+            ("type", j_str("object")),
+            ("required", j_strs(["caller", "target"])),
+            ("properties", j_obj([
+                ("caller", j_obj([("type", j_str("string"))])),
+                ("target", j_obj([("type", j_str("string"))])),
+            ])),
+        ])),
+    })
+    acidcat.core.App.from_catalog(c, acidcat.core.AppBuildOptions {})
+}

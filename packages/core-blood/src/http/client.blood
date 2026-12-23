@@ -1,0 +1,824 @@
+namespace acidcat.core
+
+pub shareable service HttpClientHooks {
+    fn dynamic_headers(client_id: u64) -> Vec<HttpHeader>
+    fn on_unauthorized(client_id: u64, capability_id: str) -> bool
+    fn on_response(client_id: u64, status: u16, headers: Vec<HttpHeader>)
+}
+
+pub layer NoopClientHooks: HttpClientHooks {
+    fn dynamic_headers(_client_id: u64) -> Vec<HttpHeader> { [] }
+    fn on_unauthorized(_client_id: u64, _capability_id: str) -> bool { false }
+    fn on_response(_client_id: u64, _status: u16, _headers: Vec<HttpHeader>) {}
+}
+
+pub struct HttpClient {
+    pub base: str,
+    pub parsed: ParsedHttpUrl,
+    pub headers: Vec<HttpHeader>,
+    pub unix_socket: Option<str>,
+    pub client_id: u64,
+}
+
+pub fn HttpClient.new(base: str) -> Result<HttpClient, str> {
+    let trimmed = base.clone()
+    while trimmed.len() > 0u64 && trimmed.byte(trimmed.len() - 1u64) == 47u8 {
+        trimmed = trimmed[0..(trimmed.len() - 1u64)].clone()
+    }
+    let parsed = match parse_http_base_url(trimmed) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    .Ok(HttpClient {
+        base: trimmed,
+        parsed,
+        headers: [],
+        unix_socket: .None,
+        client_id: 0u64,
+    })
+}
+
+pub fn HttpClient.with_header(c: HttpClient, name: str, value: str) -> Result<HttpClient, str> {
+    if !is_http_token(name) {
+        return .Err("${name} is not a header name.")
+    }
+    if !is_valid_header_value(value) {
+        return .Err("The value of the header ${name} is not valid.")
+    }
+    let next = c.headers.clone()
+    next.push(HttpHeader { name: name.clone(), value: value.clone() })
+    .Ok(HttpClient {
+        base: c.base.clone(),
+        parsed: c.parsed.clone(),
+        headers: next,
+        unix_socket: c.unix_socket.clone(),
+        client_id: c.client_id,
+    })
+}
+
+pub fn HttpClient.with_unix_socket(c: HttpClient, path: str) -> HttpClient {
+    HttpClient {
+        base: c.base.clone(),
+        parsed: c.parsed.clone(),
+        headers: c.headers.clone(),
+        unix_socket: .Some(path.clone()),
+        client_id: c.client_id,
+    }
+}
+
+pub fn HttpClient.with_client_id(c: HttpClient, id: u64) -> HttpClient {
+    HttpClient {
+        base: c.base.clone(),
+        parsed: c.parsed.clone(),
+        headers: c.headers.clone(),
+        unix_socket: c.unix_socket.clone(),
+        client_id: id,
+    }
+}
+
+priv fn not_an_answer_failure() -> CallFailure {
+    CallFailure.new(CallFailureKind.Internal, "The server gave an answer that the HTTP surface does not give.")
+}
+
+priv fn broken_connection_failure() -> CallFailure {
+    CallFailure.new(CallFailureKind.Internal, "The connection to the server broke.")
+}
+
+priv fn subscription_cancelled_failure() -> CallFailure {
+    CallFailure.new(CallFailureKind.Cancelled, "The subscription was cancelled.")
+}
+
+priv fn HttpClient.unreachable_failure(c: HttpClient) -> CallFailure {
+    CallFailure.new(CallFailureKind.Unavailable, "The server at ${c.base} does not answer.")
+}
+
+priv fn HttpClient.resolve_headers(c: HttpClient) -> Result<Vec<HttpHeader>, CallFailure> needs { HttpClientHooks } {
+    let out = c.headers.clone()
+    let dyn_h = HttpClientHooks.dynamic_headers(c.client_id)
+    for h in dyn_h {
+        if !is_http_token(h.name) {
+            return .Err(CallFailure.new(CallFailureKind.InvalidInput, "The header name is not valid."))
+        }
+        if !is_valid_header_value(h.value) {
+            return .Err(CallFailure.new(CallFailureKind.InvalidInput, "The value of the header ${h.name} is not valid."))
+        }
+        out.push(h.clone())
+    }
+    .Ok(out)
+}
+
+priv linear struct OpenHttpResp {
+    fd: std.os.Fd,
+    head: RawHttpResponseHead,
+    leftover: std.bytes.Bytes,
+}
+
+priv fn OpenHttpResp.close(move r: OpenHttpResp) needs { std.sys.Net } {
+    let OpenHttpResp { fd, head, leftover } = move r
+    let _ = head
+    let _ = leftover
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv struct SendRequestSpec {
+    method: str,
+    path: str,
+    body: Option<Vec<u8>>,
+    content_type: str,
+    accept: str,
+    extra_headers: Vec<HttpHeader>,
+}
+
+priv fn HttpClient.send_open(
+    c: HttpClient,
+    spec: SendRequestSpec,
+    cancel: CancelToken,
+) -> Result<OpenHttpResp, CallFailure> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    let resolved = match c.resolve_headers() {
+        .Ok(h) => h,
+        .Err(cf) => return .Err(cf),
+    }
+    let fd = match dial_http_endpoint(c.parsed, c.unix_socket, cancel) {
+        .Connected { fd } => fd,
+        .Cancelled => return .Err(CallFailure.cancelled()),
+        .Unavailable => return .Err(c.unreachable_failure()),
+    }
+
+    let req_target = "${c.parsed.base_path}${spec.path}"
+    let target = if req_target.len() == 0u64 { "/" } else { req_target }
+    let req_bytes = std.bytes.Bytes.with_capacity(256u64)
+    req_bytes.push_str(spec.method)
+    req_bytes.push_str(" ")
+    req_bytes.push_str(target)
+    req_bytes.push_str(" HTTP/1.1\r\nHost: ")
+    req_bytes.push_str(c.parsed.host_header)
+    req_bytes.push_str("\r\nConnection: close\r\n")
+    let accept_val = if spec.accept.len() > 0u64 { spec.accept.clone() } else { "application/json, ${SSE_MEDIA_TYPE}" }
+    req_bytes.push_str("Accept: ")
+    req_bytes.push_str(accept_val)
+    req_bytes.push_str("\r\n")
+
+    for h in resolved {
+        req_bytes.push_str(h.name)
+        req_bytes.push_str(": ")
+        req_bytes.push_str(h.value)
+        req_bytes.push_str("\r\n")
+    }
+    for h in spec.extra_headers {
+        req_bytes.push_str(h.name)
+        req_bytes.push_str(": ")
+        req_bytes.push_str(h.value)
+        req_bytes.push_str("\r\n")
+    }
+
+    if spec.body is .Some(b) {
+        let ct = if spec.content_type.len() > 0u64 { spec.content_type.clone() } else { "application/json" }
+        req_bytes.push_str("Content-Type: ")
+        req_bytes.push_str(ct)
+        req_bytes.push_str("\r\nContent-Length: ")
+        req_bytes.push_u64(b.len())
+        req_bytes.push_str("\r\n\r\n")
+        req_bytes.push_bytes(b.view_of())
+    } else {
+        req_bytes.push_str("\r\n")
+    }
+
+    if !send_all_bytes(fd, req_bytes.view_of()) {
+        std.sys.Net.close_quiet(move fd)
+        if cancel.is_cancelled() { return .Err(CallFailure.cancelled()) }
+        return .Err(c.unreachable_failure())
+    }
+
+    let read_buf = std.bytes.Bytes.with_capacity(4096u64)
+    match read_http_response_head(fd, mut read_buf, cancel) {
+        .Head { head } => {
+            HttpClientHooks.on_response(c.client_id, head.status, head.headers)
+            .Ok(OpenHttpResp { fd, head, leftover: read_buf })
+        },
+        .Cancelled => {
+            std.sys.Net.close_quiet(move fd)
+            .Err(CallFailure.cancelled())
+        },
+        .Broken => {
+            std.sys.Net.close_quiet(move fd)
+            if cancel.is_cancelled() { return .Err(CallFailure.cancelled()) }
+            .Err(c.unreachable_failure())
+        },
+    }
+}
+
+priv fn read_json_from_open(
+    move resp: OpenHttpResp,
+    cancel: CancelToken,
+) -> Result<(u16, Vec<HttpHeader>, std.json.Value), CallFailure> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let OpenHttpResp { fd, head, leftover } = move resp
+    let buf = leftover
+    let body_res = read_http_response_body(fd, mut buf, head, MAXIMUM_HTTP_ANSWER_BYTES, cancel)
+    std.sys.Net.close_quiet(move fd)
+    let raw_bytes = match body_res {
+        .Body { bytes } => bytes,
+        .Cancelled => return .Err(CallFailure.cancelled()),
+        .TooLarge => return .Err(not_an_answer_failure()),
+        .Broken => return .Err(broken_connection_failure()),
+    }
+    let text_opt: Option<str> = try {
+        .Some(std.text.from_utf8_slice(raw_bytes.view_of())?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(text) = text_opt else { return .Err(not_an_answer_failure()) }
+    let .Some(parsed) = json_parse(text) else { return .Err(not_an_answer_failure()) }
+    .Ok((head.status, head.headers, parsed))
+}
+
+pub fn parse_http_call_failure(body: std.json.Value, retry_after_header: str) -> CallFailure {
+    if !body.is_object() { return not_an_answer_failure() }
+    let .Some(kind_str) = json_get_str(body, "kind") else { return not_an_answer_failure() }
+    let .Some(message) = json_get_str(body, "message") else { return not_an_answer_failure() }
+    let .Some(kind) = CallFailureKind.from_str(kind_str) else { return not_an_answer_failure() }
+    let cf = CallFailure.new(kind, message)
+    if json_get(body, "retryAfterSeconds") is .Some(raw_retry) {
+        if !(raw_retry is .Null) {
+            let .Some(f) = json_as_f64(raw_retry) else { return not_an_answer_failure() }
+            if !is_valid_max_age_ms(f) { return not_an_answer_failure() }
+            return cf.with_retry_after(f.to_u64())
+        }
+    }
+    if kind.supports_retry_after() {
+        if parse_retry_after_header(retry_after_header) is .Some(sec) {
+            return cf.with_retry_after(sec)
+        }
+    }
+    cf
+}
+
+priv fn parse_capability_list_json(body: std.json.Value) -> Result<Vec<CapabilityAvailability>, CallFailure> {
+    let .List { items } = body else { return .Err(not_an_answer_failure()) }
+    let out: Vec<CapabilityAvailability> = Vec.with_capacity(items.len())
+    for i in 0..items.len() {
+        let item = items.get(i).clone()
+        if !item.is_object() { return .Err(not_an_answer_failure()) }
+        let .Some(id) = json_get_str(item, "id") else { return .Err(not_an_answer_failure()) }
+        let .Some(avail) = json_get_bool(item, "available") else { return .Err(not_an_answer_failure()) }
+        if avail {
+            out.push(CapabilityAvailability { id, availability: Availability.available() })
+        } else {
+            let .Some(reason) = json_get_str(item, "reason") else { return .Err(not_an_answer_failure()) }
+            out.push(CapabilityAvailability { id, availability: Availability.unavailable(reason) })
+        }
+    }
+    .Ok(out)
+}
+
+pub fn parse_http_occurrence_json(raw: std.json.Value) -> Option<Occurrence> {
+    if !raw.is_object() { return .None }
+    let m = json_obj_to_map(raw)
+    for k in m.keys_view() {
+        let allowed = k == "eventId" || k == "name" || k == "timestamp"
+            || k == "data" || k == "cursor" || k == "truncated"
+        if !allowed { return .None }
+    }
+    let .Some(event_id) = json_get_str(raw, "eventId") else { return .None }
+    if event_id.len() == 0u64 { return .None }
+    let .Some(name) = json_get_str(raw, "name") else { return .None }
+    if name.len() == 0u64 { return .None }
+    let .Some(timestamp) = json_get_str(raw, "timestamp") else { return .None }
+    if timestamp.len() == 0u64 { return .None }
+    let .Some(data) = json_get(raw, "data") else { return .None }
+    if !data.is_object() { return .None }
+    let cursor: Option<str> = if raw.get_view("cursor") is .Some(_) {
+        match json_get_str(raw, "cursor") {
+            .Some(c) => .Some(c),
+            .None => return .None,
+        }
+    } else {
+        .None
+    }
+    let truncated: bool = if raw.get_view("truncated") is .Some(_) {
+        match json_get_bool(raw, "truncated") {
+            .Some(t) => t,
+            .None => return .None,
+        }
+    } else {
+        false
+    }
+    .Some(Occurrence { event_id, name, timestamp, data, cursor, truncated })
+}
+
+pub fn HttpClient.capabilities(
+    c: HttpClient,
+    cancel: CancelToken,
+) -> Result<Vec<CapabilityAvailability>, CallFailure> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    if cancel.is_cancelled() { return .Err(CallFailure.cancelled()) }
+    let resp = match c.send_open(SendRequestSpec {
+        method: "GET",
+        path: "/capabilities",
+        body: .None,
+        content_type: "",
+        accept: "",
+        extra_headers: [],
+    }, cancel) {
+        .Ok(r) => r,
+        .Err(cf) => return .Err(cf),
+    }
+    let (status, headers, body) = match read_json_from_open(move resp, cancel) {
+        .Ok(t) => t,
+        .Err(cf) => return .Err(cf),
+    }
+    if status != 200u16 {
+        return .Err(parse_http_call_failure(body, headers_get(headers, "Retry-After") ?? ""))
+    }
+    parse_capability_list_json(body)
+}
+
+pub fn HttpClient.state_value(
+    c: HttpClient,
+    cancel: CancelToken,
+    id: str,
+) -> Result<std.json.Value, CallFailure> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    if cancel.is_cancelled() { return .Err(CallFailure.cancelled()) }
+    let seg = path_segment_encode(id)
+    let resp = match c.send_open(SendRequestSpec {
+        method: "GET",
+        path: "/capabilities/${seg}${HTTP_CAPABILITY_STATE_SUFFIX}",
+        body: .None,
+        content_type: "",
+        accept: "",
+        extra_headers: [],
+    }, cancel) {
+        .Ok(r) => r,
+        .Err(cf) => return .Err(cf),
+    }
+    let (status, headers, body) = match read_json_from_open(move resp, cancel) {
+        .Ok(t) => t,
+        .Err(cf) => return .Err(cf),
+    }
+    if status != 200u16 {
+        return .Err(parse_http_call_failure(body, headers_get(headers, "Retry-After") ?? ""))
+    }
+    .Ok(body)
+}
+
+pub fn HttpClient.invoke(
+    c: HttpClient,
+    cancel: CancelToken,
+    id: str,
+    input: std.json.Value,
+) -> Outcome needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    if cancel.is_cancelled() {
+        return Outcome.call_failure(CallFailure.cancelled())
+    }
+    let seg = path_segment_encode(id)
+    let path = "/capabilities/${seg}"
+    let raw_body = std.bytes.of_str(json_encode_compact(input))
+
+    let resp_opt: Option<OpenHttpResp> = match c.send_open(SendRequestSpec {
+        method: "POST",
+        path: path.clone(),
+        body: .Some(raw_body.clone()),
+        content_type: "application/json",
+        accept: "",
+        extra_headers: [],
+    }, cancel) {
+        .Ok(r) => .Some(r),
+        .Err(cf) => return Outcome.call_failure(cf),
+    }
+    let first = match move resp_opt {
+        .Some(r) => r,
+        .None => return Outcome.call_failure(broken_connection_failure()),
+    }
+
+    let final_resp: OpenHttpResp = if first.head.status == 401u16 && !cancel.is_cancelled() {
+        let should_retry = HttpClientHooks.on_unauthorized(c.client_id, id)
+        if should_retry {
+            first.close()
+            if cancel.is_cancelled() {
+                return Outcome.call_failure(CallFailure.cancelled())
+            }
+            match c.send_open(SendRequestSpec {
+                method: "POST",
+                path: path.clone(),
+                body: .Some(raw_body),
+                content_type: "application/json",
+                accept: "",
+                extra_headers: [],
+            }, cancel) {
+                .Ok(r2) => r2,
+                .Err(cf) => return Outcome.call_failure(cf),
+            }
+        } else {
+            first
+        }
+    } else {
+        first
+    }
+
+    let (status, headers, body) = match read_json_from_open(move final_resp, cancel) {
+        .Ok(t) => t,
+        .Err(cf) => return Outcome.call_failure(cf),
+    }
+    if status != 200u16 {
+        return Outcome.call_failure(parse_http_call_failure(body, headers_get(headers, "Retry-After") ?? ""))
+    }
+    if !body.is_object() {
+        return Outcome.call_failure(not_an_answer_failure())
+    }
+    let .Some(ok_flag) = json_get_bool(body, "ok") else {
+        return Outcome.call_failure(not_an_answer_failure())
+    }
+    let marked = body.get_view("verdict") is .Some(_)
+    if marked {
+        let v_str = json_get_str(body, "verdict") ?? ""
+        if !ok_flag || v_str != "negative" {
+            return Outcome.call_failure(not_an_answer_failure())
+        }
+    }
+    if ok_flag {
+        let .Some(val) = json_get(body, "value") else {
+            return Outcome.call_failure(not_an_answer_failure())
+        }
+        return Outcome.Value { value: val, negative: marked }
+    }
+    let .Some(err_val) = json_get(body, "error") else {
+        return Outcome.call_failure(not_an_answer_failure())
+    }
+    Outcome.Failure { error: err_val }
+}
+
+pub linear struct SseOpenStream {
+    fd: std.os.Fd,
+    decoder: StreamingChunkDecoder,
+}
+
+pub fn SseOpenStream.close(move s: SseOpenStream) needs { std.sys.Net } {
+    let SseOpenStream { fd, decoder } = move s
+    let _ = decoder
+    std.sys.Net.close_quiet(move fd)
+}
+
+pub fn HttpClient.open_event_sse(
+    c: HttpClient,
+    cancel: CancelToken,
+    id: str,
+    input: std.json.Value,
+    options: SubscribeOptions,
+) -> Result<SseOpenStream, CallFailure> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    if cancel.is_cancelled() { return .Err(subscription_cancelled_failure()) }
+    let extra: Vec<HttpHeader> = []
+    if options.cursor is .Some(cur) {
+        if cur.len() > 0u64 {
+            if !is_valid_header_value(cur) {
+                return .Err(CallFailure.new(
+                    CallFailureKind.InvalidInput,
+                    "The cursor must contain only visible ASCII characters, spaces and tabs.",
+                ))
+            }
+            extra.push(HttpHeader.new("Last-Event-ID", cur))
+        }
+    }
+    let seg = path_segment_encode(id)
+    let path = "/events/${seg}"
+    if options.max_age_ms is .Some(v) {
+        if !is_valid_max_age_ms(v) {
+            return .Err(CallFailure.new(
+                CallFailureKind.InvalidInput,
+                "maxAgeMs must be an integer that is 0 or more.",
+            ))
+        }
+        let n_str = u64_to_str(v.to_u64())
+        path = "${path}?maxAgeMs=${n_str}"
+    }
+    let raw_body = std.bytes.of_str(json_encode_compact(input))
+    let resp = match c.send_open(SendRequestSpec {
+        method: "POST",
+        path,
+        body: .Some(raw_body),
+        content_type: "application/json",
+        accept: "",
+        extra_headers: extra,
+    }, cancel) {
+        .Ok(r) => r,
+        .Err(cf) => return .Err(cf),
+    }
+
+    if resp.head.status != 200u16 {
+        let (_, headers, body) = match read_json_from_open(move resp, cancel) {
+            .Ok(t) => t,
+            .Err(cf) => return .Err(cf),
+        }
+        return .Err(parse_http_call_failure(body, headers_get(headers, "Retry-After") ?? ""))
+    }
+    let ct = headers_get(resp.head.headers, "Content-Type") ?? ""
+    if !parse_media_type(ct).starts_with(SSE_MEDIA_TYPE) {
+        resp.close()
+        return .Err(not_an_answer_failure())
+    }
+    let chunked = is_chunked_encoding_headers(resp.head.headers)
+    let OpenHttpResp { fd, head, leftover } = move resp
+    let _ = head
+    .Ok(SseOpenStream {
+        fd,
+        decoder: StreamingChunkDecoder.new(chunked, leftover),
+    })
+}
+
+priv fn is_chunked_encoding_headers(headers: Vec<HttpHeader>) -> bool {
+    for te in headers_get_all(headers, "Transfer-Encoding") {
+        if ascii_lower(te).contains("chunked") { return true }
+    }
+    false
+}
+
+pub fn pump_event_sse_with_cancel(
+    move stream: SseOpenStream,
+    emitter: OccurrenceEmitter,
+    cancel: CancelToken,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let SseOpenStream { fd, decoder } = move stream
+    let dec = decoder
+    let line_buf = std.bytes.Bytes.new()
+    let event_name = ""
+    let data_lines: Vec<str> = []
+    let ended = false
+
+    loop {
+        if ended || cancel.is_cancelled() || emitter.is_cancelled() {
+            break
+        }
+        match dec.next(fd, cancel) {
+            .Bytes { data } => {
+                line_buf.push_bytes(data.view_of())
+                ended = process_sse_lines(mut line_buf, false, mut event_name, mut data_lines, emitter)
+            },
+            .Eof => {
+                if line_buf.len() > 0u64 && line_buf.byte(line_buf.len() - 1u64) == 13u8 {
+                    ended = process_sse_lines(mut line_buf, true, mut event_name, mut data_lines, emitter)
+                }
+                if !ended {
+                    if cancel.is_cancelled() || emitter.is_cancelled() {
+                        emitter.end_complete()
+                    } else {
+                        emitter.end_failure(broken_connection_failure())
+                    }
+                    ended = true
+                }
+            },
+            .Cancelled => {
+                emitter.end_complete()
+                ended = true
+            },
+            .Broken => {
+                if cancel.is_cancelled() || emitter.is_cancelled() {
+                    emitter.end_complete()
+                } else {
+                    emitter.end_failure(broken_connection_failure())
+                }
+                ended = true
+            },
+        }
+    }
+
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn process_sse_lines(
+    mut buf: std.bytes.Bytes,
+    eof: bool,
+    mut event_name: str,
+    mut data_lines: Vec<str>,
+    emitter: OccurrenceEmitter,
+) -> bool {
+    loop {
+        let slice = buf.view_of()
+        let term_idx: Option<u64> = for i in 0..slice.len {
+            let b = slice[i]
+            if b == 13u8 || b == 10u8 { break .Some(i) }
+        } else {
+            .None
+        }
+        let .Some(idx) = term_idx else { return false }
+        let term_len: u64 = if slice[idx] == 13u8 {
+            if idx + 1u64 >= slice.len {
+                if !eof { return false }
+                1u64
+            } else if slice[idx + 1u64] == 10u8 {
+                2u64
+            } else {
+                1u64
+            }
+        } else {
+            1u64
+        }
+        let line_bytes = bytes_take_prefix(mut buf, idx)
+        bytes_consume_prefix(mut buf, term_len)
+        let line_opt: Option<str> = try { .Some(std.text.from_utf8_slice(line_bytes.view_of())?) } catch { std.Malformed { .. } => .None }
+        let .Some(line) = line_opt else {
+            emitter.end_failure(not_an_answer_failure())
+            return true
+        }
+
+        if line.len() == 0u64 {
+            let ev = event_name.clone()
+            let data = std.text.join(data_lines, "\n")
+            event_name = ""
+            data_lines = []
+            if ev == "next" {
+                match json_parse(data) {
+                    .Some(raw) => match parse_http_occurrence_json(raw) {
+                        .Some(occ) => emitter.push(occ),
+                        .None => {
+                            emitter.end_failure(not_an_answer_failure())
+                            return true
+                        },
+                    },
+                    .None => {
+                        emitter.end_failure(not_an_answer_failure())
+                        return true
+                    },
+                }
+            } else if ev == "complete" {
+                emitter.end_complete()
+                return true
+            } else if ev == "error" {
+                match json_parse(data) {
+                    .Some(raw) => emitter.end_failure(parse_http_call_failure(raw, "")),
+                    .None => emitter.end_failure(not_an_answer_failure()),
+                }
+                return true
+            }
+        } else {
+            let colon_opt: Option<u64> = try { .Some(line.find(":")?) } catch { std.NotFound { .. } => .None }
+            let (field, val_raw) = match colon_opt {
+                .Some(c) => (line[0..c].clone(), line[(c + 1u64)..line.len()].clone()),
+                .None => (line, ""),
+            }
+            let val = if val_raw.starts_with(" ") { val_raw[1..val_raw.len()].clone() } else { val_raw }
+            if field == "event" {
+                event_name = val
+            } else if field == "data" {
+                data_lines.push(val)
+            }
+        }
+    }
+}
+
+pub fn HttpClient.upload_attachment(
+    c: HttpClient,
+    cancel: CancelToken,
+    input: AttachmentPutInput,
+) -> Result<AttachmentMeta, AttachmentError> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    let extra: Vec<HttpHeader> = [
+        HttpHeader.new(ATTACHMENT_NAME_HEADER, sanitize_attachment_name(input.name)),
+    ]
+    if input.expected_sha256 is .Some(sha) {
+        if sha.len() > 0u64 {
+            extra.push(HttpHeader.new(ATTACHMENT_SHA256_HEADER, sha))
+        }
+    }
+    let resp = match c.send_open(SendRequestSpec {
+        method: "POST",
+        path: "/attachments",
+        body: .Some(input.data.clone()),
+        content_type: normalize_attachment_media_type(input.media_type),
+        accept: "application/json",
+        extra_headers: extra,
+    }, cancel) {
+        .Ok(r) => r,
+        .Err(cf) => return .Err(AttachmentError.new(AttachmentErrorKind.Store, cf.message)),
+    }
+    let status = resp.head.status
+    if status == 413u16 {
+        resp.close()
+        return .Err(AttachmentError.new(AttachmentErrorKind.TooLarge, "Attachment exceeds server size limit."))
+    }
+    if status == 400u16 {
+        resp.close()
+        return .Err(AttachmentError.new(AttachmentErrorKind.Sha256Mismatch, "Attachment upload rejected by server."))
+    }
+    if status != 201u16 {
+        resp.close()
+        let st_str = u64_to_str(status.to_u64())
+        return .Err(AttachmentError.new(AttachmentErrorKind.Store, "Attachment upload failed with status ${st_str}."))
+    }
+    let (_, _, body) = match read_json_from_open(move resp, cancel) {
+        .Ok(t) => t,
+        .Err(_) => return .Err(AttachmentError.new(AttachmentErrorKind.Store, "Invalid attachment upload response.")),
+    }
+    let .Some(handle) = json_get_str(body, "handle") else {
+        return .Err(AttachmentError.new(AttachmentErrorKind.Store, "Invalid attachment upload response."))
+    }
+    let name = json_get_str(body, "name") ?? ATTACHMENT_DEFAULT_NAME
+    let media_type = json_get_str(body, "mediaType") ?? ATTACHMENT_DEFAULT_MEDIA_TYPE
+    let size = match json_get(body, "size") {
+        .Some(v) => json_as_u64(v) ?? 0u64,
+        .None => 0u64,
+    }
+    let etag = json_get_str(body, "etag") ?? ""
+    let sha256 = json_get_str(body, "sha256") ?? ""
+    .Ok(AttachmentMeta { handle, name, media_type, size, etag, sha256 })
+}
+
+pub fn HttpClient.download_attachment(
+    c: HttpClient,
+    cancel: CancelToken,
+    handle: str,
+) -> Result<Option<Attachment>, AttachmentError> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    let seg = path_segment_encode(handle)
+    let resp = match c.send_open(SendRequestSpec {
+        method: "GET",
+        path: "/attachments/${seg}",
+        body: .None,
+        content_type: "",
+        accept: "*/*",
+        extra_headers: [],
+    }, cancel) {
+        .Ok(r) => r,
+        .Err(cf) => return .Err(AttachmentError.new(AttachmentErrorKind.Store, cf.message)),
+    }
+    if resp.head.status == 404u16 {
+        resp.close()
+        return .Ok(.None)
+    }
+    if resp.head.status != 200u16 {
+        let st_str = u64_to_str(resp.head.status.to_u64())
+        resp.close()
+        return .Err(AttachmentError.new(AttachmentErrorKind.Store, "Attachment download failed with status ${st_str}."))
+    }
+    let meta = attachment_meta_from_headers(handle, resp.head.headers)
+    let OpenHttpResp { fd, head, leftover } = move resp
+    let buf = leftover
+    let body_res = read_http_response_body(fd, mut buf, head, MAXIMUM_HTTP_ANSWER_BYTES, cancel)
+    std.sys.Net.close_quiet(move fd)
+    match body_res {
+        .Body { bytes } => .Ok(.Some(Attachment { meta, data: bytes })),
+        .Cancelled | .TooLarge | .Broken => .Err(AttachmentError.new(AttachmentErrorKind.Store, "Failed to read attachment body.")),
+    }
+}
+
+pub fn HttpClient.head_attachment(
+    c: HttpClient,
+    cancel: CancelToken,
+    handle: str,
+) -> Result<Option<AttachmentMeta>, AttachmentError> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    let seg = path_segment_encode(handle)
+    let resp = match c.send_open(SendRequestSpec {
+        method: "HEAD",
+        path: "/attachments/${seg}",
+        body: .None,
+        content_type: "",
+        accept: "*/*",
+        extra_headers: [],
+    }, cancel) {
+        .Ok(r) => r,
+        .Err(cf) => return .Err(AttachmentError.new(AttachmentErrorKind.Store, cf.message)),
+    }
+    let status = resp.head.status
+    let meta = attachment_meta_from_headers(handle, resp.head.headers)
+    resp.close()
+    if status == 404u16 { return .Ok(.None) }
+    if status != 200u16 {
+        let st_str = u64_to_str(status.to_u64())
+        return .Err(AttachmentError.new(AttachmentErrorKind.Store, "Attachment head failed with status ${st_str}."))
+    }
+    .Ok(.Some(meta))
+}
+
+pub fn HttpClient.delete_attachment(
+    c: HttpClient,
+    cancel: CancelToken,
+    handle: str,
+) -> Result<(), AttachmentError> needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    let seg = path_segment_encode(handle)
+    let resp = match c.send_open(SendRequestSpec {
+        method: "DELETE",
+        path: "/attachments/${seg}",
+        body: .None,
+        content_type: "",
+        accept: "*/*",
+        extra_headers: [],
+    }, cancel) {
+        .Ok(r) => r,
+        .Err(cf) => return .Err(AttachmentError.new(AttachmentErrorKind.Store, cf.message)),
+    }
+    resp.close()
+    .Ok(())
+}
+
+priv fn attachment_meta_from_headers(handle: str, headers: Vec<HttpHeader>) -> AttachmentMeta {
+    let name = sanitize_attachment_name(parse_content_disposition_filename(headers_get(headers, "Content-Disposition") ?? ""))
+    let media_type = normalize_attachment_media_type(headers_get(headers, "Content-Type") ?? "")
+    let size: u64 = match headers_get(headers, "Content-Length") {
+        .Some(raw) => try { std.num.parse_u64(raw.trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 },
+        .None => 0u64,
+    }
+    let etag = headers_get(headers, "ETag") ?? ""
+    let sha256 = headers_get(headers, ATTACHMENT_SHA256_HEADER) ?? ""
+    AttachmentMeta {
+        handle: handle.clone(),
+        name,
+        media_type,
+        size,
+        etag,
+        sha256,
+    }
+}

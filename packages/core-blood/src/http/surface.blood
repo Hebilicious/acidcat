@@ -1,0 +1,1512 @@
+namespace acidcat.core
+
+priv const HTTP_CONN_WORKERS: u64 = 24u64
+priv const HTTP_SUB_WORKERS: u64 = 24u64
+priv const SSE_POLL_SLICE_NS: u64 = 20_000_000u64
+
+pub struct HttpSurfaceOptions {
+    pub target: str = "api",
+    pub base: str = "",
+    pub route_id: u64 = 0u64,
+    pub backend_id: u64 = 0u64,
+    pub allowed_origins: Vec<str> = [],
+    pub cors: CorsOptions = CorsOptions {},
+    pub serve_catalog: bool = true,
+    pub maximum_bytes: u64 = DEFAULT_HTTP_MAX_BYTES,
+    pub keepalive_ms: u64 = KEEPALIVE_MS,
+    pub disable_keepalive: bool = false,
+    pub ws_init_timeout_ms: u64 = HTTP_WS_INIT_TIMEOUT_MS,
+    pub disable_ws_init_timeout: bool = false,
+    pub buffer_limit: u64 = DEFAULT_BUFFER_LIMIT,
+    pub attachments_enabled: bool = false,
+    pub attachment_max_bytes: u64 = ATTACHMENT_MAX_BYTES_DEFAULT,
+}
+
+pub linear enum HttpRoute {
+    Surface {
+        prefix: str,
+        app: App,
+        options: HttpSurfaceOptions,
+        store: Option<AttachmentStore>,
+    },
+    McpPreflightStub {
+        prefix: str,
+        route_id: u64,
+        allowed_origins: Vec<str>,
+        cors: CorsOptions,
+    },
+}
+
+pub fn HttpRoute.surface(
+    prefix: str,
+    app: App,
+    options: HttpSurfaceOptions,
+    move store: Option<AttachmentStore>,
+) -> HttpRoute {
+    HttpRoute.Surface {
+        prefix: prefix.clone(),
+        app: app.clone(),
+        options: options.clone(),
+        store,
+    }
+}
+
+pub fn HttpRoute.mcp_preflight_stub(
+    prefix: str,
+    route_id: u64,
+    allowed_origins: Vec<str>,
+    cors: CorsOptions,
+) -> HttpRoute {
+    HttpRoute.McpPreflightStub {
+        prefix: prefix.clone(),
+        route_id,
+        allowed_origins: allowed_origins.clone(),
+        cors: cors.clone(),
+    }
+}
+
+pub fn HttpRoute.prefix(r: HttpRoute) -> str {
+    match r {
+        .Surface { prefix, .. } => prefix.clone(),
+        .McpPreflightStub { prefix, .. } => prefix.clone(),
+    }
+}
+
+pub fn HttpRoute.share(r: HttpRoute) -> HttpRoute {
+    match r {
+        .Surface { prefix, app, options, store } => {
+            let shared_store: Option<AttachmentStore> = match store {
+                .Some(s) => .Some(s.share()),
+                .None => .None,
+            }
+            HttpRoute.Surface {
+                prefix: prefix.clone(),
+                app: app.clone(),
+                options: options.clone(),
+                store: shared_store,
+            }
+        },
+        .McpPreflightStub { prefix, route_id, allowed_origins, cors } => HttpRoute.McpPreflightStub {
+            prefix: prefix.clone(),
+            route_id,
+            allowed_origins: allowed_origins.clone(),
+            cors: cors.clone(),
+        },
+    }
+}
+
+pub fn HttpRoute.release(move r: HttpRoute) {
+    match move r {
+        .Surface { prefix, app, options, store } => {
+            let _ = prefix
+            let _ = app
+            let _ = options
+            if move store is .Some(s) { s.release() }
+        },
+        .McpPreflightStub { prefix, route_id, allowed_origins, cors } => {
+            let _ = prefix
+            let _ = route_id
+            let _ = allowed_origins
+            let _ = cors
+        },
+    }
+}
+
+pub enum HttpListen {
+    Tcp { host: str, port: u16 },
+    Unix { path: str },
+}
+
+priv linear struct HttpRouteTable {
+    routes: Vec<HttpRoute>,
+}
+
+priv fn HttpRouteTable.share(t: HttpRouteTable) -> HttpRouteTable {
+    let out = Vec.new_linear<HttpRoute>()
+    for i in 0..t.routes.len() {
+        out.push_linear(t.routes[i].share())
+    }
+    HttpRouteTable { routes: out }
+}
+
+priv fn HttpRouteTable.release(move t: HttpRouteTable) {
+    let HttpRouteTable { routes } = move t
+    std.Vec.drain_with<HttpRoute>(move routes) { move r => r.release() }
+}
+
+priv linear struct ConnJob {
+    fd: std.os.Fd,
+}
+
+priv fn drop_conn_job(move job: ConnJob) needs { std.sys.Net } {
+    let ConnJob { fd } = move job
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv linear struct WorkerInit {
+    routes: HttpRouteTable,
+    server_closing: CancelToken,
+}
+
+priv fn drop_worker_init(move w: WorkerInit) {
+    let WorkerInit { routes, server_closing } = move w
+    routes.release()
+    server_closing.release()
+}
+
+pub fn serve_http_until_cancelled(
+    listen: HttpListen,
+    move routes: Vec<HttpRoute>,
+    stop: CancelToken,
+    ready_ch: std.sync.Channel<str>,
+) -> Result<(), str> needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Unix, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let sorted = sort_routes_desc(move routes)
+    let table = HttpRouteTable { routes: sorted }
+
+    let (listener_fd, bound_url, is_unix, unix_path): (std.os.Fd, str, bool, str) = match listen {
+        .Tcp { host, port } => {
+            let addr_res: Result<std.sys.SocketAddr, str> = try {
+                .Ok(std.sys.SocketAddr.parse_ip(host, port)?)
+            } catch {
+                std.Malformed { .. } => .Err("Invalid bind address: ${host}"),
+            }
+            let addr = match addr_res {
+                .Ok(a) => a,
+                .Err(msg) => {
+                    table.release()
+                    return .Err(msg)
+                },
+            }
+            let fd_res: Result<std.os.Fd, str> = try {
+                .Ok(std.sys.Net.listen(addr, std.sys.ListenOptions { reuse_addr: true, backlog: 128i32 })?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            let fd = match move fd_res {
+                .Ok(f) => f,
+                .Err(msg) => {
+                    table.release()
+                    return .Err(msg)
+                },
+            }
+            let actual_port: u16 = try {
+                std.sys.Net.local_port(fd)?
+            } catch {
+                std.sys.IoError { .. } => port,
+            }
+            let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+            let port_str = u64_to_str(actual_port.to_u64())
+            (fd, "http://${host}:${port_str}", false, "")
+        },
+        .Unix { path } => {
+            let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+            let fd_res: Result<std.os.Fd, str> = try {
+                .Ok(std.sys.Unix.listen(path, 128i32)?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            let fd = match move fd_res {
+                .Ok(f) => f,
+                .Err(msg) => {
+                    table.release()
+                    return .Err(msg)
+                },
+            }
+            let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+            (fd, "http://localhost", true, path.clone())
+        },
+    }
+
+    let _ = ready_ch.try_send(bound_url)
+
+    let conn_ch: std.sync.Channel<ConnJob> = std.sync.Channel.new(256u64)
+    let sub_ch: std.sync.Channel<ServerWorkJob> = std.sync.Channel.new(256u64)
+    let init_ch: std.sync.Channel<WorkerInit> = std.sync.Channel.new(HTTP_CONN_WORKERS)
+    for _ in 0..HTTP_CONN_WORKERS {
+        let wi = WorkerInit { routes: table.share(), server_closing: stop.share() }
+        match init_ch.try_send(move wi) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => drop_worker_init(move item),
+        }
+    }
+
+    let poller_res: Result<std.sys.Poller, ()> = try {
+        let p = std.sys.Poll.open()?
+        std.sys.Poll.register_fd(
+            mut p,
+            listener_fd.borrow(),
+            std.sys.Token { raw: 1u64 },
+            std.sys.Interest.of(std.sys.InterestFlag.Readable),
+        )?
+        .Ok(p)
+    } catch {
+        std.sys.IoError { .. } => .Err(()),
+    }
+    let poller = match poller_res {
+        .Ok(p) => p,
+        .Err(_) => {
+            std.sys.Net.close_quiet(move listener_fd)
+            std.sync.Channel.close_drain<ConnJob>(move conn_ch) { move j => drop_conn_job(move j) }
+            std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+            std.sync.Channel.close_drain<WorkerInit>(move init_ch) { move w => drop_worker_init(move w) }
+            table.release()
+            return .Err("Failed to open poller for HTTP listener.")
+        },
+    }
+
+    scope {
+        let conn_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let sub_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..HTTP_SUB_WORKERS {
+            let t = fork {
+                run_sub_runner_worker(sub_ch)
+            }
+            sub_tasks.push_linear(move t)
+        }
+        for _ in 0..HTTP_CONN_WORKERS {
+            let t = fork {
+                match init_ch.try_recv() {
+                    .Ok(wi) => {
+                        let WorkerInit { routes: wr, server_closing: wc } = move wi
+                        run_conn_worker(conn_ch, sub_ch, wr, wc)
+                        wr.release()
+                        wc.release()
+                    },
+                    .Err(_) => {},
+                }
+            }
+            conn_tasks.push_linear(move t)
+        }
+
+        let events: Vec<std.sys.PollEvent> = Vec.with_capacity(8u64)
+        loop {
+            if stop.is_cancelled() { break }
+            let accepted_opt: Option<std.os.Fd> = if is_unix {
+                events.clear()
+                let ready = try {
+                    std.sys.Poll.wait(mut poller, mut events, .Some(SSE_POLL_SLICE_NS))?
+                } catch {
+                    std.sys.IoError { .. } => 0u64,
+                }
+                if ready == 0u64 {
+                    .None
+                } else {
+                    try { .Some(std.sys.Unix.accept(listener_fd)?) } catch { std.sys.IoError { .. } => .None }
+                }
+            } else {
+                let acc_res: Result<std.os.Fd, std.sys.IoKind> = try {
+                    .Ok(std.sys.Net.accept_nonblocking(listener_fd)?)
+                } catch {
+                    std.sys.IoError { kind, .. } => .Err(kind),
+                }
+                match move acc_res {
+                    .Ok(cfd) => .Some(cfd),
+                    .Err(std.sys.IoKind.WouldBlock) => {
+                        events.clear()
+                        let _ = try {
+                            let _ = std.sys.Poll.wait(mut poller, mut events, .Some(SSE_POLL_SLICE_NS))?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false,
+                        }
+                        .None
+                    },
+                    .Err(_) => break,
+                }
+            }
+            if move accepted_opt is .Some(cfd) {
+                let _ = try { std.sys.Net.set_nonblocking(cfd, true)?; true } catch { std.sys.IoError { .. } => false }
+                match conn_ch.send(ConnJob { fd: cfd }) {
+                    .Ok(_) => {},
+                    .Err(.Full { item }) | .Err(.Closed { item }) => drop_conn_job(move item),
+                }
+            }
+        }
+
+        conn_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move conn_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+        sub_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move sub_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+    }
+
+    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.Net.close_quiet(move listener_fd)
+    if is_unix && unix_path.len() > 0u64 {
+        let _ = try { std.sys.Fs.remove(unix_path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    std.sync.Channel.close_drain<ConnJob>(move conn_ch) { move j => drop_conn_job(move j) }
+    std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+    std.sync.Channel.close_drain<WorkerInit>(move init_ch) { move w => drop_worker_init(move w) }
+    table.release()
+    .Ok(())
+}
+
+priv fn sort_routes_desc(move routes: Vec<HttpRoute>) -> Vec<HttpRoute> {
+    let out = Vec.new_linear<HttpRoute>()
+    let remaining = move routes
+    while remaining.len() > 0u64 {
+        let best_idx: u64 = 0u64
+        let best_len: u64 = 0u64
+        for i in 0..remaining.len() {
+            let plen = remaining[i].prefix().len()
+            if i == 0u64 || plen > best_len {
+                best_idx = i
+                best_len = plen
+            }
+        }
+        let next_rem = Vec.new_linear<HttpRoute>()
+        let old = std.mem.replace<Vec<HttpRoute>>(mut remaining, move next_rem)
+        let idx: u64 = 0u64
+        std.Vec.drain_with<HttpRoute>(move old) { move r =>
+            if idx == best_idx {
+                out.push_linear(move r)
+            } else {
+                remaining.push_linear(move r)
+            }
+            idx = idx + 1u64
+        }
+    }
+    std.Vec.drain_with<HttpRoute>(move remaining) { move r => r.release() }
+    out
+}
+
+priv fn run_sub_runner_worker(sub_ch: std.sync.Channel<ServerWorkJob>) needs { AppBackend } {
+    loop {
+        let job_opt: Option<ServerWorkJob> = try {
+            .Some(sub_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        match move job {
+            .Sub { session, runner } => {
+                session.run_subscription(move runner)
+                session.release()
+            },
+            .Invoke { session, cancel, id, input, result_slot, done_wake } => {
+                let out = session.invoke(cancel, id, input)
+                std.sync.Shared.with_mutex<Option<Outcome>, ()>(result_slot) { mut slot =>
+                    slot = .Some(out)
+                }
+                done_wake.notify()
+                done_wake.release()
+                std.sync.Shared.release_mutex<Option<Outcome>>(move result_slot)
+                cancel.release()
+                session.release()
+            },
+        }
+    }
+}
+
+priv fn run_conn_worker(
+    conn_ch: std.sync.Channel<ConnJob>,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    routes: HttpRouteTable,
+    server_closing: CancelToken,
+) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    loop {
+        let job_opt: Option<ConnJob> = try {
+            .Some(conn_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        let ConnJob { fd } = move job
+        handle_http_connection(fd, routes, server_closing, sub_ch)
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+priv fn handle_http_connection(
+    fd: std.os.Fd,
+    routes: HttpRouteTable,
+    server_closing: CancelToken,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let read_buf = std.bytes.Bytes.with_capacity(4096u64)
+    loop {
+        if server_closing.is_cancelled() { return }
+        let (head, keep_alive) = match read_http_request_head(fd, mut read_buf, server_closing) {
+            .Head { head, keep_alive } => (head, keep_alive),
+            .Eof => return,
+            .BadRequest => {
+                let _ = write_http_response(fd, WriteResponseOptions {
+                    status: 400u16,
+                    headers: [HttpHeader.new("Cache-Control", "no-store")],
+                    keep_alive: false,
+                }, [])
+                return
+            },
+            .TooLarge => {
+                let _ = write_http_response(fd, WriteResponseOptions {
+                    status: 413u16,
+                    headers: [HttpHeader.new("Cache-Control", "no-store")],
+                    keep_alive: false,
+                }, [])
+                return
+            },
+        }
+
+        let matched_idx: Option<u64> = .None
+        for i in 0..routes.routes.len() {
+            if route_matches_prefix(head.raw_path, routes.routes[i].prefix()) {
+                matched_idx = .Some(i)
+                break
+            }
+        }
+        let .Some(idx) = matched_idx else {
+            let _ = write_http_response(fd, WriteResponseOptions {
+                status: 404u16,
+                headers: [],
+                keep_alive: false,
+            }, [])
+            return
+        }
+
+        let continue_conn = match routes.routes[idx].share() {
+            .Surface { prefix, app, options, store } => {
+                let _ = prefix
+                handle_surface_request(fd, mut read_buf, head, keep_alive, app, options, move store, server_closing, sub_ch)
+            },
+            .McpPreflightStub { prefix, route_id, allowed_origins, cors } => {
+                let _ = prefix
+                handle_mcp_stub_request(fd, mut read_buf, head, keep_alive, route_id, allowed_origins, cors, server_closing)
+            },
+        }
+        if !continue_conn {
+            return
+        }
+    }
+}
+
+priv fn handle_mcp_stub_request(
+    fd: std.os.Fd,
+    mut read_buf: std.bytes.Bytes,
+    req: HttpRequestHead,
+    keep_alive: bool,
+    route_id: u64,
+    allowed_origins: Vec<str>,
+    cors: CorsOptions,
+    server_closing: CancelToken,
+) -> bool needs { HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let pre = handle_cors_preflight(
+        req.method,
+        req.headers,
+        allowed_origins,
+        MCP_CORS_ALLOW_METHODS,
+        MCP_CORS_DEFAULT_ALLOW_HEADERS,
+        cors,
+    )
+    if pre.handled {
+        return write_http_response(fd, WriteResponseOptions {
+            status: pre.status,
+            headers: pre.headers,
+            keep_alive,
+        }, []) && keep_alive
+    }
+    let resp_headers: Vec<HttpHeader> = []
+    apply_cors_headers(mut resp_headers, req.headers, allowed_origins, cors)
+    let rules = HttpScreenRules {
+        methods: ["POST"],
+        allowed_origins: allowed_origins.clone(),
+        maximum_bytes: DEFAULT_HTTP_MAX_BYTES,
+    }
+    let rej = screen_request_head(req.method, req.headers, rules, ["application/json"])
+    if rej != HttpRejection.None {
+        return write_rejected_response(fd, rej, mut resp_headers, MCP_CORS_ALLOW_METHODS)
+    }
+    match read_http_request_body(fd, mut read_buf, req.headers, DEFAULT_HTTP_MAX_BYTES, server_closing) {
+        .Body { .. } => {},
+        .TooLarge => return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, MCP_CORS_ALLOW_METHODS),
+        .BadRequest | .Error => return write_rejected_response(fd, HttpRejection.NotUtf8, mut resp_headers, MCP_CORS_ALLOW_METHODS),
+    }
+    match HttpRequestContext.open(route_id, req) {
+        .Refused { refusal } => {
+            apply_refusal_headers(mut resp_headers, refusal)
+            let body_str = json_encode_compact(json_object([("message", json_str(refusal.message))]))
+            let body_bytes = std.bytes.of_str(body_str)
+            headers_set(mut resp_headers, "Content-Type", "application/json")
+            let _ = write_http_response(fd, WriteResponseOptions {
+                status: refusal.status,
+                headers: resp_headers.clone(),
+                keep_alive: false,
+            }, body_bytes.view_of())
+            false
+        },
+        .Allowed { context_id, .. } => {
+            HttpRequestContext.close(route_id, context_id)
+            let _ = write_http_response(fd, WriteResponseOptions {
+                status: 404u16,
+                headers: resp_headers.clone(),
+                keep_alive: false,
+            }, [])
+            false
+        },
+    }
+}
+
+priv fn write_rejected_response(
+    fd: std.os.Fd,
+    rej: HttpRejection,
+    mut resp_headers: Vec<HttpHeader>,
+    allow_header: str,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    headers_set(mut resp_headers, "Cache-Control", "no-store")
+    if rej == HttpRejection.Method {
+        headers_set(mut resp_headers, "Allow", allow_header)
+    }
+    let _ = write_http_response(fd, WriteResponseOptions {
+        status: rej.status(),
+        headers: resp_headers.clone(),
+        keep_alive: false,
+    }, [])
+    false
+}
+
+priv fn write_json_response(
+    fd: std.os.Fd,
+    status: u16,
+    mut resp_headers: Vec<HttpHeader>,
+    value: std.json.Value,
+    keep_alive: bool,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    headers_set(mut resp_headers, "Content-Type", "application/json")
+    let raw = json_encode_compact(value)
+    let bytes = std.bytes.of_str(raw)
+    write_http_response(fd, WriteResponseOptions {
+        status,
+        headers: resp_headers.clone(),
+        keep_alive,
+    }, bytes.view_of()) && keep_alive
+}
+
+priv fn write_call_failure_response(
+    fd: std.os.Fd,
+    mut resp_headers: Vec<HttpHeader>,
+    cf: CallFailure,
+    route_id: u64,
+    req: HttpRequestHead,
+    context_id: u64,
+    options: HttpSurfaceOptions,
+    keep_alive: bool,
+) -> bool needs { HttpRequestContext, std.sys.Net, std.sys.Poll } {
+    let status = cf.kind.http_status()
+    if cf.effective_retry_after() is .Some(sec) {
+        headers_set(mut resp_headers, "Retry-After", u64_to_str(sec))
+    }
+    headers_set(mut resp_headers, "Content-Type", "application/json")
+    decorate_response_headers(mut resp_headers, route_id, req, status, context_id, options.allowed_origins, options.cors)
+    write_json_response(fd, status, mut resp_headers, cf.to_json(), keep_alive)
+}
+
+priv struct AttachmentRoute {
+    matched: bool,
+    is_upload: bool,
+    handle: str,
+    has_handle: bool,
+}
+
+priv fn match_attachment_route(path: str) -> AttachmentRoute {
+    if path == "/attachments" {
+        return AttachmentRoute { matched: true, is_upload: true, handle: "", has_handle: false }
+    }
+    if path.starts_with("/attachments/") {
+        let raw = path[13..path.len()].clone()
+        if percent_decode(raw) is .Some(decoded) {
+            if is_attachment_handle(decoded) && !decoded.contains("/") {
+                return AttachmentRoute { matched: true, is_upload: false, handle: decoded, has_handle: true }
+            }
+        }
+        return AttachmentRoute { matched: true, is_upload: false, handle: "", has_handle: false }
+    }
+    AttachmentRoute { matched: false, is_upload: false, handle: "", has_handle: false }
+}
+
+priv fn handle_surface_request(
+    fd: std.os.Fd,
+    mut read_buf: std.bytes.Bytes,
+    req: HttpRequestHead,
+    keep_alive: bool,
+    app: App,
+    options: HttpSurfaceOptions,
+    move store_opt: Option<AttachmentStore>,
+    server_closing: CancelToken,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) -> bool needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let rules = HttpScreenRules {
+        methods: ["GET", "POST"],
+        allowed_origins: options.allowed_origins.clone(),
+        maximum_bytes: options.maximum_bytes,
+    }
+
+    if is_ws_upgrade_request(req) {
+        let rej = screen_request_head(req.method, req.headers, rules, ["application/json"])
+        if rej != HttpRejection.None {
+            let empty_h: Vec<HttpHeader> = []
+            if move store_opt is .Some(s) { s.release() }
+            return write_rejected_response(fd, rej, mut empty_h, HTTP_CORS_ALLOW_METHODS)
+        }
+        let path_opt = strip_base_path(req.raw_path, options.base)
+        let is_events = match path_opt {
+            .Some(p) => p == "/events",
+            .None => false,
+        }
+        if !is_events {
+            if move store_opt is .Some(s) { s.release() }
+            let _ = write_http_response(fd, WriteResponseOptions {
+                status: 404u16,
+                headers: [],
+                keep_alive: false,
+            }, [])
+            return false
+        }
+        let init_buf = std.mem.replace<std.bytes.Bytes>(mut read_buf, std.bytes.Bytes.new())
+        handle_ws_upgrade_and_serve(fd, init_buf, req, app, options, move store_opt, server_closing, sub_ch)
+        return false
+    }
+
+    let has_attachments = options.attachments_enabled && store_opt is .Some(_)
+    let allow_methods = if has_attachments {
+        HTTP_ATTACHMENTS_CORS_ALLOW_METHODS
+    } else {
+        HTTP_CORS_ALLOW_METHODS
+    }
+    let default_allow_headers = if has_attachments {
+        HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS
+    } else {
+        HTTP_CORS_DEFAULT_ALLOW_HEADERS
+    }
+    let pre = handle_cors_preflight(
+        req.method,
+        req.headers,
+        options.allowed_origins,
+        allow_methods,
+        default_allow_headers,
+        options.cors,
+    )
+    if pre.handled {
+        if move store_opt is .Some(s) { s.release() }
+        return write_http_response(fd, WriteResponseOptions {
+            status: pre.status,
+            headers: pre.headers,
+            keep_alive,
+        }, []) && keep_alive
+    }
+
+    let resp_headers: Vec<HttpHeader> = []
+    apply_cors_headers(mut resp_headers, req.headers, options.allowed_origins, options.cors)
+
+    let path = match strip_base_path(req.raw_path, options.base) {
+        .Some(p) => p,
+        .None => {
+            if move store_opt is .Some(s) { s.release() }
+            let _ = write_http_response(fd, WriteResponseOptions {
+                status: 404u16,
+                headers: resp_headers.clone(),
+                keep_alive: false,
+            }, [])
+            return false
+        },
+    }
+
+    if has_attachments {
+        let att_route = match_attachment_route(path)
+        if att_route.matched {
+            if move store_opt is .Some(store) {
+                let res = handle_attachment_request(fd, mut read_buf, req, keep_alive, att_route, options, store, mut resp_headers, server_closing)
+                store.release()
+                return res
+            }
+            return false
+        }
+    }
+
+    let is_cap_post = req.method == "POST" && path.starts_with("/capabilities/")
+    let screen_rules = HttpScreenRules {
+        methods: ["GET", "POST"],
+        allowed_origins: options.allowed_origins.clone(),
+        maximum_bytes: 0u64,
+    }
+    let rej = screen_request_head(req.method, req.headers, screen_rules, ["application/json"])
+    if rej != HttpRejection.None {
+        if move store_opt is .Some(s) { s.release() }
+        return write_rejected_response(fd, rej, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+    }
+
+    if is_cap_post {
+        let accept_hdr = headers_get(req.headers, "Accept") ?? ""
+        if negotiate_http_capability_accept(accept_hdr, false) is .None {
+            if move store_opt is .Some(s) { s.release() }
+            headers_set(mut resp_headers, "Cache-Control", "no-store")
+            let _ = write_http_response(fd, WriteResponseOptions {
+                status: 406u16,
+                headers: resp_headers.clone(),
+                keep_alive: false,
+            }, [])
+            return false
+        }
+    }
+
+    let body_text = ""
+    if req.method != "GET" && req.method != "HEAD" {
+        match read_http_request_body(fd, mut read_buf, req.headers, options.maximum_bytes, server_closing) {
+            .Body { bytes } => {
+                let decoded_opt: Option<str> = try {
+                    .Some(std.text.from_utf8_slice(bytes.view_of())?)
+                } catch {
+                    std.Malformed { .. } => .None,
+                }
+                let .Some(s) = decoded_opt else {
+                    if move store_opt is .Some(st) { st.release() }
+                    return write_rejected_response(fd, HttpRejection.NotUtf8, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+                }
+                body_text = s
+            },
+            .TooLarge => {
+                if move store_opt is .Some(st) { st.release() }
+                return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+            },
+            .BadRequest | .Error => {
+                if move store_opt is .Some(st) { st.release() }
+                return write_rejected_response(fd, HttpRejection.NotUtf8, mut resp_headers, HTTP_CORS_ALLOW_METHODS)
+            },
+        }
+    }
+
+    let (backend_id, context_id, attachment_owner) = match HttpRequestContext.open(options.route_id, req) {
+        .Refused { refusal } => {
+            if move store_opt is .Some(st) { st.release() }
+            apply_refusal_headers(mut resp_headers, refusal)
+            let body_val = json_object([("message", json_str(refusal.message))])
+            let _ = write_json_response(fd, refusal.status, mut resp_headers, body_val, false)
+            return false
+        },
+        .Allowed { backend_id, context_id, attachment_owner } => {
+            let effective_bid = if backend_id != 0u64 { backend_id } else { options.backend_id }
+            (effective_bid, context_id, attachment_owner)
+        },
+    }
+
+    let effective_owner: Option<str> = if has_attachments {
+        match attachment_owner {
+            .Some(o) => if o.len() > 0u64 { .Some(o) } else { .Some("default") },
+            .None => .Some("default"),
+        }
+    } else {
+        attachment_owner
+    }
+    let sess_opts = SessionOptions {
+        backend_id,
+        buffer_limit: options.buffer_limit,
+        attachment_owner: effective_owner,
+        release_attachments_on_close: false,
+    }
+    let session = match move store_opt {
+        .Some(st) => Session.open_with_store(app, options.target, move st, sess_opts),
+        .None => Session.open(app, options.target, sess_opts),
+    }
+
+    let keep = dispatch_session_request(fd, req, path, body_text, keep_alive, session, context_id, options, mut resp_headers, server_closing, sub_ch)
+    session.close()
+    session.release()
+    HttpRequestContext.close(options.route_id, context_id)
+    keep
+}
+
+priv fn handle_attachment_request(
+    fd: std.os.Fd,
+    mut read_buf: std.bytes.Bytes,
+    req: HttpRequestHead,
+    keep_alive: bool,
+    route: AttachmentRoute,
+    options: HttpSurfaceOptions,
+    store: AttachmentStore,
+    mut resp_headers: Vec<HttpHeader>,
+    server_closing: CancelToken,
+) -> bool needs { HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let allowed_methods: Vec<str> = if route.is_upload { ["POST"] } else { ["GET", "HEAD", "DELETE"] }
+    let allow_hdr = if route.is_upload { "POST" } else { "GET, HEAD, DELETE" }
+    if !allowed_methods.contains(req.method) {
+        return write_rejected_response(fd, HttpRejection.Method, mut resp_headers, allow_hdr)
+    }
+    let origins = headers_get_all(req.headers, "Origin")
+    if origins.len() > 0u64 {
+        let origin = match origins.get_view(0u64) { .Some(v) => v.to_owned(), .None => "" }
+        if origins.len() != 1u64 || !options.allowed_origins.contains(origin) {
+            return write_rejected_response(fd, HttpRejection.Origin, mut resp_headers, allow_hdr)
+        }
+    }
+
+    let max_bytes = if options.attachment_max_bytes > 0u64 {
+        options.attachment_max_bytes
+    } else {
+        ATTACHMENT_MAX_BYTES_DEFAULT
+    }
+
+    let body_bytes: Vec<u8> = []
+    if route.is_upload {
+        if headers_get(req.headers, "Content-Length") is .Some(cl_raw) {
+            let trimmed = cl_raw.trim()
+            if all_ascii_digits(trimmed) {
+                let parsed: Option<u64> = try { .Some(std.num.parse_u64(trimmed)?) } catch {
+                    std.Malformed { .. } | std.Overflow { .. } => .None,
+                }
+                match parsed {
+                    .Some(n) => if n > max_bytes {
+                        return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, allow_hdr)
+                    },
+                    .None => return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, allow_hdr),
+                }
+            }
+        }
+        match read_http_request_body(fd, mut read_buf, req.headers, max_bytes, server_closing) {
+            .Body { bytes } => body_bytes = bytes,
+            .TooLarge => return write_rejected_response(fd, HttpRejection.TooLarge, mut resp_headers, allow_hdr),
+            .BadRequest | .Error => {
+                headers_set(mut resp_headers, "Cache-Control", "no-store")
+                let _ = write_http_response(fd, WriteResponseOptions {
+                    status: 400u16,
+                    headers: resp_headers.clone(),
+                    keep_alive: false,
+                }, [])
+                return false
+            },
+        }
+    }
+
+    let (context_id, owner) = match HttpRequestContext.open(options.route_id, req) {
+        .Refused { refusal } => {
+            apply_refusal_headers(mut resp_headers, refusal)
+            let body_val = json_object([("message", json_str(refusal.message))])
+            let _ = write_json_response(fd, refusal.status, mut resp_headers, body_val, false)
+            return false
+        },
+        .Allowed { context_id, attachment_owner, .. } => {
+            let o = match attachment_owner {
+                .Some(s) => if s.len() > 0u64 { s } else { "default" },
+                .None => "default",
+            }
+            (context_id, o)
+        },
+    }
+
+    let keep = if route.is_upload {
+        let expected_sha = (headers_get(req.headers, ATTACHMENT_SHA256_HEADER) ?? "").trim()
+        if expected_sha.len() > 0u64 && !is_sha256_hex(expected_sha) {
+            headers_set(mut resp_headers, "Cache-Control", "no-store")
+            let cf = CallFailure.new(CallFailureKind.InvalidInput, "${ATTACHMENT_SHA256_HEADER} must be 64 hexadecimal digits.")
+            headers_set(mut resp_headers, "Content-Type", "application/json")
+            decorate_response_headers(mut resp_headers, options.route_id, req, 400u16, context_id, options.allowed_origins, options.cors)
+            write_json_response(fd, 400u16, mut resp_headers, cf.to_json(), keep_alive)
+        } else {
+            let raw_name = headers_get(req.headers, ATTACHMENT_NAME_HEADER) ?? ""
+            let effective_name = if raw_name.len() > 0u64 {
+                raw_name
+            } else {
+                parse_content_disposition_filename(headers_get(req.headers, "Content-Disposition") ?? "")
+            }
+            let name = sanitize_attachment_name(effective_name)
+            let media_type = normalize_attachment_media_type(headers_get(req.headers, "Content-Type") ?? "")
+            let exp_opt: Option<str> = if expected_sha.len() > 0u64 { .Some(expected_sha) } else { .None }
+            match store.put(StorePutOptions { owner, retained: false }, AttachmentPutInput {
+                name,
+                media_type,
+                data: body_bytes,
+                max_bytes: .Some(max_bytes),
+                expected_sha256: exp_opt,
+            }) {
+                .Ok(meta) => {
+                    headers_set(mut resp_headers, "Cache-Control", "no-store")
+                    headers_set(mut resp_headers, "Content-Type", "application/json")
+                    decorate_response_headers(mut resp_headers, options.route_id, req, 201u16, context_id, options.allowed_origins, options.cors)
+                    write_json_response(fd, 201u16, mut resp_headers, attachment_meta_to_json(meta), keep_alive)
+                },
+                .Err(err) => {
+                    headers_set(mut resp_headers, "Cache-Control", "no-store")
+                    if err.kind == AttachmentErrorKind.TooLarge {
+                        decorate_response_headers(mut resp_headers, options.route_id, req, 413u16, context_id, options.allowed_origins, options.cors)
+                        let _ = write_http_response(fd, WriteResponseOptions { status: 413u16, headers: resp_headers.clone(), keep_alive: false }, [])
+                        false
+                    } else if err.kind == AttachmentErrorKind.Sha256Mismatch {
+                        let cf = CallFailure.new(CallFailureKind.InvalidInput, err.message)
+                        headers_set(mut resp_headers, "Content-Type", "application/json")
+                        decorate_response_headers(mut resp_headers, options.route_id, req, 400u16, context_id, options.allowed_origins, options.cors)
+                        write_json_response(fd, 400u16, mut resp_headers, cf.to_json(), keep_alive)
+                    } else {
+                        let cf = CallFailure.new(CallFailureKind.Internal, "Failed to store attachment.")
+                        headers_set(mut resp_headers, "Content-Type", "application/json")
+                        decorate_response_headers(mut resp_headers, options.route_id, req, 500u16, context_id, options.allowed_origins, options.cors)
+                        write_json_response(fd, 500u16, mut resp_headers, cf.to_json(), keep_alive)
+                    }
+                },
+            }
+        }
+    } else if req.method == "DELETE" {
+        if route.has_handle {
+            store.delete(route.handle, owner, DeleteOptions { force: false })
+        }
+        headers_set(mut resp_headers, "Cache-Control", "no-store")
+        decorate_response_headers(mut resp_headers, options.route_id, req, 204u16, context_id, options.allowed_origins, options.cors)
+        write_http_response(fd, WriteResponseOptions { status: 204u16, headers: resp_headers.clone(), keep_alive }, []) && keep_alive
+    } else if req.method == "HEAD" {
+        if !route.has_handle {
+            headers_set(mut resp_headers, "Cache-Control", "no-store")
+            headers_set(mut resp_headers, "Content-Type", "application/json")
+            decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
+            write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
+        } else {
+            match store.head(route.handle, owner) {
+                .None => {
+                    headers_set(mut resp_headers, "Cache-Control", "no-store")
+                    headers_set(mut resp_headers, "Content-Type", "application/json")
+                    decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
+                    write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
+                },
+                .Some(meta) => {
+                    set_attachment_response_headers(mut resp_headers, meta)
+                    decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+                    write_http_response(fd, WriteResponseOptions { status: 200u16, headers: resp_headers.clone(), keep_alive, head_only: true }, []) && keep_alive
+                },
+            }
+        }
+    } else {
+        if !route.has_handle {
+            headers_set(mut resp_headers, "Cache-Control", "no-store")
+            let cf = CallFailure.new(CallFailureKind.UnknownCapability, "Attachment not found.")
+            headers_set(mut resp_headers, "Content-Type", "application/json")
+            decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
+            write_json_response(fd, 404u16, mut resp_headers, cf.to_json(), keep_alive)
+        } else {
+            match store.get(route.handle, owner) {
+                .None => {
+                    headers_set(mut resp_headers, "Cache-Control", "no-store")
+                    let cf = CallFailure.new(CallFailureKind.UnknownCapability, "Attachment not found.")
+                    headers_set(mut resp_headers, "Content-Type", "application/json")
+                    decorate_response_headers(mut resp_headers, options.route_id, req, 404u16, context_id, options.allowed_origins, options.cors)
+                    write_json_response(fd, 404u16, mut resp_headers, cf.to_json(), keep_alive)
+                },
+                .Some(att) => {
+                    set_attachment_response_headers(mut resp_headers, att.meta)
+                    decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+                    write_http_response(fd, WriteResponseOptions { status: 200u16, headers: resp_headers.clone(), keep_alive }, att.data.view_of()) && keep_alive
+                },
+            }
+        }
+    }
+
+    HttpRequestContext.close(options.route_id, context_id)
+    keep
+}
+
+priv fn attachment_meta_to_json(meta: AttachmentMeta) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("handle", json_str(meta.handle)),
+        ("name", json_str(meta.name)),
+        ("mediaType", json_str(meta.media_type)),
+        ("size", json_uint(meta.size)),
+    ]
+    if meta.etag.len() > 0u64 {
+        entries.push(("etag", json_str(meta.etag)))
+    }
+    if meta.sha256.len() > 0u64 {
+        entries.push(("sha256", json_str(meta.sha256)))
+    }
+    json_object(move entries)
+}
+
+priv fn set_attachment_response_headers(mut headers: Vec<HttpHeader>, meta: AttachmentMeta) {
+    headers_set(mut headers, "Content-Type", meta.media_type)
+    headers_set(mut headers, "Content-Length", u64_to_str(meta.size))
+    headers_set(mut headers, "Content-Disposition", attachment_content_disposition(meta.name))
+    headers_set(mut headers, "Cache-Control", "no-store")
+    if meta.etag.len() > 0u64 {
+        headers_set(mut headers, "ETag", meta.etag)
+    }
+    if meta.sha256.len() > 0u64 {
+        headers_set(mut headers, ATTACHMENT_SHA256_HEADER, meta.sha256)
+    }
+}
+
+priv fn listed_capabilities_json(listed: Vec<CapabilityAvailability>) -> std.json.Value {
+    let items: Vec<std.json.Value> = Vec.with_capacity(listed.len())
+    for item in listed {
+        let entry: Vec<(str, std.json.Value)> = [
+            ("id", json_str(item.id)),
+            ("available", json_bool(item.availability.available)),
+        ]
+        if !item.availability.available {
+            entry.push(("reason", json_str(item.availability.reason)))
+        }
+        items.push(json_object(move entry))
+    }
+    json_array(move items)
+}
+
+priv fn before_body_decode_failure(session: Session, is_event: bool, id: str) -> Option<CallFailure> needs { AppBackend } {
+    if is_event {
+        if !session.has_event(id) {
+            return .Some(CallFailure.new(CallFailureKind.UnknownCapability, "There is no event ${id}."))
+        }
+        return .None
+    }
+    match session.availability(id) {
+        .None => .Some(CallFailure.new(CallFailureKind.UnknownCapability, "There is no capability ${id}.")),
+        .Some(avail) => if !avail.available {
+            .Some(CallFailure.new(CallFailureKind.Unavailable, avail.reason))
+        } else {
+            .None
+        },
+    }
+}
+
+priv fn dispatch_session_request(
+    fd: std.os.Fd,
+    req: HttpRequestHead,
+    path: str,
+    body_text: str,
+    keep_alive: bool,
+    session: Session,
+    context_id: u64,
+    options: HttpSurfaceOptions,
+    mut resp_headers: Vec<HttpHeader>,
+    server_closing: CancelToken,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) -> bool needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let req_cancel = CancelToken.new()
+
+    if req.method == "GET" {
+        if path == "/capabilities" {
+            let res = match session.capabilities(req_cancel) {
+                .Err(cf) => write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive),
+                .Ok(listed) => {
+                    headers_set(mut resp_headers, "Content-Type", "application/json")
+                    decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+                    write_json_response(fd, 200u16, mut resp_headers, listed_capabilities_json(listed), keep_alive)
+                },
+            }
+            req_cancel.release()
+            return res
+        }
+
+        if path == HTTP_CAPABILITIES_STREAM_PATH {
+            stream_capabilities_sse(fd, req, session, context_id, options, mut resp_headers, server_closing, req_cancel)
+            req_cancel.release()
+            return false
+        }
+
+        if path.starts_with("/capabilities/") && path.ends_with(HTTP_CAPABILITY_STATE_SUFFIX) {
+            let prefix_len: u64 = 14u64
+            let suffix_len = HTTP_CAPABILITY_STATE_SUFFIX.len()
+            if path.len() > prefix_len + suffix_len {
+                let encoded = path[prefix_len..(path.len() - suffix_len)].clone()
+                if percent_decode(encoded) is .Some(id) {
+                    let res = match session.state_value(req_cancel, id) {
+                        .Err(cf) => write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive),
+                        .Ok(val) => {
+                            headers_set(mut resp_headers, "Content-Type", "application/json")
+                            decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+                            write_json_response(fd, 200u16, mut resp_headers, val, keep_alive)
+                        },
+                    }
+                    req_cancel.release()
+                    return res
+                }
+            }
+            req_cancel.release()
+            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            return false
+        }
+
+        if path == "/events" {
+            let ids = session.event_ids()
+            let items: Vec<std.json.Value> = Vec.with_capacity(ids.len())
+            for id in ids {
+                items.push(json_object([("id", json_str(id))]))
+            }
+            headers_set(mut resp_headers, "Content-Type", "application/json")
+            decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+            let res = write_json_response(fd, 200u16, mut resp_headers, json_array(move items), keep_alive)
+            req_cancel.release()
+            return res
+        }
+
+        if path == "/catalog" {
+            if options.serve_catalog {
+                headers_set(mut resp_headers, "Content-Type", "application/json")
+                decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+                let res = write_json_response(fd, 200u16, mut resp_headers, session.catalog(), keep_alive)
+                req_cancel.release()
+                return res
+            }
+            req_cancel.release()
+            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            return false
+        }
+
+        req_cancel.release()
+        let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+        return false
+    }
+
+    if path.starts_with("/capabilities/") {
+        let encoded = path[14..path.len()].clone()
+        let .Some(id) = percent_decode(encoded) else {
+            req_cancel.release()
+            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            return false
+        }
+        let input: std.json.Value = if body_text.len() == 0u64 {
+            json_object([])
+        } else {
+            match json_parse(body_text) {
+                .Some(v) => v,
+                .None => {
+                    let cf = before_body_decode_failure(session, false, id)
+                        ?? CallFailure.new(CallFailureKind.InvalidInput, "The request body is not JSON.")
+                    let res = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    req_cancel.release()
+                    return res
+                },
+            }
+        }
+        let outcome = invoke_monitoring_disconnect(fd, session, req_cancel, id, input, sub_ch)
+        if req_cancel.is_cancelled() {
+            req_cancel.release()
+            return false
+        }
+        let res = match outcome {
+            .CallFailure { failure } => write_call_failure_response(fd, mut resp_headers, failure, options.route_id, req, context_id, options, keep_alive),
+            .Value { .. } | .Failure { .. } => {
+                headers_set(mut resp_headers, "Content-Type", "application/json")
+                decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+                write_json_response(fd, 200u16, mut resp_headers, outcome.to_json(), keep_alive)
+            },
+        }
+        req_cancel.release()
+        return res
+    }
+
+    if path.starts_with("/events/") {
+        let encoded = path[8..path.len()].clone()
+        let .Some(id) = percent_decode(encoded) else {
+            req_cancel.release()
+            let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+            return false
+        }
+        let input: std.json.Value = if body_text.len() == 0u64 {
+            json_object([])
+        } else {
+            match json_parse(body_text) {
+                .Some(v) => v,
+                .None => {
+                    let cf = before_body_decode_failure(session, true, id)
+                        ?? CallFailure.new(CallFailureKind.InvalidInput, "The request body is not JSON.")
+                    let res = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                    req_cancel.release()
+                    return res
+                },
+            }
+        }
+
+        let max_age_opt: Option<f64> = parse_max_age_query(req.raw_query)
+        let cursor_opt: Option<str> = match headers_get(req.headers, "Last-Event-ID") {
+            .Some(c) => if c.len() > 0u64 { .Some(c) } else { .None },
+            .None => .None,
+        }
+
+        match session.subscribe(req_cancel, id, input, SubscribeOptions { cursor: cursor_opt, max_age_ms: max_age_opt }) {
+            .Err(cf) => {
+                let res = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, keep_alive)
+                req_cancel.release()
+                return res
+            },
+            .Ok(opened) => {
+                let (occ, runner_opt) = opened.into_parts()
+                if move runner_opt is .Some(runner) {
+                    let job = ServerWorkJob.Sub { session: session.share(), runner }
+                    match sub_ch.try_send(move job) {
+                        .Ok(_) => {},
+                        .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+                    }
+                }
+                stream_event_sse(fd, req, session, occ, context_id, options, mut resp_headers, server_closing, req_cancel)
+                req_cancel.release()
+                return false
+            },
+        }
+    }
+
+    req_cancel.release()
+    let _ = write_http_response(fd, WriteResponseOptions { status: 404u16, headers: resp_headers.clone(), keep_alive: false }, [])
+    false
+}
+
+priv fn invoke_monitoring_disconnect(
+    fd: std.os.Fd,
+    session: Session,
+    req_cancel: CancelToken,
+    id: str,
+    input: std.json.Value,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) -> Outcome needs { AppBackend, std.sys.Net, std.sys.Poll } {
+    let result_slot = std.sync.Shared.new_mutex<Option<Outcome>>(.None)
+    let done_wake = Wake.new()
+    let sent = match sub_ch.try_send(ServerWorkJob.Invoke {
+        session: session.share(),
+        cancel: req_cancel.share(),
+        id: id.clone(),
+        input: input.clone(),
+        result_slot: result_slot.share(),
+        done_wake: done_wake.share(),
+    }) {
+        .Ok(_) => true,
+        .Err(.Full { item }) | .Err(.Closed { item }) => {
+            item.release()
+            false
+        },
+    }
+    if !sent {
+        done_wake.release()
+        std.sync.Shared.release_mutex<Option<Outcome>>(move result_slot)
+        return session.invoke(req_cancel, id, input)
+    }
+    let final_out: Option<Outcome> = .None
+    loop {
+        let ready = std.sync.Shared.with_mutex<Option<Outcome>, Option<Outcome>>(result_slot) { mut slot =>
+            let taken = slot.clone()
+            slot = .None
+            taken
+        }
+        if ready is .Some(out) {
+            final_out = .Some(out)
+            break
+        }
+        if !req_cancel.is_cancelled() && socket_is_disconnected(fd) {
+            req_cancel.cancel()
+        }
+        let _ = done_wake.wait_timeout(SSE_POLL_SLICE_NS)
+    }
+    done_wake.release()
+    std.sync.Shared.release_mutex<Option<Outcome>>(move result_slot)
+    match final_out {
+        .Some(out) => out,
+        .None => Outcome.call_failure(CallFailure.cancelled()),
+    }
+}
+
+priv fn parse_max_age_query(raw_query: str) -> Option<f64> {
+    if raw_query.len() == 0u64 { return .None }
+    for pair in raw_query.split("&") {
+        if pair.starts_with("maxAgeMs=") {
+            let raw_val = pair[9..pair.len()].clone()
+            if all_ascii_digits(raw_val) {
+                let parsed: Option<f64> = try { .Some(std.num.parse_f64(raw_val)?) } catch {
+                    std.Malformed { .. } => .None,
+                }
+                if parsed is .Some(v) {
+                    return .Some(v)
+                }
+            }
+            return .Some(-1.0)
+        }
+    }
+    .None
+}
+
+priv fn stream_event_sse(
+    fd: std.os.Fd,
+    req: HttpRequestHead,
+    session: Session,
+    move occ: Occurrences,
+    context_id: u64,
+    options: HttpSurfaceOptions,
+    mut resp_headers: Vec<HttpHeader>,
+    server_closing: CancelToken,
+    req_cancel: CancelToken,
+) needs { HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    headers_set(mut resp_headers, "Content-Type", SSE_MEDIA_TYPE)
+    headers_set(mut resp_headers, "Cache-Control", "no-store")
+    decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+    if !write_sse_response_head(fd, resp_headers) {
+        occ.cancel()
+        occ.release()
+        return
+    }
+
+    let keepalive_ns: u64 = if !options.disable_keepalive && options.keepalive_ms > 0u64 {
+        options.keepalive_ms * 1_000_000u64
+    } else {
+        0u64
+    }
+    let last_sent_ns = std.sys.Clock.now()
+    let closed_for_stop = false
+
+    loop {
+        if !closed_for_stop && server_closing.is_cancelled() {
+            closed_for_stop = true
+            session.close()
+        }
+        match occ.next_timeout(req_cancel, SSE_POLL_SLICE_NS) {
+            .Ready { item } => {
+                match item {
+                    .Value { occurrence } => {
+                        let cid = occurrence.cursor ?? ""
+                        let msg = sse_message("next", cid, json_encode_compact(occurrence.to_json()))
+                        if !write_http_chunk_str(fd, msg) { break }
+                        last_sent_ns = std.sys.Clock.now()
+                    },
+                    .Done => {
+                        let _ = write_http_chunk_str(fd, sse_message("complete", "", ""))
+                        let _ = write_http_chunk_eof(fd)
+                        break
+                    },
+                    .Error { failure } => {
+                        let _ = write_http_chunk_str(fd, sse_message("error", "", json_encode_compact(failure.to_json())))
+                        let _ = write_http_chunk_eof(fd)
+                        break
+                    },
+                }
+            },
+            .TimedOut => {
+                if socket_is_disconnected(fd) {
+                    req_cancel.cancel()
+                    break
+                }
+                let now = std.sys.Clock.now()
+                if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
+                    if !write_http_chunk_str(fd, SSE_KEEPALIVE) { break }
+                    last_sent_ns = now
+                }
+            },
+        }
+    }
+
+    occ.cancel()
+    occ.release()
+}
+
+priv fn stream_capabilities_sse(
+    fd: std.os.Fd,
+    req: HttpRequestHead,
+    session: Session,
+    context_id: u64,
+    options: HttpSurfaceOptions,
+    mut resp_headers: Vec<HttpHeader>,
+    server_closing: CancelToken,
+    req_cancel: CancelToken,
+) needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let initial_listed = match session.capabilities(req_cancel) {
+        .Err(cf) => {
+            let _ = write_call_failure_response(fd, mut resp_headers, cf, options.route_id, req, context_id, options, false)
+            return
+        },
+        .Ok(list) => list,
+    }
+    let (initial_states, watcher) = session.watch_capabilities()
+
+    headers_set(mut resp_headers, "Content-Type", SSE_MEDIA_TYPE)
+    headers_set(mut resp_headers, "Cache-Control", "no-store")
+    decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+    if !write_sse_response_head(fd, resp_headers) {
+        watcher.release()
+        return
+    }
+
+    let last_avail_json = listed_capabilities_json(initial_listed)
+    let first_msg = sse_message("next", "", json_encode_compact(CapabilityUpdate.AvailabilityUpdate {
+        capabilities: initial_listed,
+    }.to_json()))
+    if !write_http_chunk_str(fd, first_msg) {
+        watcher.release()
+        return
+    }
+    let last_states: Map<str, std.json.Value> = Map.new()
+    for pair in initial_states {
+        last_states.insert(pair.0.clone(), pair.1.clone())
+        let msg = sse_message("next", "", json_encode_compact(CapabilityUpdate.StateUpdate {
+            id: pair.0.clone(),
+            value: pair.1.clone(),
+        }.to_json()))
+        if !write_http_chunk_str(fd, msg) {
+            watcher.release()
+            return
+        }
+    }
+
+    let keepalive_ns: u64 = if !options.disable_keepalive && options.keepalive_ms > 0u64 {
+        options.keepalive_ms * 1_000_000u64
+    } else {
+        0u64
+    }
+    let last_sent_ns = std.sys.Clock.now()
+
+    loop {
+        if server_closing.is_cancelled() {
+            session.close()
+            let _ = write_http_chunk_str(fd, sse_message("complete", "", ""))
+            let _ = write_http_chunk_eof(fd)
+            break
+        }
+        match watcher.wait_timeout(req_cancel, SSE_POLL_SLICE_NS) {
+            .Closed => {
+                if !req_cancel.is_cancelled() {
+                    let _ = write_http_chunk_str(fd, sse_message("complete", "", ""))
+                    let _ = write_http_chunk_eof(fd)
+                }
+                break
+            },
+            .TimedOut => {
+                if socket_is_disconnected(fd) {
+                    req_cancel.cancel()
+                    break
+                }
+                let now = std.sys.Clock.now()
+                if keepalive_ns > 0u64 && now - last_sent_ns >= keepalive_ns {
+                    if !write_http_chunk_str(fd, SSE_KEEPALIVE) { break }
+                    last_sent_ns = now
+                }
+            },
+            .Changed { avail_changed, changed_states } => {
+                if avail_changed {
+                    if session.capabilities(req_cancel) is .Ok(listed) {
+                        let next_json = listed_capabilities_json(listed)
+                        if !json_equal(last_avail_json, next_json) {
+                            last_avail_json = next_json
+                            let msg = sse_message("next", "", json_encode_compact(CapabilityUpdate.AvailabilityUpdate {
+                                capabilities: listed,
+                            }.to_json()))
+                            if !write_http_chunk_str(fd, msg) { break }
+                            last_sent_ns = std.sys.Clock.now()
+                        }
+                    }
+                }
+                let write_ok = for pair in changed_states {
+                    let unchanged = match last_states.get_view(pair.0) {
+                        .Some(prev) => json_equal(prev.to_owned(), pair.1),
+                        .None => false,
+                    }
+                    if !unchanged {
+                        last_states.insert(pair.0.clone(), pair.1.clone())
+                        let msg = sse_message("next", "", json_encode_compact(CapabilityUpdate.StateUpdate {
+                            id: pair.0.clone(),
+                            value: pair.1.clone(),
+                        }.to_json()))
+                        if !write_http_chunk_str(fd, msg) {
+                            break false
+                        }
+                        last_sent_ns = std.sys.Clock.now()
+                    }
+                } else {
+                    true
+                }
+                if !write_ok { break }
+            },
+        }
+    }
+
+    watcher.release()
+}
