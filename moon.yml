@@ -71,7 +71,7 @@ tasks:
       && unformatted="$(gofmt -l benchmarks/src/cores packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
       && test -z "$unformatted"
       && blood --db .blood/lint check
-      && blood_lint="$(blood --db .blood/lint lint acidcat.catalog acidcat.core acidcat.core.fixture aircon.catalog)"
+      && blood_lint="$(blood --db .blood/lint lint acidcat.catalog acidcat.core acidcat.core.fixture aircon.catalog aircon.core acidcat.suite.blood_harness acidcat.explore.catalog)"
       && { test "$blood_lint" = "ok: 0 lint findings" || { printf '%s\n' "$blood_lint" >&2; false; }; }
     inputs:
       - "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"

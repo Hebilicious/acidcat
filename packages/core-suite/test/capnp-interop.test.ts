@@ -193,9 +193,10 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
   }
 }
 
-test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients against all four cores over TCP, Unix, and WebSocket", { timeout: 120_000 }, async () => {
+test("cross-language Cap'n Proto interop matrix: TS, Go, Rust, and Blood clients against all five cores over TCP, Unix, and WebSocket", { timeout: 180_000 }, async () => {
   const workDir = mkdtempSync(join(tmpdir(), "acidcat-capnp-interop-"));
   const goBin = join(ROOT, "packages/core-suite/.out/go-fixture");
+  const bloodBin = join(ROOT, "packages/core-suite/.out/blood-fixture");
 
   try {
     const rustBin = join(ROOT, "packages/core-rust/target/debug/examples/fixture");
@@ -287,7 +288,7 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     );
     const typedArgs = ["serve-capnp", "--direct", "--bindings", bindingPath];
     const zstdArgs = ["serve-capnp", "--bindings", bindingPath, "--zstd"];
-    for (const binary of [goBin, rustBin]) {
+    for (const binary of [goBin, rustBin, bloodBin]) {
       for (const flag of ["--zstd", "--packed", "--ws"]) {
         await assert.rejects(startFixtureServer(binary, ["serve-capnp", "--zstd-stream", flag]), /Zstandard/u);
         const endpoint = flag === "--ws" ? "ws://localhost" : "capnp://localhost:0";
@@ -301,12 +302,16 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const effectStreamUnix = await serveEffectGate(false, join(workDir, "effect-stream.sock"), true);
     const goStream = await startFixtureServer(goBin, streamArgs);
     const rustStream = await startFixtureServer(rustBin, streamArgs);
+    const bloodStream = await startFixtureServer(bloodBin, streamArgs);
     const goStreamUnix = await startFixtureServer(goBin, [...streamArgs, "--batch-limit", String(UNIX_BATCH_LIMIT), "--unix", join(workDir, "go-stream.sock")]);
     const rustStreamUnix = await startFixtureServer(rustBin, [...streamArgs, "--batch-limit", String(UNIX_BATCH_LIMIT), "--unix", join(workDir, "rust-stream.sock")]);
+    const bloodStreamUnix = await startFixtureServer(bloodBin, [...streamArgs, "--batch-limit", String(UNIX_BATCH_LIMIT), "--unix", join(workDir, "blood-stream.sock")]);
     const goZstd = await startFixtureServer(goBin, zstdArgs);
     const rustZstd = await startFixtureServer(rustBin, zstdArgs);
+    const bloodZstd = await startFixtureServer(bloodBin, zstdArgs);
     const goTyped = await startFixtureServer(goBin, typedArgs);
     const rustTyped = await startFixtureServer(rustBin, typedArgs);
+    const bloodTyped = await startFixtureServer(bloodBin, typedArgs);
     const goTcp = await startFixtureServer(goBin, ["serve-capnp", "--bindings", bindingPath]);
     const goTcpPacked = await startFixtureServer(goBin, ["serve-capnp", "--packed"]);
     const goWs = await startFixtureServer(goBin, ["serve-capnp", "--ws"]);
@@ -318,6 +323,12 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const rustWs = await startFixtureServer(rustBin, ["serve-capnp", "--ws"]);
     const rustWsPacked = await startFixtureServer(rustBin, ["serve-capnp", "--ws", "--packed"]);
     const rustUnix = await startFixtureServer(rustBin, ["serve-capnp", "--unix", join(workDir, "rust.sock")]);
+
+    const bloodTcp = await startFixtureServer(bloodBin, ["serve-capnp", "--bindings", bindingPath]);
+    const bloodTcpPacked = await startFixtureServer(bloodBin, ["serve-capnp", "--packed"]);
+    const bloodWs = await startFixtureServer(bloodBin, ["serve-capnp", "--ws"]);
+    const bloodWsPacked = await startFixtureServer(bloodBin, ["serve-capnp", "--ws", "--packed"]);
+    const bloodUnix = await startFixtureServer(bloodBin, ["serve-capnp", "--unix", join(workDir, "blood.sock")]);
 
     try {
       const compressed = { mode: "gate", token: "conform-token", typed: true, zstd: true } as const;
@@ -332,15 +343,19 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         { label: "core-go Unix+Direct+ZstdStream", endpoint: goStreamUnix.endpoint, ...directStream },
         { label: "core-rust TCP+Gate+ZstdStream", endpoint: rustStream.endpoint, conformOwned: true, ...streaming },
         { label: "core-rust Unix+Direct+ZstdStream", endpoint: rustStreamUnix.endpoint, ...directStream },
+        { label: "core-blood TCP+Gate+ZstdStream", endpoint: bloodStream.endpoint, conformOwned: true, ...streaming },
+        { label: "core-blood Unix+Direct+ZstdStream", endpoint: bloodStreamUnix.endpoint, ...directStream },
         { label: "core-ts TCP+Gate+Zstd", endpoint: tsZstd.address, conformOwned: true, ...compressed },
         { label: "core-ts Unix+Gate+Zstd", endpoint: tsUnixZstd.address, ...compressed },
         { label: "core-effect TCP+Gate+Zstd", endpoint: effectZstd.address, conformOwned: true, ...compressed },
         { label: "core-go TCP+Gate+Zstd", endpoint: goZstd.endpoint, conformOwned: true, ...compressed },
         { label: "core-rust TCP+Gate+Zstd", endpoint: rustZstd.endpoint, conformOwned: true, ...compressed },
+        { label: "core-blood TCP+Gate+Zstd", endpoint: bloodZstd.endpoint, conformOwned: true, ...compressed },
         { label: "core-ts typed", endpoint: tsTyped.address, mode: "direct", token: "", typed: true },
         { label: "core-effect typed", endpoint: effectTyped.address, mode: "direct", token: "", typed: true },
         { label: "core-go typed", endpoint: goTyped.endpoint, mode: "direct", token: "", typed: true },
         { label: "core-rust typed", endpoint: rustTyped.endpoint, mode: "direct", token: "", typed: true },
+        { label: "core-blood typed", endpoint: bloodTyped.endpoint, mode: "direct", token: "", typed: true },
         { label: "core-ts TCP+Gate", endpoint: tsTcp.address, mode: "gate", token: "conform-token" },
         { label: "core-ts TCP+Direct+Packed", endpoint: tsTcpPacked.address, mode: "direct", token: "", packed: true },
         { label: "core-ts WS+Direct", endpoint: tsWs.url ?? "", mode: "direct", token: "" },
@@ -357,6 +372,11 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         { label: "core-rust WS+Direct", endpoint: rustWs.endpoint, mode: "direct", token: "" },
         { label: "core-rust WS+Direct+Packed", endpoint: rustWsPacked.endpoint, mode: "direct", token: "", packed: true },
         { label: "core-rust Unix+Direct", endpoint: rustUnix.endpoint, mode: "direct", token: "" },
+        { label: "core-blood TCP+Gate", endpoint: bloodTcp.endpoint, mode: "gate", token: "conform-token" },
+        { label: "core-blood TCP+Gate+Packed", endpoint: bloodTcpPacked.endpoint, mode: "gate", token: "conform-token", packed: true },
+        { label: "core-blood WS+Direct", endpoint: bloodWs.endpoint, mode: "direct", token: "" },
+        { label: "core-blood WS+Direct+Packed", endpoint: bloodWsPacked.endpoint, mode: "direct", token: "", packed: true },
+        { label: "core-blood Unix+Direct", endpoint: bloodUnix.endpoint, mode: "direct", token: "" },
       ];
 
       for (const target of targets.filter((entry) => entry.conformOwned === true)) {
@@ -391,6 +411,8 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         assert.equal(goOut, "OK", `Go client failed against ${target.label}`);
         const rustOut = await runBinary(rustBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
         assert.equal(rustOut, "OK", `Rust client failed against ${target.label}`);
+        const bloodOut = await runBinary(bloodBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
+        assert.equal(bloodOut, "OK", `Blood client failed against ${target.label}`);
       }
     } finally {
       await Promise.all([
@@ -400,14 +422,18 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         goStreamUnix.stop(),
         rustStream.stop(),
         rustStreamUnix.stop(),
+        bloodStream.stop(),
+        bloodStreamUnix.stop(),
         tsTyped.close(),
         goTyped.stop(),
         rustTyped.stop(),
+        bloodTyped.stop(),
         tsTcp.close(),
         tsZstd.close(),
         tsUnixZstd.close(),
         goZstd.stop(),
         rustZstd.stop(),
+        bloodZstd.stop(),
         tsTcpPacked.close(),
         tsWs.close(),
         tsUnix.close(),
@@ -422,6 +448,11 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         rustWs.stop(),
         rustWsPacked.stop(),
         rustUnix.stop(),
+        bloodTcp.stop(),
+        bloodTcpPacked.stop(),
+        bloodWs.stop(),
+        bloodWsPacked.stop(),
+        bloodUnix.stop(),
       ]);
     }
   } finally {
@@ -429,10 +460,11 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
   }
 });
 
-test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, partial bindings, and cross-language client interop across all four cores", { timeout: 120_000 }, async () => {
+test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, partial bindings, and cross-language client interop across all five cores", { timeout: 180_000 }, async () => {
   const workDir = mkdtempSync(join(tmpdir(), "acidcat-http-capnp-interop-"));
   const goBin = join(ROOT, "packages/core-suite/.out/go-fixture");
   const rustBin = join(ROOT, "packages/core-rust/target/debug/examples/fixture");
+  const bloodBin = join(ROOT, "packages/core-suite/.out/blood-fixture");
   const bindingPath = join(ROOT, "packages/core-suite/.out/fixture.bindings.json");
   const msgBindingPath = join(ROOT, "packages/core-suite/.out/fixture-messages.bindings.json");
   const bindingText = readFileSync(bindingPath, "utf8");
@@ -514,6 +546,10 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
   const rustMsgServed = await startFixtureServer(rustBin, ["serve", "--bindings", msgBindingPath]);
   const rustPartialServed = await startFixtureServer(rustBin, ["serve", "--bindings", partialPath, "--capnp-max-bytes", "96"]);
   const rustLimitedServed = await startFixtureServer(rustBin, ["serve", "--bindings", msgBindingPath, "--capnp-max-bytes", "96", "--capnp-traversal-words", "3"]);
+  const bloodServed = await startFixtureServer(bloodBin, ["serve", "--bindings", bindingPath]);
+  const bloodMsgServed = await startFixtureServer(bloodBin, ["serve", "--bindings", msgBindingPath]);
+  const bloodPartialServed = await startFixtureServer(bloodBin, ["serve", "--bindings", partialPath, "--capnp-max-bytes", "96"]);
+  const bloodLimitedServed = await startFixtureServer(bloodBin, ["serve", "--bindings", msgBindingPath, "--capnp-max-bytes", "96", "--capnp-traversal-words", "3"]);
 
   try {
     const fullServers = [
@@ -521,6 +557,7 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
       { label: "core-effect", url: `${effectServed.url}/api` },
       { label: "core-go", url: `${goServed.endpoint}/api` },
       { label: "core-rust", url: `${rustServed.endpoint}/api` },
+      { label: "core-blood", url: `${bloodServed.endpoint}/api` },
     ];
     for (const server of fullServers) {
       const results = await conform({ http: server.url, capnpBindings: bindingText });
@@ -542,6 +579,7 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
 
       assert.equal(await runBinary(goBin, ["http-capnp-probe", server.url, "--bindings", bindingPath]), "OK", `Go HTTP client failed against ${server.label}`);
       assert.equal(await runBinary(rustBin, ["http-capnp-probe", server.url, "--bindings", bindingPath]), "OK", `Rust HTTP client failed against ${server.label}`);
+      assert.equal(await runBinary(bloodBin, ["http-capnp-probe", server.url, "--bindings", bindingPath]), "OK", `Blood HTTP client failed against ${server.label}`);
     }
 
     const msgServers = [
@@ -549,6 +587,7 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
       { label: "core-effect (--messages-only)", url: `${effectServed.url}/api-msg` },
       { label: "core-go (--messages-only)", url: `${goMsgServed.endpoint}/api` },
       { label: "core-rust (--messages-only)", url: `${rustMsgServed.endpoint}/api` },
+      { label: "core-blood (--messages-only)", url: `${bloodMsgServed.endpoint}/api` },
     ];
     const msgCodec = httpCapnpCodec(msgBindings, { target: "api" });
     for (const server of msgServers) {
@@ -556,6 +595,7 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
       assert.deepEqual(await cli.invoke("fixture.echo", { text: "msg-only" }), { ok: true, value: { text: "msg-only" } }, server.label);
       assert.equal(await runBinary(goBin, ["http-capnp-probe", server.url, "--bindings", msgBindingPath]), "OK", `Go client (--messages-only) against ${server.label}`);
       assert.equal(await runBinary(rustBin, ["http-capnp-probe", server.url, "--bindings", msgBindingPath]), "OK", `Rust client (--messages-only) against ${server.label}`);
+      assert.equal(await runBinary(bloodBin, ["http-capnp-probe", server.url, "--bindings", msgBindingPath]), "OK", `Blood client (--messages-only) against ${server.label}`);
     }
 
     const partialServers = [
@@ -563,6 +603,7 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
       { label: "core-effect (partial)", url: `${effectServed.url}/api-partial` },
       { label: "core-go (partial)", url: `${goPartialServed.endpoint}/api` },
       { label: "core-rust (partial)", url: `${rustPartialServed.endpoint}/api` },
+      { label: "core-blood (partial)", url: `${bloodPartialServed.endpoint}/api` },
     ];
     const echoBytes = msgCodec.encodeInput("fixture.echo", { text: "unbound" });
     const bigEchoBytes = msgCodec.encodeInput("fixture.echo", { text: "x".repeat(120) });
@@ -606,6 +647,7 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
       { label: "core-effect (limits)", url: `${effectServed.url}/api-limited` },
       { label: "core-go (limits)", url: `${goLimitedServed.endpoint}/api` },
       { label: "core-rust (limits)", url: `${rustLimitedServed.endpoint}/api` },
+      { label: "core-blood (limits)", url: `${bloodLimitedServed.endpoint}/api` },
     ];
     const bigCapnp = msgCodec.encodeInput("fixture.echo", { text: "x".repeat(120) });
     assert.ok(bigCapnp.byteLength > 96, "oversized Cap'n Proto body exceeds maxMessageBytes");
@@ -646,6 +688,10 @@ test("HTTP/1.1 binary application/capnp conformance, --messages-only bindings, p
       rustMsgServed.stop(),
       rustPartialServed.stop(),
       rustLimitedServed.stop(),
+      bloodServed.stop(),
+      bloodMsgServed.stop(),
+      bloodPartialServed.stop(),
+      bloodLimitedServed.stop(),
     ]);
     rmSync(workDir, { recursive: true, force: true });
   }

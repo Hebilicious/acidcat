@@ -1,0 +1,10 @@
+Package {
+    name: "acidcat.suite.blood_harness"
+    version: "0.1.0"
+    src: "."
+    entry: "acidcat.suite.blood_harness.main"
+    deps: [
+        Dep { name: "acidcat.catalog", source: .Path { path: "../../../catalog/blood" } }
+        Dep { name: "acidcat.core", source: .Path { path: "../../../core-blood" }, caps: [.Fs, .Net] }
+    ]
+}

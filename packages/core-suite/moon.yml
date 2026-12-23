@@ -62,7 +62,8 @@ tasks:
       - "/test-support/**/*.ts"
 
   generate-conform:
-    description: "Run generated fixture declarations for core-ts, core-effect, core-rust and core-go through acid-cat conform over HTTP."
+    description: "Run generated fixture declarations for core-ts, core-effect, core-rust, core-go, and core-blood through acid-cat conform over HTTP."
+    deps: ["acid-cat:blood-fetch"]
     command: "node"
     args: ["--test", "test/generate-conform.test.ts"]
     inputs:
@@ -73,6 +74,9 @@ tasks:
       - "test/rust-harness/Cargo.toml"
       - "test/rust-harness/Cargo.lock"
       - "test/rust-harness/src/main.rs"
+      - "test/blood-harness/package.blood"
+      - "test/blood-harness/acidcatgen/catalog.blood"
+      - "test/blood-harness/src/**/*.blood"
       - "/model/lifecycle/*.tla"
       - "/packages/toolkit/src/**/*.ts"
       - "/packages/cli/conformance/acidcatgen/*.acidcat.json"
@@ -85,6 +89,9 @@ tasks:
       - "/packages/catalog/go/go.mod"
       - "/packages/catalog/rust/src/**/*.rs"
       - "/packages/catalog/rust/Cargo.toml"
+      - "/packages/catalog/blood/**/*.blood"
+      - "/packages/jsonschema-blood/**/*.blood"
+      - "/packages/capnp-blood/**/*.blood"
       - "/packages/core-ts/src/**/*.ts"
       - "/packages/core-effect/src/**/*.ts"
       - "/packages/core-go/**/*.go"
@@ -93,14 +100,20 @@ tasks:
       - "/packages/core-rust/src/**/*.rs"
       - "/packages/core-rust/Cargo.toml"
       - "/packages/core-rust/Cargo.lock"
+      - "/packages/core-blood/package.blood"
+      - "/packages/core-blood/src/**/*.blood"
+      - "/workspace.blood"
+      - "/package.lock"
 
   capnp-interop:
-    description: "Run cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients against core-ts, core-effect, core-go, and core-rust over TCP, Unix, and WebSocket."
+    description: "Run cross-language Cap'n Proto interop matrix: TS, Go, Rust, and Blood clients against core-ts, core-effect, core-go, core-rust, and core-blood over TCP, Unix, and WebSocket."
+    deps: ["acid-cat:blood-fetch"]
     script: |
       set -e
       mkdir -p .out
       go -C ../core-go build -o ../core-suite/.out/go-fixture ./cmd/fixture
       cargo build --locked --manifest-path ../core-rust/Cargo.toml --example fixture
+      (cd ../.. && blood --db .blood build acidcat.core.fixture.main -o packages/core-suite/.out/blood-fixture)
       node test/generate-capnp-fixtures.ts
       node --test test/capnp-interop.test.ts
     inputs:
@@ -125,6 +138,14 @@ tasks:
       - "/packages/core-rust/examples/fixture/**/*.rs"
       - "/packages/core-rust/Cargo.toml"
       - "/packages/core-rust/Cargo.lock"
+      - "/packages/catalog/blood/**/*.blood"
+      - "/packages/jsonschema-blood/**/*.blood"
+      - "/packages/capnp-blood/**/*.blood"
+      - "/packages/core-blood/package.blood"
+      - "/packages/core-blood/src/**/*.blood"
+      - "/packages/core-blood/fixture/**/*.blood"
+      - "/workspace.blood"
+      - "/package.lock"
 
   test:
     description: "Run all core-suite self-tests, Cap'n Proto interop matrix, and generated-code conformance tests."

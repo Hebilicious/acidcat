@@ -123,6 +123,7 @@ pub struct App {
 
 pub struct AppBuildOptions {
     pub finish_after_cancel: Vec<str> = [],
+    pub capability_order: Vec<str> = [],
 }
 
 pub fn App.from_catalog(
@@ -162,7 +163,19 @@ priv fn App.from_json_with_text(
     let capability_order: Vec<str> = []
     if json_get(catalog, "capabilities") is .Some(caps_val) {
         let cm = json_obj_to_map(caps_val)
-        for id in sorted_map_keys<std.json.Value>(cm) {
+        let sorted_ids = sorted_map_keys<std.json.Value>(cm)
+        let ordered_ids: Vec<str> = Vec.with_capacity(sorted_ids.len())
+        for preferred in opts.capability_order {
+            if cm.get_view(preferred) is .Some(_) && !ordered_ids.contains(preferred) {
+                ordered_ids.push(preferred.clone())
+            }
+        }
+        for id in sorted_ids {
+            if !ordered_ids.contains(id) {
+                ordered_ids.push(id.clone())
+            }
+        }
+        for id in ordered_ids {
             let .Some(cap_view) = cm.get_view(id) else { continue }
             let cap = cap_view.to_owned()
             let audience = match json_get(cap, "audience") {

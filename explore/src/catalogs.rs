@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use crate::repo_root;
 use crate::workers::{
-    JsonLineWorker, spawn_catalog_go_worker, spawn_catalog_python_worker, spawn_node_worker,
+    JsonLineWorker, spawn_catalog_blood_worker, spawn_catalog_go_worker,
+    spawn_catalog_python_worker, spawn_node_worker,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1315,6 +1316,7 @@ pub struct CatalogDrivers {
     ts: Mutex<JsonLineWorker>,
     python: Mutex<JsonLineWorker>,
     go: Mutex<JsonLineWorker>,
+    blood: Mutex<JsonLineWorker>,
     scratch_dir: std::path::PathBuf,
 }
 
@@ -1347,6 +1349,7 @@ impl CatalogDrivers {
             ts: Mutex::new(spawn_node_worker(&["catalog-ts"])),
             python: Mutex::new(spawn_catalog_python_worker()),
             go: Mutex::new(spawn_catalog_go_worker()),
+            blood: Mutex::new(spawn_catalog_blood_worker()),
             scratch_dir,
         }
     }
@@ -1365,6 +1368,10 @@ impl CatalogDrivers {
 
     pub fn build_go(&self, wire: &Value) -> Result<String, String> {
         call_rendered(&self.go, &json!({ "spec": wire }), "go error")
+    }
+
+    pub fn build_blood(&self, wire: &Value) -> Result<String, String> {
+        call_rendered(&self.blood, &json!({ "spec": wire }), "blood error")
     }
 
     pub fn build_pkl(&self, wire: &Value) -> Result<String, String> {
@@ -1423,6 +1430,7 @@ impl CatalogDrivers {
             ("catalog-ts", self.build_ts(&wire)),
             ("catalog-python", self.build_python(&wire)),
             ("catalog-go", self.build_go(&wire)),
+            ("catalog-blood", self.build_blood(&wire)),
         ];
         let pkl_res = self.build_pkl(&wire);
 

@@ -1,0 +1,1033 @@
+namespace acidcat.suite.blood_harness
+
+priv linear struct HoldEntry {
+    id: u64,
+    key: str,
+    released: bool,
+    wake: acidcat.core.Wake,
+}
+
+priv linear struct WatcherEntry {
+    id: u64,
+    key: str,
+    claimed: bool,
+    queue: Vec<str>,
+    wake: acidcat.core.Wake,
+}
+
+priv linear struct HarnessInner {
+    next_hold: u64,
+    holds: Vec<HoldEntry>,
+    next_watcher: u64,
+    watchers: Vec<WatcherEntry>,
+    starts_echo: i64,
+    starts_ticks: i64,
+    switch_avail: acidcat.core.AvailabilityWatch,
+    switch_state: acidcat.core.StateWatch,
+}
+
+priv fn drop_hold_entry(move h: HoldEntry) {
+    let HoldEntry { id, key, released, wake } = move h
+    let _ = id
+    let _ = key
+    let _ = released
+    wake.release()
+}
+
+priv fn drop_watcher_entry(move w: WatcherEntry) {
+    let WatcherEntry { id, key, claimed, queue, wake } = move w
+    let _ = id
+    let _ = key
+    let _ = claimed
+    let _ = queue
+    wake.release()
+}
+
+priv fn drop_harness_inner(move inner: HarnessInner) {
+    let HarnessInner {
+        next_hold,
+        holds,
+        next_watcher,
+        watchers,
+        starts_echo,
+        starts_ticks,
+        switch_avail,
+        switch_state,
+    } = move inner
+    let _ = next_hold
+    let _ = next_watcher
+    let _ = starts_echo
+    let _ = starts_ticks
+    switch_avail.close()
+    switch_state.close()
+    switch_avail.release()
+    switch_state.release()
+    std.Vec.drain_with<HoldEntry>(move holds) { move h => drop_hold_entry(move h) }
+    std.Vec.drain_with<WatcherEntry>(move watchers) { move w => drop_watcher_entry(move w) }
+}
+
+priv fn new_harness_state() -> std.sync.Shared<std.sync.Mutex<HarnessInner>> {
+    let init_state = acidcat.suite.blood_harness.acidcatgen.fixture_switch_set_encode_state(acidcat.suite.blood_harness.acidcatgen.FixtureSwitchSetState { on: true })
+    let inner = HarnessInner {
+        next_hold: 0u64,
+        holds: Vec.new_linear<HoldEntry>(),
+        next_watcher: 0u64,
+        watchers: Vec.new_linear<WatcherEntry>(),
+        starts_echo: 0i64,
+        starts_ticks: 0i64,
+        switch_avail: acidcat.core.AvailabilityWatch.new(acidcat.core.Availability.available()),
+        switch_state: acidcat.core.StateWatch.new(init_state),
+    }
+    std.sync.Shared.new_mutex<HarnessInner>(move inner)
+}
+
+priv fn release_harness_state(move s: std.sync.Shared<std.sync.Mutex<HarnessInner>>) {
+    std.sync.Shared.release_mutex_with<HarnessInner>(move s) { move inner =>
+        drop_harness_inner(move inner)
+    }
+}
+
+priv fn state_inc_echo(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>) {
+    std.sync.Shared.with_mutex<HarnessInner, ()>(s) { mut inner =>
+        inner.starts_echo = inner.starts_echo + 1i64
+    }
+}
+
+priv fn state_inc_ticks(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>) {
+    std.sync.Shared.with_mutex<HarnessInner, ()>(s) { mut inner =>
+        inner.starts_ticks = inner.starts_ticks + 1i64
+    }
+}
+
+priv fn state_starts(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>) -> (i64, i64) {
+    std.sync.Shared.with_mutex<HarnessInner, (i64, i64)>(s) { mut inner =>
+        (inner.starts_echo, inner.starts_ticks)
+    }
+}
+
+priv fn state_add_hold(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, key: str, move wake: acidcat.core.Wake) -> u64 {
+    std.sync.Shared.with_mutex<HarnessInner, u64>(s) { mut inner =>
+        inner.next_hold = inner.next_hold + 1u64
+        let id = inner.next_hold
+        inner.holds.push_linear(HoldEntry { id, key: key.clone(), released: false, wake })
+        id
+    }
+}
+
+priv fn state_is_hold_released(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, id: u64) -> bool {
+    std.sync.Shared.with_mutex<HarnessInner, bool>(s) { mut inner =>
+        for i in 0..inner.holds.len() {
+            if inner.holds[i].id == id { return inner.holds[i].released }
+        }
+        true
+    }
+}
+
+priv fn state_remove_hold(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, id: u64) {
+    let removed = std.sync.Shared.with_mutex<HarnessInner, Option<HoldEntry>>(s) { mut inner =>
+        let keep = Vec.new_linear<HoldEntry>()
+        let old = std.mem.replace<Vec<HoldEntry>>(mut inner.holds, move keep)
+        let found: Option<HoldEntry> = .None
+        std.Vec.drain_with<HoldEntry>(move old) { move entry =>
+            if entry.id == id && found is .None {
+                let prev = std.mem.replace<Option<HoldEntry>>(mut found, .Some(entry))
+                if move prev is .Some(p) { drop_hold_entry(move p) }
+            } else {
+                inner.holds.push_linear(move entry)
+            }
+        }
+        found
+    }
+    if move removed is .Some(h) { drop_hold_entry(move h) }
+}
+
+priv fn state_held_keys(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<HarnessInner, Vec<str>>(s) { mut inner =>
+        let out: Vec<str> = Vec.with_capacity(inner.holds.len())
+        for i in 0..inner.holds.len() { out.push(inner.holds[i].key.clone()) }
+        out
+    }
+}
+
+priv fn state_release_key(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, key: str) {
+    let wakes = std.sync.Shared.with_mutex<HarnessInner, Vec<acidcat.core.Wake>>(s) { mut inner =>
+        let list = Vec.new_linear<acidcat.core.Wake>()
+        for i in 0..inner.holds.len() {
+            if inner.holds[i].key == key {
+                inner.holds[i].released = true
+                list.push_linear(inner.holds[i].wake.share())
+            }
+        }
+        list
+    }
+    std.Vec.drain_with<acidcat.core.Wake>(move wakes) { move w =>
+        w.notify()
+        w.release()
+    }
+}
+
+priv fn state_add_watcher(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, key: str, move wake: acidcat.core.Wake) -> u64 {
+    std.sync.Shared.with_mutex<HarnessInner, u64>(s) { mut inner =>
+        inner.next_watcher = inner.next_watcher + 1u64
+        let id = inner.next_watcher
+        inner.watchers.push_linear(WatcherEntry { id, key: key.clone(), claimed: false, queue: [], wake })
+        id
+    }
+}
+
+priv fn state_claim_watcher(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, key: str) -> Option<(u64, acidcat.core.Wake)> {
+    std.sync.Shared.with_mutex<HarnessInner, Option<(u64, acidcat.core.Wake)>>(s) { mut inner =>
+        for i in 0..inner.watchers.len() {
+            if inner.watchers[i].key == key && !inner.watchers[i].claimed {
+                inner.watchers[i].claimed = true
+                return .Some((inner.watchers[i].id, inner.watchers[i].wake.share()))
+            }
+        }
+        .None
+    }
+}
+
+priv fn state_pop_or_arm_watcher(
+    s: std.sync.Shared<std.sync.Mutex<HarnessInner>>,
+    id: u64,
+    move next_wake: acidcat.core.Wake,
+) -> Vec<str> {
+    let (vals, discarded) = std.sync.Shared.with_mutex<HarnessInner, (Vec<str>, Option<acidcat.core.Wake>)>(s) { mut inner =>
+        for i in 0..inner.watchers.len() {
+            if inner.watchers[i].id == id {
+                if inner.watchers[i].queue.len() > 0u64 {
+                    let popped = std.mem.replace<Vec<str>>(mut inner.watchers[i].queue, [])
+                    return (popped, .Some(move next_wake))
+                }
+                let old_wake = std.mem.replace<acidcat.core.Wake>(mut inner.watchers[i].wake, move next_wake)
+                return ([], .Some(move old_wake))
+            }
+        }
+        ([], .Some(move next_wake))
+    }
+    if move discarded is .Some(w) { w.release() }
+    vals
+}
+
+priv fn state_remove_watcher(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, id: u64) {
+    let removed = std.sync.Shared.with_mutex<HarnessInner, Option<WatcherEntry>>(s) { mut inner =>
+        let keep = Vec.new_linear<WatcherEntry>()
+        let old = std.mem.replace<Vec<WatcherEntry>>(mut inner.watchers, move keep)
+        let found: Option<WatcherEntry> = .None
+        std.Vec.drain_with<WatcherEntry>(move old) { move entry =>
+            if entry.id == id && found is .None {
+                let prev = std.mem.replace<Option<WatcherEntry>>(mut found, .Some(entry))
+                if move prev is .Some(p) { drop_watcher_entry(move p) }
+            } else {
+                inner.watchers.push_linear(move entry)
+            }
+        }
+        found
+    }
+    if move removed is .Some(w) { drop_watcher_entry(move w) }
+}
+
+priv fn state_watching_keys(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<HarnessInner, Vec<str>>(s) { mut inner =>
+        let out: Vec<str> = Vec.with_capacity(inner.watchers.len())
+        for i in 0..inner.watchers.len() { out.push(inner.watchers[i].key.clone()) }
+        out
+    }
+}
+
+priv fn state_signal_watchers(s: std.sync.Shared<std.sync.Mutex<HarnessInner>>, key: str, value: str) -> i64 {
+    let (delivered, wakes) = std.sync.Shared.with_mutex<HarnessInner, (i64, Vec<acidcat.core.Wake>)>(s) { mut inner =>
+        let count: i64 = 0i64
+        let list = Vec.new_linear<acidcat.core.Wake>()
+        for i in 0..inner.watchers.len() {
+            if inner.watchers[i].key == key {
+                inner.watchers[i].queue.push(value.clone())
+                list.push_linear(inner.watchers[i].wake.share())
+                count = count + 1i64
+            }
+        }
+        (count, list)
+    }
+    std.Vec.drain_with<acidcat.core.Wake>(move wakes) { move w =>
+        w.notify()
+        w.release()
+    }
+    delivered
+}
+
+priv fn after_cursor(cursor: Option<str>) -> i64 {
+    let .Some(s) = cursor else { return 1i64 }
+    let parsed = try {
+        std.text.parse_i64(s)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return 1i64,
+    }
+    if parsed < 0i64 { return 1i64 }
+    parsed + 1i64
+}
+
+priv fn op_keeps(op: acidcat.suite.blood_harness.acidcatgen.FilterOp, matched: bool) -> bool {
+    match op {
+        .Eq => matched,
+        .Ne => !matched,
+    }
+}
+
+priv fn build_page(input: acidcat.suite.blood_harness.acidcatgen.FixturePagesInput) -> acidcat.suite.blood_harness.acidcatgen.FixturePagesOutput {
+    let first = after_cursor(input.cursor)
+    let limit: u64 = match input.limit {
+        .Some(v) => if v >= 0i64 { v.to_u64() } else { 0u64 },
+        .None => 10u64,
+    }
+    let filters = match input.r#where {
+        .Some(fs) => fs,
+        .None => [],
+    }
+    let items: Vec<acidcat.suite.blood_harness.acidcatgen.FixturePagesOutputItemsItem> = []
+    let last_n: i64 = 0i64
+    let more = false
+    let n = first
+    while n <= input.count {
+        let note: Option<str> = if n % 4i64 == 0i64 { .Some("four") } else { .None }
+        let parity_in = if n % 2i64 == 0i64 {
+            acidcat.suite.blood_harness.acidcatgen.FixturePagesInputWhereItemParity.Even
+        } else {
+            acidcat.suite.blood_harness.acidcatgen.FixturePagesInputWhereItemParity.Odd
+        }
+        let parity_out = if n % 2i64 == 0i64 {
+            acidcat.suite.blood_harness.acidcatgen.FixturePagesOutputItemsItemParity.Even
+        } else {
+            acidcat.suite.blood_harness.acidcatgen.FixturePagesOutputItemsItemParity.Odd
+        }
+        let tags_in: Vec<acidcat.suite.blood_harness.acidcatgen.FixturePagesInputWhereItemTags> = []
+        let tags_out: Vec<acidcat.suite.blood_harness.acidcatgen.FixturePagesOutputItemsItemTagsItem> = []
+        if n % 3i64 == 0i64 {
+            tags_in.push(acidcat.suite.blood_harness.acidcatgen.FixturePagesInputWhereItemTags.Three)
+            tags_out.push(acidcat.suite.blood_harness.acidcatgen.FixturePagesOutputItemsItemTagsItem.Three)
+        }
+        if n % 5i64 == 0i64 {
+            tags_in.push(acidcat.suite.blood_harness.acidcatgen.FixturePagesInputWhereItemTags.Five)
+            tags_out.push(acidcat.suite.blood_harness.acidcatgen.FixturePagesOutputItemsItemTagsItem.Five)
+        }
+        let keep = for f in filters {
+            let matched = match f {
+                .N { op, values } => {
+                    let hit = for v in values {
+                        if v == n { break true }
+                    } else { false }
+                    op_keeps(op, hit)
+                },
+                .Note { op, values } => {
+                    let hit = for v in values {
+                        if v == note { break true }
+                    } else { false }
+                    op_keeps(op, hit)
+                },
+                .Parity { op, values } => {
+                    let hit = for v in values {
+                        if v == parity_in { break true }
+                    } else { false }
+                    op_keeps(op, hit)
+                },
+                .Tags { op, values } => {
+                    let hit = for t in tags_in {
+                        let found = for v in values {
+                            if v == t { break true }
+                        } else { false }
+                        if found { break true }
+                    } else { false }
+                    op_keeps(op, hit)
+                },
+            }
+            if !matched { break false }
+        } else { true }
+
+        if keep {
+            if items.len() < limit {
+                items.push(acidcat.suite.blood_harness.acidcatgen.FixturePagesOutputItemsItem {
+                    n,
+                    note,
+                    parity: parity_out,
+                    tags: tags_out,
+                })
+                last_n = n
+            } else {
+                more = true
+                break
+            }
+        }
+        n = n + 1i64
+    }
+    let next_cursor: Option<str> = if more && items.len() > 0u64 {
+        .Some("${last_n}")
+    } else {
+        .None
+    }
+    acidcat.suite.blood_harness.acidcatgen.FixturePagesOutput { items, next_cursor }
+}
+
+priv fn str_to_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(s.len())
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+priv fn decode_err(msg: str) -> acidcat.core.HandlerOutcome {
+    acidcat.core.HandlerOutcome.call_failure(
+        acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.InvalidInput, msg),
+    )
+}
+
+priv fn run_hold(state: std.sync.Shared<std.sync.Mutex<HarnessInner>>, key: str, cancel: acidcat.core.CallCancel) {
+    let wake = acidcat.core.Wake.new()
+    let id = state_add_hold(state, key, wake.share())
+    cancel.register_wake(wake.share())
+    while !cancel.is_cancelled() && !state_is_hold_released(state, id) {
+        wake.wait()
+    }
+    state_remove_hold(state, id)
+    wake.release()
+}
+
+priv layer HarnessBackend(state: std.sync.Shared<std.sync.Mutex<HarnessInner>>): acidcat.core.AppBackend needs { std.sys.Clock, std.sys.Random } {
+    fn invoke(
+        _backend_id: u64,
+        _target: str,
+        id: str,
+        input: std.json.Value,
+        attachments: acidcat.core.SessionAttachments,
+        cancel: acidcat.core.CallCancel,
+    ) -> acidcat.core.HandlerOutcome {
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_ATTACHMENT_INSPECT {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_attachment_inspect_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let .Some(att) = attachments.get(req.file) else {
+                return acidcat.core.HandlerOutcome.failure(
+                    acidcat.suite.blood_harness.acidcatgen.fixture_attachment_inspect_encode_failure(acidcat.suite.blood_harness.acidcatgen.FailureAttachmentUnavailable.AttachmentUnavailable),
+                )
+            }
+            if req.keep is .Some(true) {
+                let _ = attachments.keep(req.file)
+            }
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_attachment_inspect_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureAttachmentInspectOutput {
+                    media_type: att.meta.media_type,
+                    name: att.meta.name,
+                    sha256: att.meta.sha256,
+                    size: att.data.len().to_i64(),
+                }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_ATTACHMENT_PRODUCE {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_attachment_produce_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let media = match req.media_type {
+                .Some(m) => if m.len() > 0u64 { m } else { "text/plain" },
+                .None => "text/plain",
+            }
+            match attachments.put_retained(acidcat.core.AttachmentPutInput {
+                name: "output.txt",
+                media_type: media,
+                data: str_to_bytes(req.text),
+            }) {
+                .Ok(meta) => return acidcat.core.HandlerOutcome.value(
+                    acidcat.suite.blood_harness.acidcatgen.fixture_attachment_produce_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureAttachmentProduceOutput { file: meta.handle }),
+                ),
+                .Err(e) => return acidcat.core.HandlerOutcome.call_failure(
+                    acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, e.message),
+                ),
+            }
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_CHECK {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_check_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let strict = req.strict ?? false
+            let line: i64 = if req.path == "invalid" { 0i64 } else { 1i64 }
+            let passed = req.path == "good" || (req.path == "warning" && !strict)
+            let out = acidcat.suite.blood_harness.acidcatgen.fixture_check_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureCheckOutput {
+                line,
+                passed,
+                path: req.path.clone(),
+            })
+            if !passed && req.path != "ordinary" {
+                return acidcat.core.HandlerOutcome.negative_value(move out)
+            }
+            return acidcat.core.HandlerOutcome.value(move out)
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_CRASH {
+            return acidcat.core.HandlerOutcome.defect("secret internal detail")
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_DOCUMENT {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_document_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_document_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureDocumentOutput { value: req.text }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_ECHO {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_echo_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            state_inc_echo(state)
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_echo_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureEchoOutput { text: req.text }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_FLAGS {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_flags_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let encoded = acidcat.suite.blood_harness.acidcatgen.fixture_flags_encode_input(req)
+            let out = match acidcat.suite.blood_harness.acidcatgen.fixture_flags_decode_output(encoded) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.suite.blood_harness.acidcatgen.fixture_flags_encode_output(out))
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_FLAGSETS {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_flagsets_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let encoded = acidcat.suite.blood_harness.acidcatgen.fixture_flagsets_encode_input(req)
+            let out = match acidcat.suite.blood_harness.acidcatgen.fixture_flagsets_decode_output(encoded) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.suite.blood_harness.acidcatgen.fixture_flagsets_encode_output(out))
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_FORMAT {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_format_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let name = match req.path {
+                .Some(p) => p.clone(),
+                .None => "-",
+            }
+            if name == "refuse" {
+                return acidcat.core.HandlerOutcome.failure(
+                    acidcat.suite.blood_harness.acidcatgen.fixture_format_encode_failure(acidcat.suite.blood_harness.acidcatgen.FailureRefused.Refused { reason: "Refused." }),
+                )
+            }
+            let formatted = req.text.replace("\t", "  ")
+            let changed: Vec<str> = if formatted != req.text { [name] } else { [] }
+            let check = req.check ?? false
+            let out_text: Option<str> = if req.path is .None && !check { .Some(formatted) } else { .None }
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_format_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureFormatOutput { changed, text: out_text }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_GUARD {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_guard_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let kind = match req.kind {
+                .Unauthenticated => acidcat.core.CallFailureKind.Unauthenticated,
+                .Forbidden => acidcat.core.CallFailureKind.Forbidden,
+                .RateLimited => acidcat.core.CallFailureKind.RateLimited,
+            }
+            let kind_str = req.kind.as_str()
+            let retry: Option<u64> = match req.retry_after_seconds {
+                .Some(n) => if n >= 0i64 { .Some(n.to_u64()) } else { .None },
+                .None => .None,
+            }
+            return acidcat.core.HandlerOutcome.call_failure(acidcat.core.CallFailure {
+                kind,
+                message: "Guard rejected with ${kind_str}.",
+                retry_after_seconds: retry,
+            })
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_HELD {
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_held_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureHeldOutput { keys: state_held_keys(state) }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_HIDDEN {
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_HOLD {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_hold_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            run_hold(state, req.key, cancel)
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_hold_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureHoldOutput { key: req.key }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_FINISH {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_finish_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            run_hold(state, req.key, cancel)
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_finish_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureFinishOutput { key: req.key }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_NOTE {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_note_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.suite.blood_harness.acidcatgen.fixture_note_encode_output(req.value))
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_PAGES {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_pages_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.suite.blood_harness.acidcatgen.fixture_pages_encode_output(build_page(req)))
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_RAW {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_raw_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_raw_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureRawOutput { value: req.value }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_READ {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_read_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_read_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureReadOutput { data: req.data, text: req.text }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_REFUSE {
+            return acidcat.core.HandlerOutcome.failure(
+                acidcat.suite.blood_harness.acidcatgen.fixture_refuse_encode_failure(acidcat.suite.blood_harness.acidcatgen.FailureRefused.Refused { reason: "Refused." }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_RELEASE {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_release_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            state_release_key(state, req.key)
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_REPEAT {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_repeat_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_repeat_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureRepeatOutput { items: req.items }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_SIGNAL {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_signal_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let delivered = state_signal_watchers(state, req.key, req.value)
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_signal_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureSignalOutput { delivered }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_STARTS {
+            let (echo, ticks) = state_starts(state)
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_starts_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureStartsOutput { echo, ticks }),
+            )
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_SWITCH_SET {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_switch_set_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return decode_err(e),
+            }
+            let (sw_a, sw_s) = std.sync.Shared.with_mutex<HarnessInner, (acidcat.core.AvailabilityWatch, acidcat.core.StateWatch)>(state) { mut inner =>
+                (inner.switch_avail.share(), inner.switch_state.share())
+            }
+            if req.on {
+                sw_a.set(acidcat.core.Availability.available())
+            } else {
+                sw_a.set(acidcat.core.Availability.unavailable("The switch is off."))
+            }
+            sw_s.set(acidcat.suite.blood_harness.acidcatgen.fixture_switch_set_encode_state(acidcat.suite.blood_harness.acidcatgen.FixtureSwitchSetState { on: req.on }))
+            sw_a.release()
+            sw_s.release()
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_TOGGLE {
+            let _ = acidcat.suite.blood_harness.acidcatgen.fixture_toggle_decode_input(input)
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_WATCHING {
+            return acidcat.core.HandlerOutcome.value(
+                acidcat.suite.blood_harness.acidcatgen.fixture_watching_encode_output(acidcat.suite.blood_harness.acidcatgen.FixtureWatchingOutput { keys: state_watching_keys(state) }),
+            )
+        }
+        acidcat.core.HandlerOutcome.call_failure(
+            acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.UnknownCapability, "Unknown capability ${id}."),
+        )
+    }
+
+    fn start_subscription(
+        _backend_id: u64,
+        ctx: acidcat.core.SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: acidcat.core.OccurrenceEmitter,
+        _cancel: acidcat.core.CallCancel,
+    ) -> acidcat.core.SubscribeStart {
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_GUARDED {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_guarded_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.SubscribeStart.Refused {
+                    failure: acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.InvalidInput, e),
+                },
+            }
+            let kind = match req.kind {
+                .Unauthenticated => acidcat.core.CallFailureKind.Unauthenticated,
+                .Forbidden => acidcat.core.CallFailureKind.Forbidden,
+                .RateLimited => acidcat.core.CallFailureKind.RateLimited,
+            }
+            let kind_str = req.kind.as_str()
+            let retry: Option<u64> = match req.retry_after_seconds {
+                .Some(n) => if n >= 0i64 { .Some(n.to_u64()) } else { .None },
+                .None => .None,
+            }
+            return acidcat.core.SubscribeStart.Refused {
+                failure: acidcat.core.CallFailure {
+                    kind,
+                    message: "Guard rejected event with ${kind_str}.",
+                    retry_after_seconds: retry,
+                },
+            }
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_TICKS {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_ticks_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.SubscribeStart.Refused {
+                    failure: acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.InvalidInput, e),
+                },
+            }
+            state_inc_ticks(state)
+            let n = after_cursor(ctx.cursor)
+            while n <= req.count {
+                let s = "${n}"
+                let trunc = match req.gap {
+                    .Some(g) => g == n,
+                    .None => false,
+                }
+                let em = acidcat.core.Emitted {
+                    data: acidcat.suite.blood_harness.acidcatgen.fixture_ticks_encode_payload(acidcat.suite.blood_harness.acidcatgen.FixtureTicksPayload { n }),
+                    event_id: .Some(s.clone()),
+                    cursor: .Some(s),
+                    truncated: trunc,
+                }
+                match acidcat.core.build_occurrence(id, em, ctx.payload_validator) {
+                    .Ok(occ) => emitter.push(occ),
+                    .Err(_) => {
+                        emitter.end_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, "The event failed."))
+                        return acidcat.core.SubscribeStart.Ready
+                    },
+                }
+                n = n + 1i64
+            }
+            emitter.end_complete()
+            return acidcat.core.SubscribeStart.Ready
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_BROKEN {
+            let em = acidcat.core.Emitted {
+                data: acidcat.suite.blood_harness.acidcatgen.fixture_broken_encode_payload(acidcat.suite.blood_harness.acidcatgen.FixtureBrokenPayload { n: 1i64 }),
+            }
+            if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                emitter.push(occ)
+            }
+            emitter.end_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, "The event failed."))
+            return acidcat.core.SubscribeStart.Ready
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_ECHOES {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_echoes_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.SubscribeStart.Refused {
+                    failure: acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.InvalidInput, e),
+                },
+            }
+            let em = acidcat.core.Emitted {
+                data: acidcat.suite.blood_harness.acidcatgen.fixture_echoes_encode_payload(acidcat.suite.blood_harness.acidcatgen.FixtureEchoesPayload { value: req.value }),
+            }
+            if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                emitter.push(occ)
+            }
+            emitter.end_complete()
+            return acidcat.core.SubscribeStart.Ready
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_WATCH {
+            let req = match acidcat.suite.blood_harness.acidcatgen.fixture_watch_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.SubscribeStart.Refused {
+                    failure: acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.InvalidInput, e),
+                },
+            }
+            let w = acidcat.core.Wake.new()
+            let _ = state_add_watcher(state, req.key, move w)
+            return acidcat.core.SubscribeStart.NeedsRunner
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_SECRET {
+            return acidcat.core.SubscribeStart.NeedsRunner
+        }
+        acidcat.core.SubscribeStart.Refused {
+            failure: acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.UnknownCapability, "Unknown event ${id}."),
+        }
+    }
+
+    fn run_subscription(
+        _backend_id: u64,
+        ctx: acidcat.core.SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: acidcat.core.OccurrenceEmitter,
+        cancel: acidcat.core.CallCancel,
+    ) {
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_SECRET {
+            cancel.wait()
+            emitter.end_complete()
+            return
+        }
+        if id == acidcat.suite.blood_harness.acidcatgen.EVENT_FIXTURE_WATCH {
+            let key = match acidcat.suite.blood_harness.acidcatgen.fixture_watch_decode_input(input) {
+                .Ok(req) => req.key,
+                .Err(_) => "",
+            }
+            let claimed = state_claim_watcher(state, key)
+            let (wid, wake) = match move claimed {
+                .Some(pair) => {
+                    let (cid, cw) = move pair
+                    (cid, cw)
+                },
+                .None => {
+                    let w = acidcat.core.Wake.new()
+                    let new_id = state_add_watcher(state, key, w.share())
+                    (new_id, move w)
+                },
+            }
+            wake.release()
+            while !cancel.is_cancelled() && !emitter.is_cancelled() {
+                let fresh = acidcat.core.Wake.new()
+                let vals = state_pop_or_arm_watcher(state, wid, fresh.share())
+                if vals.len() == 0u64 {
+                    cancel.register_wake(fresh.share())
+                    fresh.wait()
+                    fresh.release()
+                    continue
+                }
+                fresh.release()
+                for val in vals {
+                    if cancel.is_cancelled() || emitter.is_cancelled() { break }
+                    let em = acidcat.core.Emitted {
+                        data: acidcat.suite.blood_harness.acidcatgen.fixture_watch_encode_payload(acidcat.suite.blood_harness.acidcatgen.FixtureWatchPayload { key: key.clone(), value: val.clone() }),
+                    }
+                    if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                        emitter.push(occ)
+                    }
+                }
+            }
+            state_remove_watcher(state, wid)
+            emitter.end_complete()
+            return
+        }
+        emitter.end_complete()
+    }
+
+    fn availability(_backend_id: u64, id: str) -> Option<acidcat.core.AvailabilitySubscription> {
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_TOGGLE {
+            let sub = std.sync.Shared.with_mutex<HarnessInner, acidcat.core.AvailabilitySubscription>(state) { mut inner =>
+                inner.switch_avail.subscribe()
+            }
+            return .Some(sub)
+        }
+        .None
+    }
+
+    fn state(_backend_id: u64, id: str) -> Option<acidcat.core.StateSubscription> {
+        if id == acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_SWITCH_SET {
+            let sub = std.sync.Shared.with_mutex<HarnessInner, acidcat.core.StateSubscription>(state) { mut inner =>
+                inner.switch_state.subscribe()
+            }
+            return .Some(sub)
+        }
+        .None
+    }
+
+    fn resolve_scope(_backend_id: u64, _scope: str) -> Option<acidcat.core.CallFailure> { .None }
+    fn run_guards(_backend_id: u64, _id: str) -> Option<acidcat.core.CallFailure> { .None }
+    fn on_defect(_backend_id: u64, _id: str, _message: str) {}
+    fn is_forwarded(_backend_id: u64, _id: str) -> bool { false }
+    fn forwarded_capabilities(_backend_id: u64, _cancel: acidcat.core.CancelToken) -> Result<Vec<acidcat.core.CapabilityAvailability>, acidcat.core.CallFailure> { .Ok([]) }
+    fn forwarded_invoke(_backend_id: u64, _cancel: acidcat.core.CancelToken, _id: str, _input: std.json.Value) -> acidcat.core.Outcome {
+        acidcat.core.Outcome.call_failure(acidcat.core.CallFailure.new(acidcat.core.CallFailureKind.Internal, "not forwarded"))
+    }
+    fn forwarded_attachment_store(_backend_id: u64, _id: str) -> Option<acidcat.core.AttachmentStore> { .None }
+    fn forwarded_attachment_put(_backend_id: u64, _id: str, _input: acidcat.core.AttachmentPutInput) -> Option<Result<acidcat.core.AttachmentMeta, acidcat.core.AttachmentError>> { .None }
+}
+
+priv linear struct SigItem {
+    watcher: std.sys.SignalWatcher,
+    stop: acidcat.core.CancelToken,
+    done: acidcat.core.CancelToken,
+}
+
+priv fn write_stdout_line(line: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str(line)
+    let _ = try {
+        let _ = std.sys.Stdio.write_out(bytes.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn verify_generated_roundtrip() -> Result<(), str> {
+    let rendered = acidcat.suite.blood_harness.acidcatgen.catalog_json()
+    if rendered.len() == 0u64 || !rendered.starts_with("{") {
+        return .Err("generated catalog_json did not render canonical JSON")
+    }
+    let echo = acidcat.suite.blood_harness.acidcatgen.FixtureEchoInput { text: "roundtrip" }
+    let echo_decoded = match acidcat.suite.blood_harness.acidcatgen.fixture_echo_decode_input(acidcat.suite.blood_harness.acidcatgen.fixture_echo_encode_input(echo)) {
+        .Ok(v) => v,
+        .Err(e) => return .Err("echo roundtrip failed: ${e}"),
+    }
+    if echo_decoded != echo {
+        return .Err("echo roundtrip mismatch")
+    }
+    let refused = acidcat.suite.blood_harness.acidcatgen.FailureRefused.Refused { reason: "check" }
+    let refused_decoded = match acidcat.suite.blood_harness.acidcatgen.fixture_refuse_decode_failure(acidcat.suite.blood_harness.acidcatgen.fixture_refuse_encode_failure(refused)) {
+        .Ok(v) => v,
+        .Err(e) => return .Err("refused roundtrip failed: ${e}"),
+    }
+    if refused_decoded != refused {
+        return .Err("refused roundtrip mismatch")
+    }
+    .Ok(())
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if verify_generated_roundtrip() is .Err(msg) {
+            std.sys.Stdio.eprintln(msg)
+            return 1u8
+        }
+        let app = match acidcat.suite.blood_harness.acidcatgen.build_app(acidcat.core.AppBuildOptions {
+            finish_after_cancel: [acidcat.suite.blood_harness.acidcatgen.CAP_FIXTURE_FINISH],
+        }) {
+            .Ok(a) => a,
+            .Err(e) => { std.sys.Stdio.eprintln("build_app failed: ${e}"); return 1u8 },
+        }
+        let state = new_harness_state()
+        let routes = Vec.new_linear<acidcat.core.HttpRoute>()
+        routes.push_linear(acidcat.core.HttpRoute.surface(
+            "/api",
+            app,
+            acidcat.core.HttpSurfaceOptions {
+                target: "api",
+                base: "/api",
+                allowed_origins: [],
+                attachments_enabled: true,
+                attachment_max_bytes: 1_048_576u64,
+            },
+            .Some(acidcat.core.AttachmentStore.new_memory()),
+        ))
+
+        let stop = acidcat.core.CancelToken.new()
+        let done = acidcat.core.CancelToken.new()
+        let ready_ch: std.sync.Channel<str> = std.sync.Channel.new(1u64)
+        let watcher_opt: Option<std.sys.SignalWatcher> = try {
+            .Some(std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int])?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        let sig_ch: std.sync.Channel<SigItem> = std.sync.Channel.new(1u64)
+        if move watcher_opt is .Some(w) {
+            match sig_ch.try_send(SigItem { watcher: move w, stop: stop.share(), done: done.share() }) {
+                .Ok(_) => {},
+                .Err(.Full { item }) | .Err(.Closed { item }) => {
+                    let SigItem { watcher: ww, stop: s_e, done: d_e } = move item
+                    s_e.release()
+                    d_e.release()
+                    let _ = try { std.sys.Signals.close(move ww)?; true } catch { std.sys.IoError { .. } => false }
+                },
+            }
+        }
+
+        let code = scope {
+            let ready_task = fork {
+                let url_opt: Option<str> = try { .Some(ready_ch.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
+                if url_opt is .Some(url) {
+                    write_stdout_line("${url}/api\n")
+                }
+            }
+            let sig_task = fork {
+                let item_opt: Option<SigItem> = match sig_ch.try_recv() {
+                    .Ok(it) => .Some(it),
+                    .Err(_) => .None,
+                }
+                if move item_opt is .Some(it) {
+                    let SigItem { watcher: w, stop: st, done: dn } = move it
+                    while !dn.is_cancelled() {
+                        let sig_opt: Option<std.sys.Signal> = try {
+                            std.sys.Signals.wait(w, .Some(50_000_000u64))?
+                        } catch {
+                            std.sys.IoError { .. } => .None,
+                        }
+                        if sig_opt is .Some(_) {
+                            st.cancel()
+                            break
+                        }
+                    }
+                    let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+                    st.release()
+                    dn.release()
+                }
+            }
+            let res = provide { HarnessBackend(state), acidcat.core.NoopRequestContext } {
+                acidcat.core.serve_http_until_cancelled(
+                    acidcat.core.HttpListen.Tcp { host: "127.0.0.1", port: 0u16 },
+                    move routes,
+                    stop,
+                    ready_ch,
+                )
+            }
+            done.cancel()
+            ready_ch.close()
+            std.tasks.Task.join_ok<()>(move ready_task)
+            std.tasks.Task.join_ok<()>(move sig_task)
+            match res {
+                .Ok(_) => 0u8,
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("serve failed: ${msg}")
+                    1u8
+                },
+            }
+        }
+        std.sync.Channel.close_drain<SigItem>(move sig_ch) { move item =>
+            let SigItem { watcher: w, stop: st, done: dn } = move item
+            st.release()
+            dn.release()
+            let _ = try { std.sys.Signals.close(move w)?; true } catch { std.sys.IoError { .. } => false }
+        }
+        ready_ch.release()
+        stop.release()
+        done.release()
+        release_harness_state(move state)
+        code
+    }
+}

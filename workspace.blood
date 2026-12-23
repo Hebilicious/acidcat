@@ -4,5 +4,8 @@ Workspace {
         "packages/core-blood",
         "packages/core-blood/fixture",
         "examples/aircon/catalog/blood",
+        "examples/aircon/core-blood",
+        "packages/core-suite/test/blood-harness",
+        "explore/helpers/catalog-blood",
     ]
 }

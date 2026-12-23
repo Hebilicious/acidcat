@@ -1,0 +1,1546 @@
+namespace aircon.core
+
+priv linear struct ChangeSubEntry {
+    id: u64,
+    claimed: bool,
+    queue: Vec<aircon.core.acidcatgen.Status>,
+    skipped: bool,
+    wake: acidcat.core.Wake,
+}
+
+priv fn drop_change_sub(move sub: ChangeSubEntry) {
+    let ChangeSubEntry { id, claimed, queue, skipped, wake } = move sub
+    let _ = id
+    let _ = claimed
+    let _ = queue
+    let _ = skipped
+    wake.release()
+}
+
+priv struct RequestAuth {
+    admin_token: str,
+    has_admin_token: bool,
+    power_limit: i64,
+    role: str,
+}
+
+pub linear struct UnitInner {
+    status: aircon.core.acidcatgen.Status,
+    status_watch: acidcat.core.StateWatch,
+    online: bool,
+    online_watch: acidcat.core.AvailabilityWatch,
+    firmware: str,
+    schedule: aircon.core.acidcatgen.Schedule,
+    next_sub: u64,
+    subs: Vec<ChangeSubEntry>,
+    power_changes: i64,
+    files: bool,
+    serve_admin_token: str,
+    serve_has_admin_token: bool,
+    serve_power_limit: i64,
+    serve_unix_socket: str,
+    next_ctx: u64,
+    contexts: Map<u64, RequestAuth>,
+    forwarded_checked: bool,
+}
+
+priv fn drop_unit_inner(move inner: UnitInner) {
+    let UnitInner {
+        status,
+        status_watch,
+        online,
+        online_watch,
+        firmware,
+        schedule,
+        next_sub,
+        subs,
+        power_changes,
+        files,
+        serve_admin_token,
+        serve_has_admin_token,
+        serve_power_limit,
+        serve_unix_socket,
+        next_ctx,
+        contexts,
+        forwarded_checked,
+    } = move inner
+    let _ = status
+    let _ = online
+    let _ = firmware
+    let _ = schedule
+    let _ = next_sub
+    let _ = power_changes
+    let _ = files
+    let _ = serve_admin_token
+    let _ = serve_has_admin_token
+    let _ = serve_power_limit
+    let _ = serve_unix_socket
+    let _ = next_ctx
+    let _ = contexts
+    let _ = forwarded_checked
+    status_watch.close()
+    online_watch.close()
+    status_watch.release()
+    online_watch.release()
+    std.Vec.drain_with<ChangeSubEntry>(move subs) { move sub =>
+        drop_change_sub(move sub)
+    }
+}
+
+pub fn initial_status() -> aircon.core.acidcatgen.Status {
+    aircon.core.acidcatgen.Status {
+        power: false,
+        mode: aircon.core.acidcatgen.Mode.Cool,
+        fan: aircon.core.acidcatgen.FanSpeed.Auto,
+        target_celsius: 22.0,
+        room_celsius: 25.0,
+    }
+}
+
+pub fn new_unit(files: bool) -> std.sync.Shared<std.sync.Mutex<UnitInner>> {
+    let st = initial_status()
+    let inner = UnitInner {
+        status: st,
+        status_watch: acidcat.core.StateWatch.new(aircon.core.acidcatgen.Status.to_json(st)),
+        online: true,
+        online_watch: acidcat.core.AvailabilityWatch.new(acidcat.core.Availability.available()),
+        firmware: "1.0.0",
+        schedule: aircon.core.acidcatgen.Schedule { days: [], hours: [] },
+        next_sub: 0u64,
+        subs: Vec.new_linear<ChangeSubEntry>(),
+        power_changes: 0i64,
+        files,
+        serve_admin_token: "",
+        serve_has_admin_token: false,
+        serve_power_limit: 0i64,
+        serve_unix_socket: "",
+        next_ctx: 0u64,
+        contexts: Map.new(),
+        forwarded_checked: false,
+    }
+    std.sync.Shared.new_mutex<UnitInner>(move inner)
+}
+
+pub fn release_unit(move u: std.sync.Shared<std.sync.Mutex<UnitInner>>) {
+    std.sync.Shared.release_mutex_with<UnitInner>(move u) { move inner =>
+        drop_unit_inner(move inner)
+    }
+}
+
+pub fn unit_status(u: std.sync.Shared<std.sync.Mutex<UnitInner>>) -> aircon.core.acidcatgen.Status {
+    std.sync.Shared.with_mutex<UnitInner, aircon.core.acidcatgen.Status>(u) { mut inner =>
+        inner.status
+    }
+}
+
+pub fn unit_is_online(u: std.sync.Shared<std.sync.Mutex<UnitInner>>) -> bool {
+    std.sync.Shared.with_mutex<UnitInner, bool>(u) { mut inner =>
+        inner.online
+    }
+}
+
+priv fn unit_set_online(u: std.sync.Shared<std.sync.Mutex<UnitInner>>, online: bool) {
+    std.sync.Shared.with_mutex<UnitInner, ()>(u) { mut inner =>
+        inner.online = online
+        if online {
+            inner.online_watch.set(acidcat.core.Availability.available())
+        } else {
+            inner.online_watch.set(acidcat.core.Availability.unavailable("The unit is offline."))
+        }
+    }
+}
+
+pub fn unit_subscriber_count(u: std.sync.Shared<std.sync.Mutex<UnitInner>>) -> u64 {
+    std.sync.Shared.with_mutex<UnitInner, u64>(u) { mut inner =>
+        inner.subs.len()
+    }
+}
+
+pub fn unit_configure_env(
+    u: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    admin_token: str,
+    has_admin_token: bool,
+    power_limit: i64,
+    unix_socket: str,
+) {
+    std.sync.Shared.with_mutex<UnitInner, ()>(u) { mut inner =>
+        inner.serve_admin_token = admin_token.clone()
+        inner.serve_has_admin_token = has_admin_token
+        inner.serve_power_limit = power_limit
+        inner.serve_unix_socket = unix_socket.clone()
+    }
+}
+
+pub fn unit_open_context(u: std.sync.Shared<std.sync.Mutex<UnitInner>>, role: str) -> (u64, Option<str>) {
+    std.sync.Shared.with_mutex<UnitInner, (u64, Option<str>)>(u) { mut inner =>
+        inner.next_ctx = inner.next_ctx + 1u64
+        let cid = inner.next_ctx
+        inner.contexts.insert(cid, RequestAuth {
+            admin_token: inner.serve_admin_token.clone(),
+            has_admin_token: inner.serve_has_admin_token,
+            power_limit: inner.serve_power_limit,
+            role: role.clone(),
+        })
+        let owner: Option<str> = if inner.serve_has_admin_token && role == inner.serve_admin_token {
+            .Some("admin")
+        } else {
+            .None
+        }
+        (cid, owner)
+    }
+}
+
+pub fn unit_close_context(u: std.sync.Shared<std.sync.Mutex<UnitInner>>, cid: u64) {
+    std.sync.Shared.with_mutex<UnitInner, ()>(u) { mut inner =>
+        let _ = inner.contexts.remove(cid)
+    }
+}
+
+priv fn unit_auth_for(u: std.sync.Shared<std.sync.Mutex<UnitInner>>, backend_id: u64) -> Option<RequestAuth> {
+    if backend_id == 0u64 {
+        return .None
+    }
+    std.sync.Shared.with_mutex<UnitInner, Option<RequestAuth>>(u) { mut inner =>
+        inner.contexts.get_cloned(backend_id)
+    }
+}
+
+priv fn unit_require_admin(
+    u: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    backend_id: u64,
+    purpose: str,
+) -> Option<acidcat.core.CallFailure> {
+    let .Some(auth) = unit_auth_for(u, backend_id) else { return .None }
+    if !auth.has_admin_token {
+        return .None
+    }
+    if auth.role.len() == 0u64 {
+        return .Some(acidcat.core.CallFailure.new(
+            acidcat.core.CallFailureKind.Unauthenticated,
+            "Authentication required${purpose}.",
+        ))
+    }
+    if auth.role != auth.admin_token {
+        return .Some(acidcat.core.CallFailure.new(
+            acidcat.core.CallFailureKind.Forbidden,
+            "Admin token required${purpose}.",
+        ))
+    }
+    .None
+}
+
+priv fn unit_check_power_rate_limit(
+    u: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    backend_id: u64,
+) -> Option<acidcat.core.CallFailure> {
+    let .Some(auth) = unit_auth_for(u, backend_id) else { return .None }
+    if !auth.has_admin_token || auth.power_limit <= 0i64 {
+        return .None
+    }
+    let exceeded = std.sync.Shared.with_mutex<UnitInner, bool>(u) { mut inner =>
+        inner.power_changes = inner.power_changes + 1i64
+        inner.power_changes > auth.power_limit
+    }
+    if exceeded {
+        .Some(acidcat.core.CallFailure.new(
+            acidcat.core.CallFailureKind.RateLimited,
+            "Power change rate limit exceeded.",
+        ).with_retry_after(60u64))
+    } else {
+        .None
+    }
+}
+
+priv fn unit_apply_status(
+    u: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    next: aircon.core.acidcatgen.Status,
+) -> bool {
+    let (ok, wakes) = std.sync.Shared.with_mutex<UnitInner, (bool, Vec<acidcat.core.Wake>)>(u) { mut inner =>
+        if !inner.online {
+            return (false, Vec.new_linear<acidcat.core.Wake>())
+        }
+        if inner.status == next {
+            return (true, Vec.new_linear<acidcat.core.Wake>())
+        }
+        inner.status = next
+        inner.status_watch.set(aircon.core.acidcatgen.Status.to_json(next))
+        let to_wake = Vec.new_linear<acidcat.core.Wake>()
+        for i in 0..inner.subs.len() {
+            if inner.subs[i].queue.len() >= 256u64 {
+                inner.subs[i].skipped = true
+            } else {
+                inner.subs[i].queue.push(next)
+            }
+            to_wake.push_linear(inner.subs[i].wake.share())
+        }
+        (true, to_wake)
+    }
+    std.Vec.drain_with<acidcat.core.Wake>(move wakes) { move w =>
+        w.notify()
+        w.release()
+    }
+    ok
+}
+
+priv fn unit_add_sub(u: std.sync.Shared<std.sync.Mutex<UnitInner>>, move wake: acidcat.core.Wake) -> u64 {
+    std.sync.Shared.with_mutex<UnitInner, u64>(u) { mut inner =>
+        inner.next_sub = inner.next_sub + 1u64
+        let id = inner.next_sub
+        inner.subs.push_linear(ChangeSubEntry {
+            id,
+            claimed: false,
+            queue: [],
+            skipped: false,
+            wake,
+        })
+        id
+    }
+}
+
+priv fn unit_claim_sub(u: std.sync.Shared<std.sync.Mutex<UnitInner>>) -> Option<(u64, acidcat.core.Wake)> {
+    std.sync.Shared.with_mutex<UnitInner, Option<(u64, acidcat.core.Wake)>>(u) { mut inner =>
+        for i in 0..inner.subs.len() {
+            if !inner.subs[i].claimed {
+                inner.subs[i].claimed = true
+                return .Some((inner.subs[i].id, inner.subs[i].wake.share()))
+            }
+        }
+        .None
+    }
+}
+
+priv fn unit_pop_or_arm_sub(
+    u: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    id: u64,
+    move next_wake: acidcat.core.Wake,
+) -> (Vec<aircon.core.acidcatgen.Status>, bool) {
+    let (items, skipped, old_wake) = std.sync.Shared.with_mutex<UnitInner, (Vec<aircon.core.acidcatgen.Status>, bool, Option<acidcat.core.Wake>)>(u) { mut inner =>
+        for i in 0..inner.subs.len() {
+            if inner.subs[i].id == id {
+                if inner.subs[i].queue.len() > 0u64 {
+                    let popped = std.mem.replace<Vec<aircon.core.acidcatgen.Status>>(mut inner.subs[i].queue, [])
+                    let sk = inner.subs[i].skipped
+                    inner.subs[i].skipped = false
+                    return (popped, sk, .Some(move next_wake))
+                }
+                let prev = std.mem.replace<acidcat.core.Wake>(mut inner.subs[i].wake, move next_wake)
+                return ([], false, .Some(move prev))
+            }
+        }
+        ([], false, .Some(move next_wake))
+    }
+    if move old_wake is .Some(w) {
+        w.release()
+    }
+    (items, skipped)
+}
+
+priv fn unit_remove_sub(u: std.sync.Shared<std.sync.Mutex<UnitInner>>, id: u64) {
+    let removed = std.sync.Shared.with_mutex<UnitInner, Option<ChangeSubEntry>>(u) { mut inner =>
+        let keep = Vec.new_linear<ChangeSubEntry>()
+        let old = std.mem.replace<Vec<ChangeSubEntry>>(mut inner.subs, move keep)
+        let found: Option<ChangeSubEntry> = .None
+        std.Vec.drain_with<ChangeSubEntry>(move old) { move entry =>
+            if entry.id == id && found is .None {
+                let prev = std.mem.replace<Option<ChangeSubEntry>>(mut found, .Some(entry))
+                if move prev is .Some(p) { drop_change_sub(move p) }
+            } else {
+                inner.subs.push_linear(move entry)
+            }
+        }
+        found
+    }
+    if move removed is .Some(s) {
+        drop_change_sub(move s)
+    }
+}
+
+pub fn format_num(v: f64) -> str {
+    try {
+        acidcat.catalog.canonical_json(acidcat.core.json_float(v))?
+    } catch {
+        acidcat.catalog.CatalogError { .. } => acidcat.core.json_float(v).encode(),
+    }
+}
+
+pub fn report_text(s: aircon.core.acidcatgen.Status) -> str {
+    let power = if s.power { "on" } else { "off" }
+    let target = format_num(s.target_celsius)
+    let room = format_num(s.room_celsius)
+    "power: ${power}\nmode: ${s.mode.as_str()}\nfan: ${s.fan.as_str()}\ntarget: ${target}°C\nroom: ${room}°C\n"
+}
+
+pub fn status_text(s: aircon.core.acidcatgen.Status, ui: acidcat.core.CliUi) -> str {
+    let power = ui.bold(if s.power { "on" } else { "off" })
+    let target = format_num(s.target_celsius)
+    let room = format_num(s.room_celsius)
+    "${power} · ${s.mode.as_str()} · fan ${s.fan.as_str()} · target ${target}°C · room ${room}°C"
+}
+
+pub fn make_readings() -> Vec<aircon.core.acidcatgen.Reading> {
+    let modes: Vec<aircon.core.acidcatgen.Mode> = [
+        aircon.core.acidcatgen.Mode.Cool,
+        aircon.core.acidcatgen.Mode.Heat,
+        aircon.core.acidcatgen.Mode.Dry,
+        aircon.core.acidcatgen.Mode.Fan,
+        aircon.core.acidcatgen.Mode.Auto,
+    ]
+    let fans: Vec<aircon.core.acidcatgen.FanSpeed> = [
+        aircon.core.acidcatgen.FanSpeed.Auto,
+        aircon.core.acidcatgen.FanSpeed.Low,
+        aircon.core.acidcatgen.FanSpeed.Medium,
+        aircon.core.acidcatgen.FanSpeed.High,
+    ]
+    let out: Vec<aircon.core.acidcatgen.Reading> = Vec.with_capacity(24u64)
+    for hour in 0u64..24u64 {
+        let alerts: Vec<aircon.core.acidcatgen.Alert> = []
+        if hour % 6u64 == 0u64 {
+            alerts.push(aircon.core.acidcatgen.Alert.Filter)
+        }
+        if hour % 4u64 == 0u64 {
+            alerts.push(aircon.core.acidcatgen.Alert.Frost)
+        }
+        let note: Option<str> = if hour % 8u64 == 0u64 { .Some("defrost") } else { .None }
+        let h_str = if hour < 10u64 {
+            "0${acidcat.core.u64_to_str(hour)}"
+        } else {
+            acidcat.core.u64_to_str(hour)
+        }
+        out.push(aircon.core.acidcatgen.Reading {
+            at: "2026-01-01T${h_str}:00:00Z",
+            celsius: 20.0 + (hour % 6u64).to_f64() / 2.0,
+            mode: modes[hour % modes.len()],
+            fan: fans[hour % fans.len()],
+            alerts,
+            note,
+        })
+    }
+    out
+}
+
+priv fn keeps_scalar<T: std.Eq>(op: aircon.core.acidcatgen.FilterOp, values: Vec<T>, field_val: T) -> bool {
+    let matched = for v in values {
+        if v == field_val {
+            break true
+        }
+    } else {
+        false
+    }
+    match op {
+        .Eq => matched,
+        .Ne => !matched,
+    }
+}
+
+priv fn keeps_list<T: std.Eq>(op: aircon.core.acidcatgen.FilterOp, values: Vec<T>, field_vals: Vec<T>) -> bool {
+    let matched = for v in values {
+        let found = for fv in field_vals {
+            if fv == v {
+                break true
+            }
+        } else {
+            false
+        }
+        if found {
+            break true
+        }
+    } else {
+        false
+    }
+    match op {
+        .Eq => matched,
+        .Ne => !matched,
+    }
+}
+
+pub fn keeps_reading(
+    item: aircon.core.acidcatgen.AirconReadingsListInputWhereItem,
+    r: aircon.core.acidcatgen.Reading,
+) -> bool {
+    match item {
+        .Alerts { op, values } => keeps_list<aircon.core.acidcatgen.Alert>(op, values, r.alerts),
+        .At { op, values } => keeps_scalar<str>(op, values, r.at),
+        .Celsius { op, values } => keeps_scalar<f64>(op, values, r.celsius),
+        .Fan { op, values } => keeps_scalar<aircon.core.acidcatgen.FanSpeed>(op, values, r.fan),
+        .Mode { op, values } => keeps_scalar<aircon.core.acidcatgen.Mode>(op, values, r.mode),
+        .Note { op, values } => keeps_scalar<Option<str>>(op, values, r.note),
+    }
+}
+
+pub fn aircon_app() -> Result<acidcat.core.App, str> {
+    aircon.core.acidcatgen.build_app(acidcat.core.AppBuildOptions {
+        finish_after_cancel: [
+            aircon.core.acidcatgen.CAP_AIRCON_SERVER_RUN,
+            aircon.core.acidcatgen.CAP_AIRCON_MCP_SERVE,
+        ],
+        capability_order: [
+            aircon.core.acidcatgen.CAP_AIRCON_STATUS_GET,
+            aircon.core.acidcatgen.CAP_AIRCON_TEMPERATURE_CHECK,
+            aircon.core.acidcatgen.CAP_AIRCON_STATUS_REPORT,
+            aircon.core.acidcatgen.CAP_AIRCON_STATUS_RESTORE,
+            aircon.core.acidcatgen.CAP_AIRCON_READINGS_LIST,
+            aircon.core.acidcatgen.CAP_AIRCON_DIAGNOSTICS_ATTACH,
+            aircon.core.acidcatgen.CAP_AIRCON_DIAGNOSTICS_CAPTURE,
+            aircon.core.acidcatgen.CAP_AIRCON_POWER_SET,
+            aircon.core.acidcatgen.CAP_AIRCON_MODE_SET,
+            aircon.core.acidcatgen.CAP_AIRCON_TEMPERATURE_SET,
+            aircon.core.acidcatgen.CAP_AIRCON_FAN_SET,
+            aircon.core.acidcatgen.CAP_AIRCON_SCHEDULE_SET,
+            aircon.core.acidcatgen.CAP_AIRCON_STATUS_EXPORT,
+            aircon.core.acidcatgen.CAP_AIRCON_FIRMWARE_UPDATE,
+            aircon.core.acidcatgen.CAP_AIRCON_SERVER_RUN,
+            aircon.core.acidcatgen.CAP_AIRCON_MCP_SERVE,
+        ],
+    })
+}
+
+pub fn aircon_cli_output() -> acidcat.core.CliOutput {
+    let formats = acidcat.core.CliFormats.new()
+    formats.add_capability(aircon.core.acidcatgen.CAP_AIRCON_STATUS_GET)
+    formats.add_failure_tag("Offline")
+    formats.add_event(aircon.core.acidcatgen.EVENT_AIRCON_STATUS_CHANGED)
+    let out = acidcat.core.CliOutput.new()
+    out.set_default(acidcat.core.OutputDefault.Auto)
+    out.add_values(["--output", "-o"], [
+        acidcat.core.OutputValue { value: "human", form: acidcat.core.OutputForm.Human },
+        acidcat.core.OutputValue { value: "json", form: acidcat.core.OutputForm.Json },
+    ])
+    out.add_switch(["--json"], acidcat.core.OutputForm.Json)
+    out.set_formats(formats)
+    out
+}
+
+pub layer AirconCliFormatter: acidcat.core.CliFormatter {
+    fn format(
+        kind: acidcat.core.FormattedKind,
+        id: str,
+        value: std.json.Value,
+        ui: acidcat.core.CliUi,
+    ) -> Option<str> {
+        if (kind == acidcat.core.FormattedKind.Value && id == aircon.core.acidcatgen.CAP_AIRCON_STATUS_GET)
+            || (kind == acidcat.core.FormattedKind.Payload && id == aircon.core.acidcatgen.EVENT_AIRCON_STATUS_CHANGED)
+        {
+            return match aircon.core.acidcatgen.Status.from_json(value) {
+                .Ok(s) => .Some(status_text(s, ui)),
+                .Err(_) => .None,
+            }
+        }
+        if kind == acidcat.core.FormattedKind.FailureTag && id == "Offline" {
+            return match aircon.core.acidcatgen.Offline.from_json(value) {
+                .Ok(f) => {
+                    let since = match f.since {
+                        .Some(s) => " since ${s}",
+                        .None => "",
+                    }
+                    .Some("${ui.error("offline")}${since}")
+                },
+                .Err(_) => .None,
+            }
+        }
+        .None
+    }
+}
+
+pub fn aircon_root_dir() -> str needs { std.sys.Process, std.sys.Fs } {
+    let exe_res: Option<str> = try {
+        .Some(std.sys.Process.self_path()?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    if exe_res is .Some(exe) {
+        let candidate: Option<str> = try {
+            let p1 = std.path.parent(exe)?
+            let p2 = std.path.parent(p1)?
+            let p3 = std.path.parent(p2)?
+            .Some(p3)
+        } catch {
+            std.NotFound { .. } => .None,
+        }
+        if candidate is .Some(dir) {
+            let probe = "${dir}/acidcatgen/aircon.bindings.json"
+            if (try { std.sys.Fs.exists(probe)? } catch { std.sys.IoError { .. } => false }) {
+                return dir
+            }
+        }
+    }
+    if (try { std.sys.Fs.exists("acidcatgen/aircon.bindings.json")? } catch { std.sys.IoError { .. } => false }) {
+        return "."
+    }
+    if (try { std.sys.Fs.exists("examples/aircon/acidcatgen/aircon.bindings.json")? } catch { std.sys.IoError { .. } => false }) {
+        return "examples/aircon"
+    }
+    "."
+}
+
+pub fn load_aircon_bindings() -> Result<acidcat.core.CapnpBindings, str> needs { std.sys.Process, std.sys.Fs } {
+    let dir = aircon_root_dir()
+    let path = "${dir}/acidcatgen/aircon.bindings.json"
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return .Err("failed to read aircon bindings: ${path}"),
+        std.Malformed { .. } => return .Err("aircon bindings is not UTF-8: ${path}"),
+    }
+    acidcat.core.CapnpBindings.parse(text, "api")
+}
+
+pub fn load_aircon_skill() -> Result<acidcat.core.Skill, str> needs { std.sys.Process, std.sys.Fs } {
+    let dir = aircon_root_dir()
+    acidcat.core.Skill.from_dir("aircon", "${dir}/mcp-skills/aircon")
+}
+
+priv fn write_status_file(
+    u: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    path: str,
+    value: std.json.Value,
+) -> acidcat.core.HandlerOutcome needs { std.sys.Fs } {
+    let allow_files = std.sync.Shared.with_mutex<UnitInner, bool>(u) { mut inner => inner.files }
+    if !allow_files {
+        return acidcat.core.HandlerOutcome.failure(
+            aircon.core.acidcatgen.aircon_status_export_encode_failure(
+                aircon.core.acidcatgen.FailureOfflineOrWriteFailed.WriteFailed,
+            ),
+        )
+    }
+    let data = std.bytes.of_str(acidcat.core.json_encode_compact(value))
+    let ok = try {
+        std.sys.Fs.write(path, data)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !ok {
+        return acidcat.core.HandlerOutcome.failure(
+            aircon.core.acidcatgen.aircon_status_export_encode_failure(
+                aircon.core.acidcatgen.FailureOfflineOrWriteFailed.WriteFailed,
+            ),
+        )
+    }
+    acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+}
+
+priv fn ensure_forwarded_ready(
+    state: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    client: acidcat.core.HttpClient,
+    cancel: acidcat.core.CancelToken,
+) -> Option<acidcat.core.CallFailure> needs { acidcat.core.HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    let checked = std.sync.Shared.with_mutex<UnitInner, bool>(state) { mut inner =>
+        inner.forwarded_checked
+    }
+    if checked {
+        return .None
+    }
+    match client.capabilities(cancel) {
+        .Ok(_) => {
+            std.sync.Shared.with_mutex<UnitInner, ()>(state) { mut inner =>
+                inner.forwarded_checked = true
+            }
+            .None
+        },
+        .Err(cf) => .Some(cf),
+    }
+}
+
+priv fn write_stderr_raw(text: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str(text)
+    let _ = try {
+        let _ = std.sys.Stdio.write_err_bytes_no_sigpipe(bytes.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn is_local_only_cap(id: str) -> bool {
+    id == aircon.core.acidcatgen.CAP_AIRCON_SERVER_RUN
+        || id == aircon.core.acidcatgen.CAP_AIRCON_MCP_SERVE
+        || id == aircon.core.acidcatgen.CAP_AIRCON_STATUS_EXPORT
+}
+
+pub layer AirconRequestContext(
+    state: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+): acidcat.core.HttpRequestContext {
+    fn open(_route_id: u64, req: acidcat.core.HttpRequestHead) -> acidcat.core.RequestContextOutcome {
+        let auth = acidcat.core.headers_get(req.headers, "Authorization") ?? ""
+        let role = if auth.starts_with("Bearer ") && auth.len() > 7u64 {
+            auth[7..auth.len()].clone()
+        } else {
+            ""
+        }
+        let (cid, owner) = unit_open_context(state, role)
+        acidcat.core.RequestContextOutcome.Allowed {
+            backend_id: cid,
+            context_id: cid,
+            attachment_owner: owner,
+        }
+    }
+
+    fn close(_route_id: u64, context_id: u64) {
+        unit_close_context(state, context_id)
+    }
+
+    fn on_response(
+        _route_id: u64,
+        req: acidcat.core.HttpRequestHead,
+        status: u16,
+        _context_id: u64,
+    ) -> Vec<acidcat.core.HttpHeader> {
+        let out: Vec<acidcat.core.HttpHeader> = []
+        if acidcat.core.headers_get(req.headers, "X-Request-Id") is .Some(req_id) {
+            if req_id.len() > 0u64 {
+                out.push(acidcat.core.HttpHeader.new("X-Request-Id", req_id))
+            }
+        }
+        if status == 401u16 {
+            out.push(acidcat.core.HttpHeader.new("WWW-Authenticate", "Bearer realm=\"aircon\""))
+        }
+        out
+    }
+}
+
+pub layer AirconCapnpAuth(
+    state: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+): acidcat.core.CapnpAuthenticator {
+    fn authenticate(
+        _auth_id: u64,
+        bearer_token: str,
+        _metadata: Vec<acidcat.core.HttpHeader>,
+    ) -> acidcat.core.CapnpAuthOutcome {
+        let (cid, owner) = unit_open_context(state, bearer_token)
+        acidcat.core.CapnpAuthOutcome.Allowed {
+            backend_id: cid,
+            context_id: cid,
+            attachment_owner: owner,
+        }
+    }
+
+    fn close(_auth_id: u64, context_id: u64) {
+        unit_close_context(state, context_id)
+    }
+}
+
+priv linear struct CancelWatchItem {
+    stop: acidcat.core.CancelToken,
+    call_cancel: acidcat.core.CallCancel,
+    done: acidcat.core.CancelToken,
+}
+
+priv fn drop_cancel_watch_item(move item: CancelWatchItem) {
+    let CancelWatchItem { stop, call_cancel, done } = move item
+    stop.release()
+    call_cancel.release()
+    done.release()
+}
+
+priv linear struct CapnpRunItem {
+    stop: acidcat.core.CancelToken,
+    store: Option<acidcat.core.AttachmentStore>,
+}
+
+priv fn drop_capnp_run_item(move item: CapnpRunItem) {
+    let CapnpRunItem { stop, store } = move item
+    stop.release()
+    if move store is .Some(st) { st.release() }
+}
+
+priv fn run_aircon_server(
+    state: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    forwarded: Option<std.sync.Shared<std.sync.Mutex<acidcat.core.HttpProviderInner>>>,
+    inp: aircon.core.acidcatgen.AirconServerRunInput,
+    cancel: acidcat.core.CallCancel,
+) -> acidcat.core.HandlerOutcome needs { acidcat.core.HttpClientHooks, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    provide { std.sys.Unix.Live } {
+    let app = match aircon_app() {
+        .Ok(a) => a,
+        .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+    }
+    let bindings = match load_aircon_bindings() {
+        .Ok(b) => b,
+        .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+    }
+    let (admin_token, has_admin_token, power_limit, env_unix_sock) = std.sync.Shared.with_mutex<UnitInner, (str, bool, i64, str)>(state) { mut inner =>
+        (
+            inner.serve_admin_token.clone(),
+            inner.serve_has_admin_token,
+            inner.serve_power_limit,
+            inner.serve_unix_socket.clone(),
+        )
+    }
+    if inp.admin is .Some(adm) {
+        admin_token = adm.token.clone()
+        has_admin_token = true
+        if adm.power_limit is .Some(pl) {
+            power_limit = pl
+        }
+    }
+    unit_configure_env(state, admin_token, has_admin_token, power_limit, env_unix_sock)
+
+    let requested_port: u16 = match inp.port {
+        .Some(p) => p.to_u16(),
+        .None => 0u16,
+    }
+    let unix_sock = if forwarded is .None {
+        env_unix_sock
+    } else {
+        ""
+    }
+    let listen = if unix_sock.len() > 0u64 {
+        acidcat.core.HttpListen.Unix { path: unix_sock }
+    } else {
+        acidcat.core.HttpListen.Tcp { host: "127.0.0.1", port: requested_port }
+    }
+
+    let store = acidcat.core.AttachmentStore.new_memory()
+    let capnp_store_opt: Option<acidcat.core.AttachmentStore> = if inp.capnp is .Some(_) {
+        .Some(store.share())
+    } else {
+        .None
+    }
+    let routes = Vec.new_linear<acidcat.core.HttpRoute>()
+    routes.push_linear(acidcat.core.HttpRoute.surface(
+        "/api",
+        app,
+        acidcat.core.HttpSurfaceOptions {
+            target: "api",
+            base: "/api",
+            attachments_enabled: true,
+            capnp_bindings: .Some(bindings),
+        },
+        .Some(move store),
+    ))
+
+    let stop = acidcat.core.CancelToken.new()
+    let done = acidcat.core.CancelToken.new()
+    let http_ready: std.sync.Channel<str> = std.sync.Channel.new(1u64)
+    let capnp_ready: std.sync.Channel<str> = std.sync.Channel.new(1u64)
+
+    let cancel_ch: std.sync.Channel<CancelWatchItem> = std.sync.Channel.new(1u64)
+    match cancel_ch.try_send(CancelWatchItem {
+        stop: stop.share(),
+        call_cancel: cancel.share(),
+        done: done.share(),
+    }) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => drop_cancel_watch_item(move item),
+    }
+
+    let capnp_init_ch: std.sync.Channel<CapnpRunItem> = std.sync.Channel.new(1u64)
+    match capnp_init_ch.try_send(CapnpRunItem {
+        stop: stop.share(),
+        store: move capnp_store_opt,
+    }) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => drop_capnp_run_item(move item),
+    }
+
+    let want_capnp = inp.capnp is .Some(_)
+    let capnp_port: u16 = match inp.capnp {
+        .Some(p) => p.to_u16(),
+        .None => 0u16,
+    }
+
+    let http_res = scope {
+        let cancel_task = fork {
+            if cancel_ch.try_recv() is .Ok(watch) {
+                let CancelWatchItem { stop: c_stop, call_cancel: cc, done: c_done } = move watch
+                while !c_stop.is_cancelled() && !c_done.is_cancelled() {
+                    if cc.is_cancelled() {
+                        c_stop.cancel()
+                        break
+                    }
+                    let _ = cc.wait_timeout(20_000_000u64)
+                }
+                c_stop.release()
+                cc.release()
+                c_done.release()
+            }
+        }
+        let ready_task = fork {
+            let url_opt: Option<str> = try { .Some(http_ready.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
+            if url_opt is .Some(url) {
+                write_stderr_raw("${url}/api\n")
+                if want_capnp {
+                    let addr_opt: Option<str> = try { .Some(capnp_ready.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
+                    if addr_opt is .Some(addr) {
+                        write_stderr_raw("capnp://${addr}\n")
+                    }
+                }
+            }
+        }
+        let capnp_task = fork {
+            if capnp_init_ch.try_recv() is .Ok(run_item) {
+                let CapnpRunItem { stop: c_stop, store: c_store } = move run_item
+                if want_capnp {
+                    provide { AirconBackend(state, forwarded), AirconCapnpAuth(state) } {
+                        let _ = acidcat.core.serve_capnp_until_cancelled(
+                            acidcat.core.CapnpListen.Tcp { host: "127.0.0.1", port: capnp_port },
+                            app,
+                            acidcat.core.CapnpServerOptions {
+                                target: "api",
+                                mode: acidcat.core.CapnpMode.Gate,
+                                attachments_enabled: true,
+                            },
+                            move c_store,
+                            c_stop,
+                            capnp_ready,
+                        )
+                    }
+                } else {
+                    if move c_store is .Some(st) { st.release() }
+                }
+                c_stop.release()
+            }
+        }
+
+        let res = provide { AirconBackend(state, forwarded), AirconRequestContext(state) } {
+            acidcat.core.serve_http_until_cancelled(listen, move routes, stop, http_ready)
+        }
+        stop.cancel()
+        done.cancel()
+        http_ready.close()
+        capnp_ready.close()
+        std.tasks.Task.join_ok<()>(move capnp_task)
+        std.tasks.Task.join_ok<()>(move ready_task)
+        std.tasks.Task.join_ok<()>(move cancel_task)
+        res
+    }
+
+    std.sync.Channel.close_drain<CancelWatchItem>(move cancel_ch) { move item =>
+        drop_cancel_watch_item(move item)
+    }
+    std.sync.Channel.close_drain<CapnpRunItem>(move capnp_init_ch) { move item =>
+        drop_capnp_run_item(move item)
+    }
+    http_ready.release()
+    capnp_ready.release()
+    stop.release()
+    done.release()
+
+    match http_res {
+        .Ok(_) => acidcat.core.HandlerOutcome.value(acidcat.core.json_null()),
+        .Err(msg) => {
+            if requested_port > 0u16 && (msg.contains("AddrInUse") || msg.contains("in use")) {
+                let p_str = acidcat.core.u64_to_str(requested_port.to_u64())
+                return acidcat.core.HandlerOutcome.call_failure(acidcat.core.CallFailure.new(
+                    acidcat.core.CallFailureKind.Unavailable,
+                    "The port ${p_str} is in use.",
+                ))
+            }
+            acidcat.core.HandlerOutcome.call_failure(acidcat.core.CallFailure.new(
+                acidcat.core.CallFailureKind.Unavailable,
+                msg,
+            ))
+        },
+    }
+    }
+}
+
+priv fn run_aircon_mcp(
+    state: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    forwarded: Option<std.sync.Shared<std.sync.Mutex<acidcat.core.HttpProviderInner>>>,
+    inp: aircon.core.acidcatgen.AirconMcpServeInput,
+    cancel: acidcat.core.CallCancel,
+) -> acidcat.core.HandlerOutcome needs { acidcat.core.HttpClientHooks, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    let app = match aircon_app() {
+        .Ok(a) => a,
+        .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+    }
+    let skill = match load_aircon_skill() {
+        .Ok(s) => s,
+        .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+    }
+    let store = acidcat.core.AttachmentStore.new_memory()
+    let stop = cancel.caller_token()
+    let res = provide { AirconBackend(state, forwarded) } {
+        acidcat.core.run_mcp_stdio_until_cancelled(
+            app,
+            acidcat.core.McpStdioOptions {
+                name: "aircon",
+                version: "0.1.0",
+                text_only: inp.text_only ?? false,
+            },
+            [skill],
+            .Some(move store),
+            stop,
+        )
+    }
+    stop.release()
+    match res {
+        .Ok(_) => acidcat.core.HandlerOutcome.value(acidcat.core.json_null()),
+        .Err(msg) => acidcat.core.HandlerOutcome.defect(msg),
+    }
+}
+
+pub layer AirconBackend(
+    state: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    forwarded: Option<std.sync.Shared<std.sync.Mutex<acidcat.core.HttpProviderInner>>>,
+): acidcat.core.AppBackend needs { acidcat.core.HttpClientHooks, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    fn invoke(
+        backend_id: u64,
+        _target: str,
+        id: str,
+        input: std.json.Value,
+        attachments: acidcat.core.SessionAttachments,
+        cancel: acidcat.core.CallCancel,
+    ) -> acidcat.core.HandlerOutcome {
+        if id == aircon.core.acidcatgen.CAP_AIRCON_STATUS_GET {
+            if !unit_is_online(state) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_status_get_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return acidcat.core.HandlerOutcome.value(
+                aircon.core.acidcatgen.aircon_status_get_encode_output(unit_status(state)),
+            )
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_POWER_SET {
+            let inp = match aircon.core.acidcatgen.aircon_power_set_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            if unit_check_power_rate_limit(state, backend_id) is .Some(cf) {
+                return acidcat.core.HandlerOutcome.call_failure(cf)
+            }
+            let cur = unit_status(state)
+            let next = aircon.core.acidcatgen.Status { power: inp.on, ..cur }
+            if !unit_apply_status(state, next) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_power_set_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_MODE_SET {
+            let inp = match aircon.core.acidcatgen.aircon_mode_set_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            let cur = unit_status(state)
+            if !cur.power {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_mode_set_encode_failure(
+                        aircon.core.acidcatgen.FailureOfflineOrPoweredOff.PoweredOff,
+                    ),
+                )
+            }
+            let next = aircon.core.acidcatgen.Status { mode: inp.mode, ..cur }
+            if !unit_apply_status(state, next) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_mode_set_encode_failure(
+                        aircon.core.acidcatgen.FailureOfflineOrPoweredOff.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_TEMPERATURE_CHECK {
+            let inp = match aircon.core.acidcatgen.aircon_temperature_check_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            let passed = inp.celsius >= 16.0 && inp.celsius <= 31.0
+            let encoded = aircon.core.acidcatgen.aircon_temperature_check_encode_output(
+                aircon.core.acidcatgen.AirconTemperatureCheckOutput {
+                    celsius: inp.celsius,
+                    passed,
+                },
+            )
+            if !passed {
+                return acidcat.core.HandlerOutcome.negative_value(move encoded)
+            }
+            return acidcat.core.HandlerOutcome.value(move encoded)
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_TEMPERATURE_SET {
+            let inp = match aircon.core.acidcatgen.aircon_temperature_set_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            let cur = unit_status(state)
+            let next = aircon.core.acidcatgen.Status { target_celsius: inp.celsius, ..cur }
+            if !unit_apply_status(state, next) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_temperature_set_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_FAN_SET {
+            let inp = match aircon.core.acidcatgen.aircon_fan_set_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            let cur = unit_status(state)
+            let next = aircon.core.acidcatgen.Status { fan: inp.speed, ..cur }
+            if !unit_apply_status(state, next) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_fan_set_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_SCHEDULE_SET {
+            let inp = match aircon.core.acidcatgen.aircon_schedule_set_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            if !unit_is_online(state) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_schedule_set_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            let hours = inp.hours ?? [7i64]
+            let sched = aircon.core.acidcatgen.Schedule { days: inp.days, hours }
+            std.sync.Shared.with_mutex<UnitInner, ()>(state) { mut inner =>
+                inner.schedule = sched.clone()
+            }
+            return acidcat.core.HandlerOutcome.value(
+                aircon.core.acidcatgen.aircon_schedule_set_encode_output(sched),
+            )
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_STATUS_EXPORT {
+            let inp = match aircon.core.acidcatgen.aircon_status_export_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            if forwarded is .Some(prov) {
+                let client = std.sync.Shared.with_mutex<acidcat.core.HttpProviderInner, acidcat.core.HttpClient>(prov) { mut inner =>
+                    inner.client.clone()
+                }
+                let tok = cancel.caller_token()
+                if ensure_forwarded_ready(state, client, tok) is .Some(cf) {
+                    tok.release()
+                    return acidcat.core.HandlerOutcome.call_failure(cf)
+                }
+                let out = client.invoke(tok, aircon.core.acidcatgen.CAP_AIRCON_STATUS_GET, acidcat.core.json_object([]))
+                tok.release()
+                return match out {
+                    .Value { value, .. } => write_status_file(state, inp.path, value),
+                    .Failure { .. } => acidcat.core.HandlerOutcome.failure(
+                        aircon.core.acidcatgen.aircon_status_export_encode_failure(
+                            aircon.core.acidcatgen.FailureOfflineOrWriteFailed.Offline {
+                                value: aircon.core.acidcatgen.Offline { since: .None },
+                            },
+                        ),
+                    ),
+                    .CallFailure { failure } => acidcat.core.HandlerOutcome.call_failure(failure),
+                }
+            }
+            if !unit_is_online(state) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_status_export_encode_failure(
+                        aircon.core.acidcatgen.FailureOfflineOrWriteFailed.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return write_status_file(state, inp.path, aircon.core.acidcatgen.Status.to_json(unit_status(state)))
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_STATUS_REPORT {
+            if !unit_is_online(state) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_status_report_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return acidcat.core.HandlerOutcome.value(
+                aircon.core.acidcatgen.aircon_status_report_encode_output(
+                    aircon.core.acidcatgen.AirconStatusReportOutput {
+                        value: report_text(unit_status(state)),
+                    },
+                ),
+            )
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_STATUS_RESTORE {
+            let inp = match aircon.core.acidcatgen.aircon_status_restore_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            let cur = unit_status(state)
+            let next = aircon.core.acidcatgen.Status { room_celsius: cur.room_celsius, ..inp.status }
+            if !unit_apply_status(state, next) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_status_restore_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            return acidcat.core.HandlerOutcome.value(acidcat.core.json_null())
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_READINGS_LIST {
+            let inp = match aircon.core.acidcatgen.aircon_readings_list_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            let all = make_readings()
+            let filters = inp.r#where ?? []
+            let filtered: Vec<aircon.core.acidcatgen.Reading> = Vec.with_capacity(all.len())
+            for r in all {
+                let keep = for f in filters {
+                    if !keeps_reading(f, r) {
+                        break false
+                    }
+                } else {
+                    true
+                }
+                if keep {
+                    filtered.push(r.clone())
+                }
+            }
+            let first: u64 = match inp.cursor {
+                .Some(c) => try {
+                    std.num.parse_u64(c)?
+                } catch {
+                    std.Malformed { .. } | std.Overflow { .. } => filtered.len(),
+                },
+                .None => 0u64,
+            }
+            let limit: u64 = match inp.limit {
+                .Some(l) => if l > 0i64 { l.to_u64() } else { 10u64 },
+                .None => 10u64,
+            }
+            let start = if first > filtered.len() { filtered.len() } else { first }
+            let end = if start + limit > filtered.len() { filtered.len() } else { start + limit }
+            let items: Vec<aircon.core.acidcatgen.Reading> = Vec.with_capacity(end - start)
+            for idx in start..end {
+                if filtered.get_view(idx) is .Some(rv) {
+                    items.push(rv.to_owned())
+                }
+            }
+            let next_cursor: Option<str> = if start + limit < filtered.len() {
+                .Some(acidcat.core.u64_to_str(start + limit))
+            } else {
+                .None
+            }
+            return acidcat.core.HandlerOutcome.value(
+                aircon.core.acidcatgen.aircon_readings_list_encode_output(
+                    aircon.core.acidcatgen.AirconReadingsListOutput {
+                        items,
+                        next_cursor,
+                    },
+                ),
+            )
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_DIAGNOSTICS_ATTACH {
+            let inp = match aircon.core.acidcatgen.aircon_diagnostics_attach_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            if !unit_is_online(state) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_diagnostics_attach_encode_failure(
+                        aircon.core.acidcatgen.FailureAttachmentUnavailableOrOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            match attachments.get(inp.file) {
+                .Some(att) => {
+                    return acidcat.core.HandlerOutcome.value(
+                        aircon.core.acidcatgen.aircon_diagnostics_attach_encode_output(
+                            aircon.core.acidcatgen.AirconDiagnosticsAttachOutput {
+                                name: att.meta.name,
+                                media_type: att.meta.media_type,
+                                size: att.data.len().to_i64(),
+                                sha256: att.meta.sha256,
+                            },
+                        ),
+                    )
+                },
+                .None => {
+                    return acidcat.core.HandlerOutcome.failure(
+                        aircon.core.acidcatgen.aircon_diagnostics_attach_encode_failure(
+                            aircon.core.acidcatgen.FailureAttachmentUnavailableOrOffline.AttachmentUnavailable,
+                        ),
+                    )
+                },
+            }
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_DIAGNOSTICS_CAPTURE {
+            if !unit_is_online(state) {
+                return acidcat.core.HandlerOutcome.failure(
+                    aircon.core.acidcatgen.aircon_diagnostics_capture_encode_failure(
+                        aircon.core.acidcatgen.FailureOffline.Offline {
+                            value: aircon.core.acidcatgen.Offline { since: .None },
+                        },
+                    ),
+                )
+            }
+            let raw = std.bytes.of_str(report_text(unit_status(state)))
+            match attachments.put_retained(acidcat.core.AttachmentPutInput {
+                name: "diagnostics.txt",
+                media_type: "text/plain",
+                data: raw,
+                expected_sha256: .None,
+            }) {
+                .Ok(meta) => {
+                    return acidcat.core.HandlerOutcome.value(
+                        aircon.core.acidcatgen.aircon_diagnostics_capture_encode_output(
+                            aircon.core.acidcatgen.AirconDiagnosticsCaptureOutput {
+                                file: meta.handle,
+                            },
+                        ),
+                    )
+                },
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e.message),
+            }
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_FIRMWARE_UPDATE {
+            let fw = std.sync.Shared.with_mutex<UnitInner, str>(state) { mut inner => inner.firmware.clone() }
+            return acidcat.core.HandlerOutcome.failure(
+                aircon.core.acidcatgen.aircon_firmware_update_encode_failure(
+                    aircon.core.acidcatgen.FailureOfflineOrUpToDate.UpToDate { version: fw },
+                ),
+            )
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_SERVER_RUN {
+            let inp = match aircon.core.acidcatgen.aircon_server_run_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            return run_aircon_server(state, forwarded, inp, cancel)
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_MCP_SERVE {
+            let inp = match aircon.core.acidcatgen.aircon_mcp_serve_decode_input(input) {
+                .Ok(v) => v,
+                .Err(e) => return acidcat.core.HandlerOutcome.defect(e),
+            }
+            return run_aircon_mcp(state, forwarded, inp, cancel)
+        }
+        acidcat.core.HandlerOutcome.call_failure(acidcat.core.CallFailure.new(
+            acidcat.core.CallFailureKind.UnknownCapability,
+            "There is no capability ${id}.",
+        ))
+    }
+
+    fn start_subscription(
+        _backend_id: u64,
+        ctx: acidcat.core.SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: acidcat.core.OccurrenceEmitter,
+        cancel: acidcat.core.CallCancel,
+    ) -> acidcat.core.SubscribeStart {
+        if forwarded is .Some(prov) {
+            let client = std.sync.Shared.with_mutex<acidcat.core.HttpProviderInner, acidcat.core.HttpClient>(prov) { mut inner =>
+                inner.client.clone()
+            }
+            let tok = cancel.caller_token()
+            if ensure_forwarded_ready(state, client, tok) is .Some(cf) {
+                tok.release()
+                return acidcat.core.SubscribeStart.Refused { failure: cf }
+            }
+            tok.release()
+            return provide { acidcat.core.HttpProviderBackend(prov) } {
+                acidcat.core.AppBackend.start_subscription(0u64, ctx, id, input, emitter, cancel)
+            }
+        }
+        if id == aircon.core.acidcatgen.EVENT_AIRCON_STATUS_CHANGED {
+            let w = acidcat.core.Wake.new()
+            let _ = unit_add_sub(state, move w)
+            return acidcat.core.SubscribeStart.NeedsRunner
+        }
+        acidcat.core.SubscribeStart.Refused {
+            failure: acidcat.core.CallFailure.new(
+                acidcat.core.CallFailureKind.UnknownCapability,
+                "There is no event ${id}.",
+            ),
+        }
+    }
+
+    fn run_subscription(
+        _backend_id: u64,
+        ctx: acidcat.core.SubContext,
+        id: str,
+        input: std.json.Value,
+        emitter: acidcat.core.OccurrenceEmitter,
+        cancel: acidcat.core.CallCancel,
+    ) {
+        if forwarded is .Some(prov) {
+            provide { acidcat.core.HttpProviderBackend(prov) } {
+                acidcat.core.AppBackend.run_subscription(0u64, ctx, id, input, emitter, cancel)
+            }
+            return
+        }
+        if id != aircon.core.acidcatgen.EVENT_AIRCON_STATUS_CHANGED {
+            emitter.end_complete()
+            return
+        }
+        let .Some(claimed) = unit_claim_sub(state) else {
+            emitter.end_complete()
+            return
+        }
+        let (sub_id, wake) = move claimed
+        loop {
+            if cancel.is_cancelled() || emitter.is_cancelled() {
+                break
+            }
+            let next_w = acidcat.core.Wake.new()
+            let next_share = next_w.share()
+            let (items, skipped) = unit_pop_or_arm_sub(state, sub_id, move next_w)
+            if items.len() > 0u64 {
+                wake.release()
+                wake = next_share
+                let first_occ = true
+                for st in items {
+                    let trunc = first_occ && skipped
+                    first_occ = false
+                    let em = acidcat.core.Emitted {
+                        data: aircon.core.acidcatgen.aircon_status_changed_encode_payload(st),
+                        truncated: trunc,
+                    }
+                    if acidcat.core.build_occurrence(id, em, ctx.payload_validator) is .Ok(occ) {
+                        emitter.push(occ)
+                    }
+                }
+            } else {
+                wake.release()
+                wake = next_share
+                let _ = wake.wait_timeout(20_000_000u64)
+            }
+        }
+        wake.release()
+        unit_remove_sub(state, sub_id)
+        emitter.end_complete()
+    }
+
+    fn availability(_backend_id: u64, id: str) -> Option<acidcat.core.AvailabilitySubscription> {
+        if forwarded is .Some(_) && !is_local_only_cap(id) {
+            return .None
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_FIRMWARE_UPDATE {
+            let sub = std.sync.Shared.with_mutex<UnitInner, acidcat.core.AvailabilitySubscription>(state) { mut inner =>
+                inner.online_watch.subscribe()
+            }
+            return .Some(sub)
+        }
+        .None
+    }
+
+    fn state(_backend_id: u64, id: str) -> Option<acidcat.core.StateSubscription> {
+        if forwarded is .Some(_) {
+            return .None
+        }
+        if id == aircon.core.acidcatgen.CAP_AIRCON_STATUS_GET {
+            let sub = std.sync.Shared.with_mutex<UnitInner, acidcat.core.StateSubscription>(state) { mut inner =>
+                inner.status_watch.subscribe()
+            }
+            return .Some(sub)
+        }
+        .None
+    }
+
+    fn resolve_scope(backend_id: u64, scope: str) -> Option<acidcat.core.CallFailure> {
+        if scope == aircon.core.acidcatgen.SCOPE_ADMIN {
+            return unit_require_admin(state, backend_id, "")
+        }
+        .None
+    }
+
+    fn run_guards(backend_id: u64, id: str) -> Option<acidcat.core.CallFailure> {
+        if id == aircon.core.acidcatgen.CAP_AIRCON_POWER_SET {
+            return unit_require_admin(state, backend_id, " to change power")
+        }
+        .None
+    }
+
+    fn on_defect(_backend_id: u64, _id: str, _message: str) {}
+
+    fn is_forwarded(_backend_id: u64, id: str) -> bool {
+        forwarded is .Some(_) && !is_local_only_cap(id)
+    }
+
+    fn forwarded_capabilities(
+        _backend_id: u64,
+        cancel: acidcat.core.CancelToken,
+    ) -> Result<Vec<acidcat.core.CapabilityAvailability>, acidcat.core.CallFailure> {
+        let .Some(prov) = forwarded else { return .Ok([]) }
+        let client = std.sync.Shared.with_mutex<acidcat.core.HttpProviderInner, acidcat.core.HttpClient>(prov) { mut inner =>
+            inner.client.clone()
+        }
+        match client.capabilities(cancel) {
+            .Ok(list) => {
+                std.sync.Shared.with_mutex<UnitInner, ()>(state) { mut inner =>
+                    inner.forwarded_checked = true
+                }
+                .Ok(list)
+            },
+            .Err(cf) => .Err(cf),
+        }
+    }
+
+    fn forwarded_invoke(
+        _backend_id: u64,
+        cancel: acidcat.core.CancelToken,
+        id: str,
+        input: std.json.Value,
+    ) -> acidcat.core.Outcome {
+        let .Some(prov) = forwarded else {
+            return acidcat.core.Outcome.call_failure(acidcat.core.CallFailure.new(
+                acidcat.core.CallFailureKind.Internal,
+                "Not forwarded.",
+            ))
+        }
+        let client = std.sync.Shared.with_mutex<acidcat.core.HttpProviderInner, acidcat.core.HttpClient>(prov) { mut inner =>
+            inner.client.clone()
+        }
+        if ensure_forwarded_ready(state, client, cancel) is .Some(cf) {
+            return acidcat.core.Outcome.call_failure(cf)
+        }
+        client.invoke(cancel, id, input)
+    }
+
+    fn forwarded_attachment_store(_backend_id: u64, _id: str) -> Option<acidcat.core.AttachmentStore> {
+        .None
+    }
+
+    fn forwarded_attachment_put(
+        _backend_id: u64,
+        _id: str,
+        input: acidcat.core.AttachmentPutInput,
+    ) -> Option<Result<acidcat.core.AttachmentMeta, acidcat.core.AttachmentError>> {
+        let .Some(prov) = forwarded else { return .None }
+        let client = std.sync.Shared.with_mutex<acidcat.core.HttpProviderInner, acidcat.core.HttpClient>(prov) { mut inner =>
+            inner.client.clone()
+        }
+        let cancel = acidcat.core.CancelToken.new()
+        if ensure_forwarded_ready(state, client, cancel) is .Some(cf) {
+            cancel.release()
+            return .Some(.Err(acidcat.core.AttachmentError.new(
+                acidcat.core.AttachmentErrorKind.Store,
+                cf.message,
+            )))
+        }
+        let res = client.upload_attachment(cancel, input)
+        cancel.release()
+        .Some(res)
+    }
+}

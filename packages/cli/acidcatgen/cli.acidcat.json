@@ -31,6 +31,15 @@
               ],
               "capability": "catalog.format.write"
             },
+            "generate blood": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.code.generate",
+              "input": {
+                "core": "blood"
+              }
+            },
             "generate capnp": {
               "arguments": [
                 "catalog"
@@ -378,8 +387,14 @@
               "effect",
               "ts",
               "rust",
-              "go"
+              "go",
+              "blood"
             ],
+            "type": "string"
+          },
+          "namespace": {
+            "description": "Blood namespace for generated declarations (defaults to acidcatgen).",
+            "minLength": 1,
             "type": "string"
           },
           "out": {

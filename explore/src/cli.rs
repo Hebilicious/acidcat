@@ -10,7 +10,8 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use crate::workers::{
-    JsonLineWorker, core_go_fixture_binary, spawn_effect_cli_worker, spawn_node_worker,
+    JsonLineWorker, core_blood_fixture_binary, core_go_fixture_binary, spawn_effect_cli_worker,
+    spawn_node_worker,
 };
 use crate::{fixture::Fixture, fixture_app};
 
@@ -1298,6 +1299,38 @@ impl GoCliRunner {
             .stdin(std::process::Stdio::null())
             .output()
             .expect("run core-go fixture cli");
+        CliResult {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+}
+
+pub struct BloodCliRunner {
+    bin: std::path::PathBuf,
+}
+
+impl Default for BloodCliRunner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BloodCliRunner {
+    pub fn new() -> Self {
+        BloodCliRunner {
+            bin: core_blood_fixture_binary(),
+        }
+    }
+
+    pub fn run(&self, args: &[String]) -> CliResult {
+        let output = Command::new(&self.bin)
+            .arg("cli")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run core-blood fixture cli");
         CliResult {
             code: output.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

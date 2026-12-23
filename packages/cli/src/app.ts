@@ -6,6 +6,7 @@ import { check, isCatalog, targetCatalog } from "@acid-cat/toolkit/catalog";
 import { parseJson } from "@acid-cat/toolkit/conform-primitives";
 import {
   generate,
+  generateBlood,
   generateCapnp,
   generateGo,
   generateProto,
@@ -139,13 +140,15 @@ const catalogFormatWrite = Capability.make({
 
 const catalogCodeGenerate = Capability.make({
   ...catalog.catalogCodeGenerate,
-  run: Effect.fn(function* ({ catalog: file, core, out, target, check: checkOnly = false }) {
+  run: Effect.fn(function* ({ catalog: file, core, out, target, namespace, check: checkOnly = false }) {
     const document = yield* readValidCatalog(file);
     const targets = target !== undefined && target.length > 0 ? { targets: target } : undefined;
     const source = yield* tryGenerate(file, () =>
       core === "go"
         ? generateGo(document, { ...targets, packageName: goPackageFromOut(out) })
-        : generate(document, core, targets),
+        : core === "blood"
+          ? generateBlood(document, { ...targets, namespace })
+          : generate(document, core, targets),
     );
     yield* syncOutputs([[out, source]], checkOnly, out, `stale; run acid-cat generate ${core} without --check`);
     return null;

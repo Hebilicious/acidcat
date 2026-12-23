@@ -143,8 +143,8 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-ci
         with:
-          tools: "rust go"
-          cache-key: rust-go
+          tools: "rust go blood"
+          cache-key: rust-go-blood
           capnp: "true"
           rust-workspaces: |
             packages/core-rust

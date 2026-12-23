@@ -49,6 +49,16 @@ tasks:
       runInCI: false
       cache: false
 
+  generate-blood:
+    description: "Write the Blood core declarations from the catalog."
+    command: "acid-cat"
+    args: ["generate", "blood", "acidcatgen/aircon.acidcat.json", "--namespace", "aircon.core.acidcatgen", "--out", "core-blood/acidcatgen/catalog.blood"]
+    deps: ["acid-cat:render-catalogs"]
+    inputs: []
+    options:
+      runInCI: false
+      cache: false
+
   generate-capnp:
     description: "Write the Cap'n Proto schema, lockfile and bindings from the catalog."
     command: "acid-cat"
@@ -62,7 +72,7 @@ tasks:
   generate:
     description: "Write the declarations and types of each core and Cap'n Proto from the catalog."
     command: "noop"
-    deps: ["generate-effect", "generate-ts", "generate-rust", "generate-go", "generate-capnp"]
+    deps: ["generate-effect", "generate-ts", "generate-rust", "generate-go", "generate-blood", "generate-capnp"]
     inputs: []
     options:
       runInCI: false
@@ -124,6 +134,20 @@ tasks:
       - "/packages/spec-ts/src/**/*.ts"
       - "/pnpm-lock.yaml"
 
+  check-generated-blood:
+    description: "Check that the Blood core declarations match the catalog."
+    command: "acid-cat"
+    args: ["generate", "blood", "acidcatgen/aircon.acidcat.json", "--namespace", "aircon.core.acidcatgen", "--out", "core-blood/acidcatgen/catalog.blood", "--check"]
+    inputs:
+      - "acidcatgen/aircon.acidcat.json"
+      - "core-blood/acidcatgen/catalog.blood"
+      - "/packages/cli/acidcatgen/**/*.ts"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/toolkit/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/pnpm-lock.yaml"
+
   check-generated-capnp:
     description: "Check that the Cap'n Proto schema, lockfile and bindings match the catalog."
     command: "acid-cat"
@@ -143,7 +167,7 @@ tasks:
   check-generated:
     description: "Check that the declarations of each core and Cap'n Proto match the catalog."
     command: "noop"
-    deps: ["check-generated-effect", "check-generated-ts", "check-generated-rust", "check-generated-go", "check-generated-capnp"]
+    deps: ["check-generated-effect", "check-generated-ts", "check-generated-rust", "check-generated-go", "check-generated-blood", "check-generated-capnp"]
     inputs: []
 
   schema:
@@ -200,6 +224,28 @@ tasks:
       - "core-go/.out/aircon"
     toolchains: ["system"]
 
+  test-blood:
+    deps: ["acid-cat:blood-fetch"]
+    description: "Build the program of the air conditioner on the Blood core, and run its unit tests."
+    script: "mkdir -p examples/aircon/core-blood/.out && blood --db .blood build aircon.core.main -o examples/aircon/core-blood/.out/aircon && blood --db .blood test aircon.core"
+    inputs:
+      - "core-blood/**/*.blood"
+      - "core-blood/package.blood"
+      - "/packages/catalog/blood/src/**/*.blood"
+      - "/packages/catalog/blood/package.blood"
+      - "/packages/core-blood/src/**/*.blood"
+      - "/packages/core-blood/package.blood"
+      - "/package.lock"
+      - "/workspace.blood"
+      - "acidcatgen/aircon.acidcat.json"
+      - "acidcatgen/aircon.bindings.json"
+      - "mcp-skills/**/*"
+    outputs:
+      - "core-blood/.out/aircon"
+    toolchains: ["system"]
+    options:
+      runFromWorkspaceRoot: true
+
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
     command: "node"
@@ -208,7 +254,7 @@ tasks:
     outputs: [".out/programs/**/*"]
 
   test:
-    deps: ["acid-cat:blood-fetch", "test-programs", "test-rust", "test-go"]
+    deps: ["acid-cat:blood-fetch", "test-programs", "test-rust", "test-go", "test-blood"]
     description: "Write the catalog in each language, run the application on each core and its command line, and call each API."
     script: "node --test --test-timeout=60000 'test/!(webmcp-page).test.ts'"
     env:
@@ -227,6 +273,8 @@ tasks:
       - "core-go/**/*.go"
       - "core-go/go.mod"
       - "core-go/go.sum"
+      - "core-blood/**/*.blood"
+      - "core-blood/package.blood"
       - "apis/**/*"
       - "test/**/*.ts"
       - "!test/webmcp-page.test.ts"
