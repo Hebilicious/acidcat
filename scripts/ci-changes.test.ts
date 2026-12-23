@@ -105,6 +105,17 @@ test("package manifests, core READMEs and test-support match all moon inputs", (
     site: true,
     site_browsers: true,
   });
+  assert.deepEqual(decide(["packages/core-blood/package.blood"]), {
+    ...allFalse,
+    blood: true,
+    site: true,
+    site_browsers: true,
+  });
+  assert.deepEqual(decide(["packages/core-blood/src/facts_generated.blood"]), {
+    ...allFalse,
+    blood: true,
+    model: true,
+  });
   assert.deepEqual(decide(["test-support/server-card-names.json"]), {
     ...allFalse,
     npm: true,

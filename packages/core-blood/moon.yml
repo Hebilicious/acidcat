@@ -9,7 +9,7 @@ tasks:
   test:
     deps: ["acid-cat:blood-fetch"]
     description: "Run Blood unit and model-case tests and verify the Blood conformance fixture against acid-cat conform and core-suite."
-    script: "blood --db .blood test acidcat.core && node --test packages/core-blood/test/conform.test.ts"
+    script: "blood --db packages/core-blood/.blood test acidcat.core -k acidcat.core. && node --test packages/core-blood/test/conform.test.ts"
     inputs:
       - "src/**/*.blood"
       - "fixture/src/**/*.blood"
