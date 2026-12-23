@@ -5,7 +5,7 @@ import { data as published } from "../../components/packages.data.ts";
 const Package = z
   .object({
     name: z.string(),
-    registry: z.enum(["npm", "crates.io", "PyPI", "Go", "Pkl"]),
+    registry: z.enum(["npm", "crates.io", "PyPI", "Go", "Pkl", "Blood"]),
     version: z.string().describe("The released version in the repository."),
     description: z.string(),
     install: z.string().describe("The command that installs the package."),

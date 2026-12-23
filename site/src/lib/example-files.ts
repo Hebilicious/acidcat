@@ -16,6 +16,7 @@ const kindsByExtension: Readonly<Record<string, FileKind>> = {
   ".ts": { icon: "ts", lang: "typescript" },
   ".rs": { icon: "rs", lang: "rust" },
   ".go": { icon: "go", lang: "go" },
+  ".blood": { icon: "bl", lang: "rust" },
   ".py": { icon: "py", lang: "python" },
   ".pkl": { icon: "pkl", lang: "pkl" },
   ".json": { icon: "json", lang: "json" },

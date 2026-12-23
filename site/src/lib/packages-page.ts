@@ -22,6 +22,12 @@ const latestVersion = (registry: string, body: unknown): string | undefined => {
     const versions = body.map((entry) => asText(field(entry, "ref"))?.split("@").pop()).filter((entry): entry is string => entry !== undefined);
     return versions.reduce<string | undefined>((best, entry) => (best === undefined || newer(entry, best) ? entry : best), undefined);
   }
+  if (registry === "Blood" && Array.isArray(body)) {
+    const versions = body
+      .map((entry) => asText(field(entry, "ref"))?.split("/v").pop())
+      .filter((entry): entry is string => entry !== undefined);
+    return versions.reduce<string | undefined>((best, entry) => (best === undefined || newer(entry, best) ? entry : best), undefined);
+  }
   return undefined;
 };
 

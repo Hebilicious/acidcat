@@ -26,6 +26,7 @@ function glassMaterial() {
 }
 
 const strokes: Record<string, string> = {
+  B: "M2 39V2H12Q21 2 21 11Q21 20 12 20H2 M12 20Q21 20 21 30Q21 39 12 39H2",
   T: "M1 2H21 M11 2V39",
   S: "M20 5Q17 1 11 1Q1 1 1 10Q1 16 11 20Q21 24 21 31Q21 40 11 40Q4 40 1 35",
   P: "M2 39V2H11Q21 2 21 12Q21 22 11 22H2",
@@ -207,8 +208,13 @@ function halo(): BulbLight {
   return { material, uniforms: { strength, ring, time }, strength: 0, ring: 0 };
 }
 
+export function tubeStep(count: number): number {
+  return count > 5 ? 360 / (count - 1) : 86;
+}
+
 export function tubeBank(labels: string[], socketY: number) {
   const template = buildTube();
+  const step = tubeStep(labels.length);
   return labels.map((label, index) => {
     const tube = template.clone();
     const emission = cathode(label);
@@ -217,7 +223,7 @@ export function tubeBank(labels: string[], socketY: number) {
     filament.renderOrder = 1;
     tube.add(filament);
     tube.scale.set(52, 35, 44);
-    tube.position.set((index - (labels.length - 1) / 2) * 86, socketY, 16);
+    tube.position.set((index - (labels.length - 1) / 2) * step, socketY, 16);
     const light = halo();
     const glow = new Mesh(new PlaneGeometry(3.2, 2.9), light.material);
     glow.position.set(0, 1.05, -.4);

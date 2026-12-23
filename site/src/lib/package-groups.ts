@@ -12,7 +12,7 @@ export const packageGroups: readonly PackageGroup[] = [
   { kind: "tool", title: "Tools", text: "Check and format catalogs, and test any implementation from outside." },
   { kind: "catalog", title: "Catalog libraries", text: "Write a catalog in the language of your choice. Every library writes the same canonical JSON." },
   { kind: "core", title: "Cores", text: "Run the capabilities and serve the surfaces. Each core passes acid-cat conform." },
-  { kind: "library", title: "Libraries", text: "Shared pieces of the TypeScript reference implementation." },
+  { kind: "library", title: "Libraries", text: "Shared pieces of the reference implementations." },
 ];
 
 /** The headings of the packages page, for its table of contents: one for each group that has a package. */

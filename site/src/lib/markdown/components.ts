@@ -231,6 +231,16 @@ const components: Readonly<Record<string, Component>> = {
         "Check the rules": "`.validate()`",
         "Render canonical JSON": "`.render()`",
       },
+      blood: {
+        Start: "`Catalog.new(title, description)`",
+        "Declare a target": "`.target(name, …)`",
+        "Share a type": "`c.def_type(name, schema)`",
+        "Declare a capability": "`.capability(id, …)`",
+        "Declare an event": "`.event(id, …)`",
+        "Write the filters of an item schema": "`c.where_schema(item)`",
+        "Check the rules": "`.validate()`",
+        "Render canonical JSON": "`.render()`",
+      },
     };
     const columns = catalogLanguages.map((language) => ({ label: language.label, calls: exampleFor(calls, language, "site/src/lib/markdown/components.ts (CatalogSteps)") }));
     const head = `<tr><th>Step</th>${columns.map((column) => `<th>${column.label}</th>`).join("")}</tr>`;

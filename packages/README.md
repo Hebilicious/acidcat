@@ -13,6 +13,7 @@ These packages work with an implementation in any language.
 | Catalog library for Python | [`catalog/python/`](catalog/python) | PyPI `acid-cat-catalog` | Write a catalog in Python |
 | Catalog library for Go | [`catalog/go/`](catalog/go) | Go `github.com/Hebilicious/acidcat/packages/catalog/go` | Write a catalog in Go |
 | Catalog library for Rust | [`catalog/rust/`](catalog/rust) | crates.io `acid-cat-catalog` | Write a catalog in Rust |
+| Catalog library for Blood | [`catalog/blood/`](catalog/blood) | Blood `acidcat.catalog` (Git tag `packages/catalog/blood/v0.1.0`) | Write a catalog in Blood |
 | Catalog module for Pkl | [`catalog/pkl/`](catalog/pkl) | Pkl `package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog` | Write a catalog in Pkl |
 
 ## Reference implementation in TypeScript
@@ -116,6 +117,7 @@ Each registry has its own release workflow. A tag pushed by hand on `main` also 
 | Pkl | `acid-cat-catalog` | `acid-cat-catalog@0.1.0` | `release-pkl.yml`: a GitHub release with the package files |
 | Go | `github.com/Hebilicious/acidcat/packages/catalog/go` | `packages/catalog/go/v0.1.0` | None. The Go module proxy reads the tag |
 | Go | `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/v0.1.0` | None. The Go module proxy reads the tag |
+| Blood | `acidcat.catalog` | `packages/catalog/blood/v0.1.0` | None. Blood fetches the Git tag and path |
 
 ### npm
 

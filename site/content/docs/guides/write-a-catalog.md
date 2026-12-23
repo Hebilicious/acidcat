@@ -5,7 +5,7 @@ sidebar:
   order: 21
 ---
 
-The canonical `*.acidcat.json` file is AcidCat's emitted intermediate representation (IR) and build-time contract. Always author a catalog in an expressive **source** (Pkl, TypeScript, Go, Rust, Python, or a core's code) so types stay DRY, reusable and statically checked, then emit `acidcatgen/*.acidcat.json`. Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable.
+The canonical `*.acidcat.json` file is AcidCat's emitted intermediate representation (IR) and build-time contract. Always author a catalog in an expressive **source** (Pkl, TypeScript, Go, Rust, Python, Blood, or a core's code) so types stay DRY, reusable and statically checked, then emit `acidcatgen/*.acidcat.json`. Avoid authoring or editing `*.acidcat.json` directly in JSON unless unavoidable.
 
 ## Choose a source
 
@@ -151,6 +151,45 @@ std::fs::write("acidcat.catalog.json", catalog.render().expect("the catalog conf
 ```
 
 `destructive` and `idempotent` are `Option<bool>`. The full example is [`examples/player.rs`](https://github.com/Hebilicious/acidcat/blob/main/packages/catalog/rust/examples/player.rs).
+
+</TabItem>
+<TabItem for="blood">
+
+Use `acidcat.catalog` with only the Blood standard library. This excerpt builds an observatory catalog:
+
+```blood title="observatory.blood"
+namespace app
+
+pub fn build_catalog() -> acidcat.catalog.Catalog {
+    let c = acidcat.catalog.Catalog.new(.Some("Observatory"), .None)
+    c.target("dome", acidcat.catalog.Target { surfaces: ["cli"] })
+    let clouded = c.def_type("Clouded", acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+    ]))
+    c.capability("observatory.dome.open", acidcat.catalog.Capability {
+        description: "Open the dome shutter.",
+        audience: ["dome"],
+        failures: acidcat.catalog.schema_map([("Clouded", clouded)]),
+    })
+    c.event("observatory.dome.moved", acidcat.catalog.Event {
+        description: "The dome shutter moved.",
+        audience: ["dome"],
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("properties", acidcat.catalog.json_object([])),
+        ])),
+        payload: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("properties", acidcat.catalog.json_object([
+                ("open", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("boolean"))])),
+            ])),
+        ])),
+    })
+    c
+}
+```
+
+`destructive` and `idempotent` are `Option<bool>`. The full example is [`examples/observatory.blood`](https://github.com/Hebilicious/acidcat/blob/main/packages/catalog/blood/examples/observatory.blood).
 
 </TabItem>
 <TabItem for="pkl">
