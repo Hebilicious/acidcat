@@ -8,7 +8,7 @@ go = "1.27.2"
 rust = "1.99.0"
 uv = "0.13.1"
 java = "temurin-25.0.5+8"
-blood = "0.0.20"
+blood = "0.0.21"
 
 [tools.rust]
 components = ["rustfmt"]
