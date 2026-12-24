@@ -1,6 +1,6 @@
 # @acid-cat/core-ts
 
-`@acid-cat/core-ts` is an AcidCat core in plain TypeScript. You define capabilities and events once, and the package serves them through the TypeScript, HTTP, Cap'n Proto (opt-in `@acid-cat/core-ts/capnp` and `@acid-cat/core-ts/node-capnp` with optional peer `capnp-es`), MCP, CLI and WebMCP surfaces. It is one implementation of the [AcidCat specification](../../spec/README.md).
+`@acid-cat/core-ts` is an AcidCat core in plain TypeScript. You define capabilities and events once, and the package serves them through the TypeScript, HTTP, Cap'n Proto (opt-in `@acid-cat/core-ts/capnp` and `@acid-cat/core-ts/node-capnp` with optional peers `capnp-es` and `capnp-rpc`), MCP, CLI and WebMCP surfaces. It is one implementation of the [AcidCat specification](../../spec/README.md).
 
 Use it if you want AcidCat without Effect. A capability is an async function, and an event is an async iterable. Validate inputs with any [Standard Schema](https://standardschema.dev) library, such as Zod, Valibot or ArkType. The application writes its own catalog from its code.
 
@@ -752,7 +752,7 @@ Capabilities exchange large binary data out of band with opaque string handles w
 
 ## Cap'n Proto
 
-Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Use `createContext` to check the bearer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `startCall` to request a handle. Set `batchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
+Install the optional peers `capnp-es` and `capnp-rpc`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Use `createContext` to check the bearer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `startCall` to request a handle. Set `batchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
 
 With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
 
@@ -774,7 +774,7 @@ Use the same framing on both peers. Set `packed: true` on both the listener and 
 
 On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `zstd: true` for stateless compression with word prediction on large messages. Use `zstdStream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
 
-To negotiate [stateless binary Cap'n Proto payloads](../../spec/surfaces/http.md#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, pass `capnp: httpCapnpCodec(bindings, { target, limits })` from `@acid-cat/core-ts/capnp` to `httpHandler` and `httpClient`. Both full RPC bindings and `--messages-only` bindings work. Applications that do not import `@acid-cat/core-ts/capnp` keep zero `capnp-es` bundle cost.
+To negotiate [stateless binary Cap'n Proto payloads](../../spec/surfaces/http.md#binary-capn-proto-payloads) (`Content-Type` / `Accept: application/capnp`) over HTTP/1.1 or HTTP/2 on `POST {base}/capabilities/{id}`, pass `capnp: httpCapnpCodec(bindings, { target, limits })` from `@acid-cat/core-ts/capnp` to `httpHandler` and `httpClient`. Both full RPC bindings and `--messages-only` bindings work. Applications that do not import `@acid-cat/core-ts/capnp` keep zero `capnp-es` or `capnp-rpc` bundle cost.
 
 ## Examples and tests
 

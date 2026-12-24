@@ -71,7 +71,7 @@ const RULES = [
   [/^packages\/core-suite\//u, ["blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go"]],
   [/^packages\/toolkit\//u, ["npm", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
   [/^packages\/cli\//u, ["npm", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
-  [/^packages\/(spec-ts|capnp-ts|shared-ts|mcp-handshake)\//u, ALL_TS_DOWNSTREAM],
+  [/^packages\/(spec-ts|shared-ts|mcp-handshake)\//u, ALL_TS_DOWNSTREAM],
   [/^packages\/catalog\/typescript\//u, ALL_TS_DOWNSTREAM],
   [/^test-support\//u, ["npm", "blood", "cli_generate", "core_suite_self", "core_ts", "core_effect", "core_rust", "core_go", "examples"]],
 ];

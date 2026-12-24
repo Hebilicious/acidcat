@@ -58,6 +58,7 @@
     "@effect/platform-node": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
     "capnp-es": "catalog:",
+    "capnp-rpc": "catalog:",
     "effect": "catalog:",
     "everystate": "catalog:",
     "fast-check": "catalog:",
@@ -72,7 +73,6 @@
     }
   },
   "devDependencies": {
-    "@acid-cat/capnp-ts": "workspace:*",
     "@acid-cat/toolkit": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",

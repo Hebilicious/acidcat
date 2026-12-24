@@ -11,7 +11,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import {
   nodeWebSocketCapnpTransport as createRawNodeWsTransport,
   streamCapnpTransport as createRawStreamTransport,
-} from "@acid-cat/capnp-ts/node";
+} from "capnp-rpc/node";
 import {
   CAPNP_TLS_ALPN,
   CAPNP_WS_CLOSE_CODES,

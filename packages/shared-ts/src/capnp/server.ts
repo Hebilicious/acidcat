@@ -53,8 +53,8 @@ import type {
 import type { BoundMethod, BoundService } from "./bindings.ts";
 import { resolveCapnpLimits } from "./framing.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
-import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
-import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
+import { RpcConnection, RpcExceptionError } from "capnp-rpc/rpc";
+import type { RpcCapability, RpcClientRef } from "capnp-rpc/rpc";
 import { AttachmentError } from "../attachments.ts";
 import type { AttachmentMeta, ClientAttachments } from "../attachments.ts";
 
@@ -521,7 +521,6 @@ class SessionController {
             } else if (bound) bound.writeOccurrence(pStruct, occ);
             else writeOccurrence(initChildStruct(pStruct, 0, SIZE.Occurrence), occ);
           },
-          { stream: true },
         );
         const answer = await q.promise;
         answer.release();
@@ -688,7 +687,6 @@ class SessionController {
             const uStruct = initChildStruct(pStruct, 0, SIZE.CapabilityUpdate);
             writeCapabilityUpdate(uStruct, update);
           },
-          { stream: true },
         );
         const answer = await q.promise;
         answer.release();

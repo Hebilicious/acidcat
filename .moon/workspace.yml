@@ -1,7 +1,6 @@
 projects:
   acid-cat: "."
   spec-ts: "packages/spec-ts"
-  capnp-ts: "packages/capnp-ts"
   shared-ts: "packages/shared-ts"
   mcp-handshake: "packages/mcp-handshake"
   toolkit: "packages/toolkit"

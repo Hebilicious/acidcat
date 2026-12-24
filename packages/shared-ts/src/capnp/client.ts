@@ -50,8 +50,8 @@ import type {
 import { bindService } from "./bindings.ts";
 import type { BindingOptions, BoundMethod, BoundService } from "./bindings.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
-import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
-import type { RpcCapability, RpcClientRef, RpcQuestionHandle } from "@acid-cat/capnp-ts/rpc";
+import { RpcConnection, RpcExceptionError } from "capnp-rpc/rpc";
+import type { RpcCapability, RpcClientRef, RpcQuestionHandle } from "capnp-rpc/rpc";
 
 export interface CapnpClientOptions extends BindingOptions {
   readonly bearerToken?: string | undefined;
@@ -607,7 +607,6 @@ export class CapnpClient implements AsyncDisposable {
             const p = initStructAtPtr(root, SIZE.OnePtr);
             writeDataBytes(p, 0, slice);
           },
-          { stream: true },
         );
         const wa = await wq.promise;
         wa.release();

@@ -8,7 +8,7 @@ import {
   readRootStruct,
   writeDataBytes,
   writeInterfaceField,
-} from "@acid-cat/capnp-ts/rpc";
+} from "capnp-rpc/rpc";
 import { CALL_FAILURE_KINDS, callFailure, normalizeCallFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
 

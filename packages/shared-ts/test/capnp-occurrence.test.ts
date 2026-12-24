@@ -3,8 +3,8 @@ import { duplexPair } from "node:stream";
 import { test } from "node:test";
 import { Message, utils } from "capnp-es";
 import { Message as RpcMessage } from "capnp-es/capnp/rpc";
-import { RpcConnection } from "@acid-cat/capnp-ts/rpc";
-import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
+import { RpcConnection } from "capnp-rpc/rpc";
+import type { RpcCapability, RpcClientRef } from "capnp-rpc/rpc";
 
 import bindings from "../../../examples/aircon/acidcatgen/aircon.bindings.json" with { type: "json" };
 import cases from "../../../test-support/capnp-timestamps.json" with { type: "json" };

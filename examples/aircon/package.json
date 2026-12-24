@@ -17,6 +17,7 @@
     "@elysiajs/node": "catalog:",
     "@pothos/core": "catalog:",
     "capnp-es": "catalog:",
+    "capnp-rpc": "catalog:",
     "capnweb": "catalog:",
     "effect": "catalog:",
     "elysia": "catalog:",
