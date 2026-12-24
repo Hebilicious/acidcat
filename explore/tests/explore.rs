@@ -1,6 +1,7 @@
 use acid_cat_explore::catalogs::{CatalogDrivers, catalog_spec_gen};
 use acid_cat_explore::cli::{
-    GoCliRunner, RustCliRunner, WorkerCliRunner, assert_cli_agreement, cli_command_gen,
+    BloodCliRunner, GoCliRunner, RustCliRunner, WorkerCliRunner, assert_cli_agreement,
+    cli_command_gen,
 };
 use acid_cat_explore::exploration_config;
 use acid_cat_explore::schedules::{InProcessRustServer, Transport, run_schedule, schedule_gen};
@@ -13,6 +14,7 @@ fn explore_cli() {
     let ts_cli = WorkerCliRunner::core_ts();
     let effect_cli = WorkerCliRunner::core_effect();
     let go_cli = GoCliRunner::new();
+    let blood_cli = BloodCliRunner::new();
 
     let config = exploration_config("explore_cli", "acid_cat_core");
     let report = check(&config, cli_command_gen(), |cmd| {
@@ -21,6 +23,7 @@ fn explore_cli() {
         let ts_res = ts_cli.run(&args);
         let effect_res = effect_cli.run(&args);
         let go_res = go_cli.run(&args);
+        let blood_res = blood_cli.run(&args);
         assert_cli_agreement(
             &cmd,
             "core-rust",
@@ -29,6 +32,7 @@ fn explore_cli() {
                 ("core-ts", &ts_res),
                 ("core-effect", &effect_res),
                 ("core-go", &go_res),
+                ("core-blood", &blood_res),
             ],
         );
     });
@@ -47,6 +51,7 @@ fn explore_schedules() {
     let ts_server = spawn_ts_server();
     let effect_server = spawn_effect_server();
     let go_server = ServerProcess::spawn_go_fixture();
+    let blood_server = ServerProcess::spawn_blood_fixture();
 
     let targets: Vec<(&str, Transport, String)> = vec![
         ("core-rust", Transport::Http, rust_server.http_url.clone()),
@@ -73,6 +78,13 @@ fn explore_schedules() {
         ("core-go", Transport::Http, go_server.http_url.clone()),
         ("core-go", Transport::Mcp, go_server.mcp_url.clone()),
         ("core-go", Transport::Capnp, go_server.capnp_addr.clone()),
+        ("core-blood", Transport::Http, blood_server.http_url.clone()),
+        ("core-blood", Transport::Mcp, blood_server.mcp_url.clone()),
+        (
+            "core-blood",
+            Transport::Capnp,
+            blood_server.capnp_addr.clone(),
+        ),
     ];
 
     let config = exploration_config("explore_schedules", "acid_cat_core");
@@ -94,6 +106,7 @@ fn explore_schedules() {
     drop(ts_server);
     drop(effect_server);
     drop(go_server);
+    drop(blood_server);
 
     println!("{report}");
     report.assert_passed();

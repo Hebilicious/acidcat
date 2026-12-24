@@ -1,0 +1,9 @@
+Package {
+    name: "acidcat.explore.catalog"
+    version: "0.1.0"
+    src: "src"
+    entry: "acidcat.explore.catalog.main"
+    deps: [
+        Dep { name: "acidcat.catalog", source: .Path { path: "../../../packages/catalog/blood" } }
+    ]
+}

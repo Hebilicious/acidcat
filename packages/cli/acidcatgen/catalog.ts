@@ -622,8 +622,8 @@ export const CatalogCheckOutput = app.withJsonSchema(
 export type CatalogCheckOutput = typeof CatalogCheckOutput.Type;
 
 export const CatalogCodeGenerateInput = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "catalog": Schema.String.annotate({ "description": "A catalog file." }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })), "check": Schema.optionalKey(Schema.Boolean.annotate({ "description": "Check the generated file without writing it.", "default": false })), "core": Schema.Literals(["effect", "ts", "rust", "go"]).annotate({ "description": "The core to generate declarations for." }), "out": Schema.String.annotate({ "description": "The output file path." }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })), "target": Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" }))).annotate({ "description": "Keep only the capabilities, events, targets and types of these targets." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
-  {"properties":{"catalog":{"description":"A catalog file.","minLength":1,"type":"string"},"check":{"default":false,"description":"Check the generated file without writing it.","type":"boolean"},"core":{"description":"The core to generate declarations for.","enum":["effect","ts","rust","go"],"type":"string"},"out":{"description":"The output file path.","minLength":1,"type":"string"},"target":{"description":"Keep only the capabilities, events, targets and types of these targets.","items":{"minLength":1,"type":"string"},"type":"array"}},"required":["catalog","core","out"],"type":"object"},
+  Schema.StructWithRest(Schema.Struct({ "catalog": Schema.String.annotate({ "description": "A catalog file." }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })), "check": Schema.optionalKey(Schema.Boolean.annotate({ "description": "Check the generated file without writing it.", "default": false })), "core": Schema.Literals(["effect", "ts", "rust", "go", "blood"]).annotate({ "description": "The core to generate declarations for." }), "namespace": Schema.optionalKey(Schema.String.annotate({ "description": "Blood namespace for generated declarations (defaults to acidcatgen)." }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" }))), "out": Schema.String.annotate({ "description": "The output file path." }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })), "target": Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" }))).annotate({ "description": "Keep only the capabilities, events, targets and types of these targets." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"properties":{"catalog":{"description":"A catalog file.","minLength":1,"type":"string"},"check":{"default":false,"description":"Check the generated file without writing it.","type":"boolean"},"core":{"description":"The core to generate declarations for.","enum":["effect","ts","rust","go","blood"],"type":"string"},"namespace":{"description":"Blood namespace for generated declarations (defaults to acidcatgen).","minLength":1,"type":"string"},"out":{"description":"The output file path.","minLength":1,"type":"string"},"target":{"description":"Keep only the capabilities, events, targets and types of these targets.","items":{"minLength":1,"type":"string"},"type":"array"}},"required":["catalog","core","out"],"type":"object"},
 );
 export type CatalogCodeGenerateInput = typeof CatalogCodeGenerateInput.Type;
 
@@ -788,6 +788,15 @@ export const application = {
                 "catalog"
               ],
               "capability": "catalog.format.write"
+            },
+            "generate blood": {
+              "arguments": [
+                "catalog"
+              ],
+              "capability": "catalog.code.generate",
+              "input": {
+                "core": "blood"
+              }
             },
             "generate capnp": {
               "arguments": [

@@ -18,6 +18,8 @@ pub struct HttpClient {
     pub headers: Vec<HttpHeader>,
     pub unix_socket: Option<str>,
     pub client_id: u64,
+    pub capnp_bindings: Option<CapnpBindings>,
+    pub capnp_limits: capnp.Limits,
 }
 
 pub fn HttpClient.new(base: str) -> Result<HttpClient, str> {
@@ -35,6 +37,8 @@ pub fn HttpClient.new(base: str) -> Result<HttpClient, str> {
         headers: [],
         unix_socket: .None,
         client_id: 0u64,
+        capnp_bindings: .None,
+        capnp_limits: capnp.Limits.default(),
     })
 }
 
@@ -53,6 +57,8 @@ pub fn HttpClient.with_header(c: HttpClient, name: str, value: str) -> Result<Ht
         headers: next,
         unix_socket: c.unix_socket.clone(),
         client_id: c.client_id,
+        capnp_bindings: c.capnp_bindings.clone(),
+        capnp_limits: c.capnp_limits,
     })
 }
 
@@ -63,6 +69,8 @@ pub fn HttpClient.with_unix_socket(c: HttpClient, path: str) -> HttpClient {
         headers: c.headers.clone(),
         unix_socket: .Some(path.clone()),
         client_id: c.client_id,
+        capnp_bindings: c.capnp_bindings.clone(),
+        capnp_limits: c.capnp_limits,
     }
 }
 
@@ -73,6 +81,20 @@ pub fn HttpClient.with_client_id(c: HttpClient, id: u64) -> HttpClient {
         headers: c.headers.clone(),
         unix_socket: c.unix_socket.clone(),
         client_id: id,
+        capnp_bindings: c.capnp_bindings.clone(),
+        capnp_limits: c.capnp_limits,
+    }
+}
+
+pub fn HttpClient.with_capnp_bindings(c: HttpClient, bindings: CapnpBindings) -> HttpClient {
+    HttpClient {
+        base: c.base.clone(),
+        parsed: c.parsed.clone(),
+        headers: c.headers.clone(),
+        unix_socket: c.unix_socket.clone(),
+        client_id: c.client_id,
+        capnp_bindings: .Some(bindings.clone()),
+        capnp_limits: c.capnp_limits,
     }
 }
 
@@ -370,14 +392,30 @@ pub fn HttpClient.invoke(
     }
     let seg = path_segment_encode(id)
     let path = "/capabilities/${seg}"
-    let raw_body = std.bytes.of_str(json_encode_compact(input))
+    let use_capnp = match c.capnp_bindings {
+        .Some(b) => b.has_capability(id),
+        .None => false,
+    }
+    let raw_body: Vec<u8> = if use_capnp {
+        match c.capnp_bindings {
+            .Some(b) => match b.encode_http_input(id, input) {
+                .Ok(bytes) => bytes,
+                .Err(msg) => return Outcome.call_failure(CallFailure.new(CallFailureKind.InvalidInput, msg)),
+            },
+            .None => std.bytes.of_str(json_encode_compact(input)),
+        }
+    } else {
+        std.bytes.of_str(json_encode_compact(input))
+    }
+    let req_ct = if use_capnp { HTTP_CAPNP_MEDIA_TYPE } else { "application/json" }
+    let req_accept = if use_capnp { HTTP_CAPNP_MEDIA_TYPE } else { "" }
 
     let resp_opt: Option<OpenHttpResp> = match c.send_open(SendRequestSpec {
         method: "POST",
         path: path.clone(),
         body: .Some(raw_body.clone()),
-        content_type: "application/json",
-        accept: "",
+        content_type: req_ct.clone(),
+        accept: req_accept.clone(),
         extra_headers: [],
     }, cancel) {
         .Ok(r) => .Some(r),
@@ -399,8 +437,8 @@ pub fn HttpClient.invoke(
                 method: "POST",
                 path: path.clone(),
                 body: .Some(raw_body),
-                content_type: "application/json",
-                accept: "",
+                content_type: req_ct,
+                accept: req_accept,
                 extra_headers: [],
             }, cancel) {
                 .Ok(r2) => r2,
@@ -411,6 +449,40 @@ pub fn HttpClient.invoke(
         }
     } else {
         first
+    }
+
+    let resp_ct = parse_media_type(headers_get(final_resp.head.headers, "Content-Type") ?? "")
+    if resp_ct == HTTP_CAPNP_MEDIA_TYPE {
+        let OpenHttpResp { fd, head, leftover } = move final_resp
+        let buf = leftover
+        let body_res = read_http_response_body(fd, mut buf, head, MAXIMUM_HTTP_ANSWER_BYTES, cancel)
+        std.sys.Net.close_quiet(move fd)
+        let bytes = match body_res {
+            .Body { bytes } => bytes,
+            .Cancelled => return Outcome.call_failure(CallFailure.cancelled()),
+            .TooLarge | .Broken => return Outcome.call_failure(broken_connection_failure()),
+        }
+        if head.status != 200u16 {
+            return match decode_http_capnp_call_failure(bytes.view_of(), c.capnp_limits) {
+                .Ok(cf) => {
+                    let final_cf = if cf.retry_after_seconds is .None && cf.kind.supports_retry_after() {
+                        match parse_retry_after_header(headers_get(head.headers, "Retry-After") ?? "") {
+                            .Some(sec) => cf.with_retry_after(sec),
+                            .None => cf,
+                        }
+                    } else {
+                        cf
+                    }
+                    Outcome.call_failure(final_cf)
+                },
+                .Err(_) => Outcome.call_failure(not_an_answer_failure()),
+            }
+        }
+        let negative = (headers_get(head.headers, HTTP_VERDICT_HEADER) ?? "") == "negative"
+        return match c.capnp_bindings {
+            .Some(b) => b.decode_http_outcome(id, bytes.view_of(), negative, c.capnp_limits),
+            .None => Outcome.call_failure(not_an_answer_failure()),
+        }
     }
 
     let (status, headers, body) = match read_json_from_open(move final_resp, cancel) {

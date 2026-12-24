@@ -1,5 +1,7 @@
 import type { CatalogDocument } from "@acid-cat/spec-ts";
 
+import { generateBlood, isBloodNamespace } from "./blood.ts";
+import type { GenerateBloodOptions } from "./blood.ts";
 import { generateCapnp, parseCapnpLockfile } from "./capnp.ts";
 import type { CapnpCapabilityBinding, CapnpLockedEnum, CapnpLockedEnumerant, CapnpLockedField, CapnpLockedInterface, CapnpLockedMethod, CapnpLockedStruct, CapnpLockedType, CapnpLockfile, GenerateCapnpOptions, GenerateCapnpResult } from "./capnp.ts";
 import { generateEffect } from "./effect.ts";
@@ -12,7 +14,7 @@ import type { GenerateProtoOptions, GenerateProtoResult, ProtoLockedEnum, ProtoL
 import { generateRust } from "./rust.ts";
 import { generateTs } from "./ts.ts";
 
-export { generateCapnp, generateEffect, generateGo, generateProto, generateRust, generateTs, GenerateError, isGoPackageName, parseCapnpLockfile, parseProtoLockfile };
+export { generateBlood, generateCapnp, generateEffect, generateGo, generateProto, generateRust, generateTs, GenerateError, isBloodNamespace, isGoPackageName, parseCapnpLockfile, parseProtoLockfile };
 export type {
   CapnpCapabilityBinding,
   CapnpLockedEnum,
@@ -23,6 +25,7 @@ export type {
   CapnpLockedStruct,
   CapnpLockedType,
   CapnpLockfile,
+  GenerateBloodOptions,
   GenerateCapnpOptions,
   GenerateCapnpResult,
   GenerateGoOptions,
@@ -42,6 +45,7 @@ const generators = {
   ts: generateTs,
   rust: generateRust,
   go: generateGo,
+  blood: generateBlood,
   capnp: (catalog: CatalogDocument, options?: GenerateOptions) => generateCapnp(catalog, options).schema,
   proto: (catalog: CatalogDocument, options?: GenerateOptions) => generateProto(catalog, options).schema,
 };

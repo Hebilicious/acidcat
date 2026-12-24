@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
@@ -9,12 +9,14 @@ import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { conform, fixture, generate } from "@acid-cat/toolkit";
+import { conform, fixture, generate, generateBlood } from "@acid-cat/toolkit";
 import type { Check } from "@acid-cat/toolkit";
 
+const WORKSPACE_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const MCP_SKILLS_DIR = fileURLToPath(new URL("../../cli/conformance/mcp-skills", import.meta.url));
 const AIRCON_NODE_MODULES = fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url));
 const RUST_HARNESS = fileURLToPath(new URL("./rust-harness", import.meta.url));
+const BLOOD_HARNESS = fileURLToPath(new URL("./blood-harness", import.meta.url));
 const CORE_GO = fileURLToPath(new URL("../../core-go/", import.meta.url));
 const CATALOG_GO = fileURLToPath(new URL("../../catalog/go/", import.meta.url));
 
@@ -1141,7 +1143,7 @@ func main() {
 }
 `;
 
-describe("generated fixture declarations pass conform over HTTP for every core", { concurrency: 4 }, () => {
+describe("generated fixture declarations pass conform over HTTP for every core", { concurrency: 5 }, () => {
   test("core-ts", async (t) => {
     const folder = tempFolder(t, "generate-conform-ts-");
     generateFixture("ts", join(folder, "declarations.ts"));
@@ -1203,5 +1205,25 @@ replace (
     const url = await startServer(t, binary, [], folder);
     const results = await conform({ http: url, signal: t.signal });
     assertConforms(results, "go");
+  });
+
+  test("core-blood", async (t) => {
+    const folder = tempFolder(t, "generate-conform-blood-");
+    const generated = join(BLOOD_HARNESS, "acidcatgen", "catalog.blood");
+    const expected = generateBlood(fixture, { namespace: "acidcat.suite.blood_harness.acidcatgen" });
+    assert.equal(
+      readFileSync(generated, "utf-8"),
+      expected,
+      "packages/core-suite/test/blood-harness/acidcatgen/catalog.blood is out of date with generateBlood(fixture)",
+    );
+    const binary = join(folder, process.platform === "win32" ? "server.exe" : "server");
+    await runBuild(
+      "blood",
+      ["--db", ".blood", "build", "acidcat.suite.blood_harness.main", "-o", binary],
+      WORKSPACE_ROOT,
+    );
+    const url = await startServer(t, binary, [], folder);
+    const results = await conform({ http: url, signal: t.signal });
+    assertConforms(results, "blood");
   });
 });

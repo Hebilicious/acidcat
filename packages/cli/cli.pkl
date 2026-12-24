@@ -16,6 +16,7 @@ targets {
         ["generate ts"] { capability = "catalog.code.generate"; input { core = "ts" }; arguments { "catalog" } }
         ["generate rust"] { capability = "catalog.code.generate"; input { core = "rust" }; arguments { "catalog" } }
         ["generate go"] { capability = "catalog.code.generate"; input { core = "go" }; arguments { "catalog" } }
+        ["generate blood"] { capability = "catalog.code.generate"; input { core = "blood" }; arguments { "catalog" } }
         ["generate capnp"] { capability = "catalog.capnp.generate"; arguments { "catalog" } }
         ["generate proto"] { capability = "catalog.proto.generate"; arguments { "catalog" } }
         ["target"] { capability = "catalog.target"; arguments { "catalog"; "target" } }
@@ -167,8 +168,9 @@ capabilities {
       required { "catalog"; "core"; "out" }
       properties {
         catalog { type = "string"; minLength = 1; description = "A catalog file." }
-        core { type = "string"; `enum` { "effect"; "ts"; "rust"; "go" }; description = "The core to generate declarations for." }
+        core { type = "string"; `enum` { "effect"; "ts"; "rust"; "go"; "blood" }; description = "The core to generate declarations for." }
         `out` { type = "string"; minLength = 1; description = "The output file path." }
+        namespace { type = "string"; minLength = 1; description = "Blood namespace for generated declarations (defaults to acidcatgen)." }
         target { type = "array"; items { type = "string"; minLength = 1 }; description = "Keep only the capabilities, events, targets and types of these targets." }
         check { type = "boolean"; ["default"] = false; description = "Check the generated file without writing it." }
       }

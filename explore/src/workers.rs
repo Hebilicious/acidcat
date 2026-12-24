@@ -104,7 +104,14 @@ impl ServerProcess {
     }
 
     pub fn spawn_go_fixture() -> Self {
-        let bin = core_go_fixture_binary();
+        Self::spawn_native_fixture(core_go_fixture_binary(), "core-go")
+    }
+
+    pub fn spawn_blood_fixture() -> Self {
+        Self::spawn_native_fixture(core_blood_fixture_binary(), "core-blood")
+    }
+
+    fn spawn_native_fixture(bin: PathBuf, label: &str) -> Self {
         let mut child = Command::new(&bin)
             .arg("serve")
             .current_dir(repo_root())
@@ -112,12 +119,12 @@ impl ServerProcess {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .unwrap_or_else(|err| panic!("failed to spawn core-go fixture server: {err}"));
-        let stdout = child.stdout.take().expect("go server stdout");
+            .unwrap_or_else(|err| panic!("failed to spawn {label} fixture server: {err}"));
+        let stdout = child.stdout.take().expect("server stdout");
         let mut reader = BufReader::new(stdout);
         let mut line = String::new();
-        let n = reader.read_line(&mut line).expect("read go server URL");
-        assert!(n > 0, "go fixture server exited before printing URL");
+        let n = reader.read_line(&mut line).expect("read server URL");
+        assert!(n > 0, "{label} fixture server exited before printing URL");
         std::thread::spawn(move || {
             let mut sink = String::new();
             while reader.read_line(&mut sink).is_ok_and(|bytes| bytes > 0) {
@@ -133,16 +140,16 @@ impl ServerProcess {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .unwrap_or_else(|err| panic!("failed to spawn core-go capnp fixture server: {err}"));
-        let capnp_stdout = capnp_child.stdout.take().expect("go capnp server stdout");
+            .unwrap_or_else(|err| panic!("failed to spawn {label} capnp fixture server: {err}"));
+        let capnp_stdout = capnp_child.stdout.take().expect("capnp server stdout");
         let mut capnp_reader = BufReader::new(capnp_stdout);
         let mut capnp_line = String::new();
         let cn = capnp_reader
             .read_line(&mut capnp_line)
-            .expect("read go capnp address");
+            .expect("read capnp address");
         assert!(
             cn > 0,
-            "go capnp fixture server exited before printing address"
+            "{label} capnp fixture server exited before printing address"
         );
         std::thread::spawn(move || {
             let mut sink = String::new();
@@ -216,6 +223,50 @@ pub fn catalog_go_worker_binary() -> PathBuf {
     .clone()
 }
 
+pub fn core_blood_fixture_binary() -> PathBuf {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let bin = helpers_bin_dir().join("core-blood-fixture");
+        let status = Command::new("blood")
+            .args(["--db", ".blood", "build", "acidcat.core.fixture.main", "-o"])
+            .arg(&bin)
+            .current_dir(repo_root())
+            .status()
+            .expect("run blood build acidcat.core.fixture.main");
+        assert!(
+            status.success(),
+            "blood build acidcat.core.fixture.main failed"
+        );
+        bin
+    })
+    .clone()
+}
+
+pub fn catalog_blood_worker_binary() -> PathBuf {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let bin = helpers_bin_dir().join("catalog-blood-worker");
+        let status = Command::new("blood")
+            .args([
+                "--db",
+                ".blood",
+                "build",
+                "acidcat.explore.catalog.main",
+                "-o",
+            ])
+            .arg(&bin)
+            .current_dir(repo_root())
+            .status()
+            .expect("run blood build acidcat.explore.catalog.main");
+        assert!(
+            status.success(),
+            "blood build acidcat.explore.catalog.main failed"
+        );
+        bin
+    })
+    .clone()
+}
+
 pub fn spawn_node_worker(args: &[&str]) -> JsonLineWorker {
     let script = repo_root().join("explore/helpers/node-worker.ts");
     let script_str = script.to_str().expect("utf-8 script path");
@@ -256,6 +307,12 @@ pub fn spawn_catalog_python_worker() -> JsonLineWorker {
 
 pub fn spawn_catalog_go_worker() -> JsonLineWorker {
     let bin = catalog_go_worker_binary();
+    let bin_str = bin.to_str().expect("utf-8 binary path");
+    JsonLineWorker::spawn(bin_str, &[], &repo_root())
+}
+
+pub fn spawn_catalog_blood_worker() -> JsonLineWorker {
+    let bin = catalog_blood_worker_binary();
     let bin_str = bin.to_str().expect("utf-8 binary path");
     JsonLineWorker::spawn(bin_str, &[], &repo_root())
 }

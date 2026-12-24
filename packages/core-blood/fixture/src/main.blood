@@ -160,6 +160,7 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
     let allowed_origins: Vec<str> = []
     let webhook_ca_path: Option<str> = .None
     let capnp_bindings_path: Option<str> = .None
+    let capnp_limits = capnp.Limits.default()
     let i: u64 = 1u64
     while i < args.len() {
         let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
@@ -176,6 +177,20 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
         } else if (arg == "--capnp-bindings" || arg == "--bindings") && i + 1u64 < args.len() {
             if args.get_view(i + 1u64) is .Some(v) {
                 capnp_bindings_path = .Some(v.to_owned())
+            }
+            i = i + 2u64
+        } else if arg == "--capnp-max-bytes" && i + 1u64 < args.len() {
+            let raw = match args.get_view(i + 1u64) { .Some(v) => v.to_owned(), .None => "" }
+            match parse_u64_flag(raw) {
+                .Ok(n) => { capnp_limits = capnp.Limits { max_message_bytes: n, ..capnp_limits } },
+                .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
+            }
+            i = i + 2u64
+        } else if arg == "--capnp-traversal-words" && i + 1u64 < args.len() {
+            let raw = match args.get_view(i + 1u64) { .Some(v) => v.to_owned(), .None => "" }
+            match parse_u64_flag(raw) {
+                .Ok(n) => { capnp_limits = capnp.Limits { traversal_limit_words: n, ..capnp_limits } },
+                .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
             }
             i = i + 2u64
         } else {
@@ -281,6 +296,7 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
                 attachments_enabled: true,
                 attachment_max_bytes: 1_048_576u64,
                 capnp_bindings: capnp_bindings.clone(),
+                capnp_limits,
             },
             .Some(move api_store),
         ))
@@ -618,14 +634,22 @@ priv fn run_serve_capnp_cmd(app: acidcat.core.App, args: Vec<str>) -> u8 needs {
         },
     }
 
-    let framing = if zstd_stream {
-        acidcat.core.FramingMode.ZstdStream
-    } else if zstd {
-        acidcat.core.FramingMode.Zstd
-    } else if packed {
-        acidcat.core.FramingMode.Packed
-    } else {
-        acidcat.core.FramingMode.Unpacked
+    let framing_res: Result<acidcat.core.FramingMode, str> = try {
+        .Ok(acidcat.core.validate_framing_config(acidcat.core.FramingOptions {
+            packed,
+            zstd,
+            zstd_stream,
+            websocket: ws_mode,
+        })?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let framing = match framing_res {
+        .Ok(f) => f,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg)
+            return 2u8
+        },
     }
 
     let mode = match explicit_mode {
@@ -814,12 +838,120 @@ priv fn run_serve_capnp_cmd(app: acidcat.core.App, args: Vec<str>) -> u8 needs {
     code
 }
 
+priv fn run_http_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll } {
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: fixture http-capnp-probe <url> --bindings <file>")
+        return 2u8
+    }
+    let base_url = match args.get_view(1u64) { .Some(v) => v.to_owned(), .None => "" }
+    let bindings_path: Option<str> = .None
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
+        if (arg == "--bindings" || arg == "--capnp-bindings") && i + 1u64 < args.len() {
+            if args.get_view(i + 1u64) is .Some(v) { bindings_path = .Some(v.to_owned()) }
+            i = i + 2u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    let .Some(bindings) = (match load_capnp_bindings_opt(bindings_path, "api") {
+        .Ok(b) => b,
+        .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
+    }) else {
+        std.sys.Stdio.eprintln("http-capnp-probe requires --bindings")
+        return 2u8
+    }
+    let client = match acidcat.core.HttpClient.new(base_url) {
+        .Ok(c) => c.with_capnp_bindings(bindings),
+        .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
+    }
+    let cancel = acidcat.core.CancelToken.new()
+    let ok = provide { acidcat.core.NoopClientHooks } {
+        let passed = true
+        match client.invoke(cancel, "fixture.echo", j_obj([("text", j_str("from-blood-http"))])) {
+            .Value { value, negative } => if negative || (acidcat.core.json_get_str(value, "text") ?? "") != "from-blood-http" {
+                std.sys.Stdio.eprintln("http-capnp echo mismatch")
+                passed = false
+            },
+            .Failure { .. } | .CallFailure { .. } => {
+                std.sys.Stdio.eprintln("http-capnp echo failed")
+                passed = false
+            },
+        }
+        if passed {
+            match client.invoke(cancel, "fixture.check", j_obj([("path", j_str("bad"))])) {
+                .Value { negative, .. } => if !negative {
+                    std.sys.Stdio.eprintln("http-capnp expected negative verdict")
+                    passed = false
+                },
+                .Failure { .. } | .CallFailure { .. } => {
+                    std.sys.Stdio.eprintln("http-capnp check failed")
+                    passed = false
+                },
+            }
+        }
+        if passed {
+            match client.invoke(cancel, "fixture.refuse", j_obj([])) {
+                .Failure { error } => if (acidcat.core.json_get_str(error, "_tag") ?? "") != "Refused" {
+                    std.sys.Stdio.eprintln("http-capnp refuse tag mismatch")
+                    passed = false
+                },
+                .Value { .. } | .CallFailure { .. } => {
+                    std.sys.Stdio.eprintln("http-capnp refuse failed")
+                    passed = false
+                },
+            }
+        }
+        if passed {
+            match client.invoke(cancel, "fixture.guard", j_obj([
+                ("kind", j_str("rate-limited")),
+                ("retryAfterSeconds", j_int(60i64)),
+            ])) {
+                .CallFailure { failure } => if failure.kind != acidcat.core.CallFailureKind.RateLimited || !(failure.retry_after_seconds is .Some(60u64)) {
+                    std.sys.Stdio.eprintln("http-capnp rate-limited mismatch")
+                    passed = false
+                },
+                .Value { .. } | .Failure { .. } => {
+                    std.sys.Stdio.eprintln("http-capnp rate-limited failed")
+                    passed = false
+                },
+            }
+        }
+        if passed {
+            match client.invoke(cancel, "fixture.hidden", j_obj([])) {
+                .CallFailure { failure } => if failure.kind != acidcat.core.CallFailureKind.UnknownCapability {
+                    std.sys.Stdio.eprintln("http-capnp hidden mismatch")
+                    passed = false
+                },
+                .Value { .. } | .Failure { .. } => {
+                    std.sys.Stdio.eprintln("http-capnp hidden failed")
+                    passed = false
+                },
+            }
+        }
+        passed
+    }
+    cancel.release()
+    if ok {
+        write_stdout_line_raw("OK\n")
+        0u8
+    } else {
+        1u8
+    }
+}
+
 priv fn run_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.TlsRoots } {
     let addr = ""
+    let positional = false
+    let mode = acidcat.core.CapnpMode.Gate
     let packed = false
+    let zstd = false
+    let zstd_stream = false
     let tls_ca_path = ""
     let token = "conform-token"
     let bindings_path: Option<str> = .None
+    let pos_idx: u64 = 0u64
     let i: u64 = 1u64
     while i < args.len() {
         let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
@@ -838,45 +970,89 @@ priv fn run_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys
         } else if arg == "--packed" {
             packed = true
             i = i + 1u64
+        } else if arg == "--zstd" {
+            zstd = true
+            i = i + 1u64
+        } else if arg == "--zstd-stream" {
+            zstd_stream = true
+            i = i + 1u64
+        } else if !arg.starts_with("--") {
+            positional = true
+            if pos_idx == 0u64 {
+                addr = arg
+            } else if pos_idx == 1u64 {
+                mode = if arg == "gate" { acidcat.core.CapnpMode.Gate } else { acidcat.core.CapnpMode.Direct }
+            } else if pos_idx == 2u64 {
+                token = arg
+            }
+            pos_idx = pos_idx + 1u64
+            i = i + 1u64
         } else {
             i = i + 1u64
         }
     }
-    let clean = if addr.starts_with("capnp://") { addr[8..addr.len()].clone() } else { addr.clone() }
-    let colon_opt: Option<u64> = try { .Some(clean.rfind(":")?) } catch { std.NotFound { .. } => .None }
-    let .Some(ci) = colon_opt else {
-        std.sys.Stdio.eprintln("capnp-probe: invalid --addr ${addr}")
-        return 2u8
+    let is_ws = addr.starts_with("ws://") || addr.starts_with("wss://")
+    let framing_res: Result<acidcat.core.FramingMode, str> = try {
+        .Ok(acidcat.core.validate_framing_config(acidcat.core.FramingOptions {
+            packed,
+            zstd,
+            zstd_stream,
+            websocket: is_ws,
+        })?)
+    } catch {
+        err => .Err(err.message()),
     }
-    let host = clean[0..ci].clone()
-    let port_u64 = match parse_u64_flag(clean[(ci + 1u64)..clean.len()].clone()) {
-        .Ok(n) => n,
-        .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
+    let framing = match framing_res {
+        .Ok(f) => f,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg)
+            return 2u8
+        },
     }
-    let port = port_u64.to_u16()
     let bindings = match load_capnp_bindings_opt(bindings_path, "api") {
         .Ok(b) => b,
         .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
     }
-    let target = if tls_ca_path.len() > 0u64 {
-        let ca_pem = match read_pem_text(tls_ca_path) {
-            .Ok(t) => t,
-            .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
-        }
-        acidcat.core.CapnpDialTarget.Tls {
-            host,
-            port,
-            server_name: "localhost",
-            ca_pems: [ca_pem],
+    let target: acidcat.core.CapnpDialTarget = if is_ws {
+        acidcat.core.CapnpDialTarget.WebSocket {
+            url: addr.clone(),
+            ca_pems: [],
             handshake_timeout_ms: 5000u64,
         }
+    } else if addr.starts_with("unix://") {
+        acidcat.core.CapnpDialTarget.Unix { path: addr[7..addr.len()].clone() }
     } else {
-        acidcat.core.CapnpDialTarget.Tcp { host, port }
+        let clean = if addr.starts_with("capnp://") { addr[8..addr.len()].clone() } else { addr.clone() }
+        let colon_opt: Option<u64> = try { .Some(clean.rfind(":")?) } catch { std.NotFound { .. } => .None }
+        let .Some(ci) = colon_opt else {
+            std.sys.Stdio.eprintln("capnp-probe: invalid --addr ${addr}")
+            return 2u8
+        }
+        let host = clean[0..ci].clone()
+        let port_u64 = match parse_u64_flag(clean[(ci + 1u64)..clean.len()].clone()) {
+            .Ok(n) => n,
+            .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
+        }
+        let port = port_u64.to_u16()
+        if tls_ca_path.len() > 0u64 {
+            let ca_pem = match read_pem_text(tls_ca_path) {
+                .Ok(t) => t,
+                .Err(e) => { std.sys.Stdio.eprintln(e); return 1u8 },
+            }
+            acidcat.core.CapnpDialTarget.Tls {
+                host,
+                port,
+                server_name: "localhost",
+                ca_pems: [ca_pem],
+                handshake_timeout_ms: 5000u64,
+            }
+        } else {
+            acidcat.core.CapnpDialTarget.Tcp { host, port }
+        }
     }
-    let framing = if packed { acidcat.core.FramingMode.Packed } else { acidcat.core.FramingMode.Unpacked }
     let cli_res = acidcat.core.CapnpClient.dial(acidcat.core.CapnpDialOptions {
         target,
-        mode: acidcat.core.CapnpMode.Gate,
+        mode,
         framing,
         bearer_token: token,
         bindings,
@@ -889,9 +1065,14 @@ priv fn run_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys
         },
     }
     let ok = true
-    match client.invoke("fixture.echo", j_obj([("text", j_str("probe-ok"))])) {
+    let echo_text = if zstd || zstd_stream {
+        std.text.repeat("from-blood", 500u64)
+    } else {
+        "probe-ok"
+    }
+    match client.invoke("fixture.echo", j_obj([("text", j_str(echo_text))])) {
         .Ok(.Value { value, negative }) => {
-            if negative || (acidcat.core.json_get_str(value, "text") ?? "") != "probe-ok" {
+            if negative || (acidcat.core.json_get_str(value, "text") ?? "") != echo_text {
                 std.sys.Stdio.eprintln("capnp-probe echo mismatch")
                 ok = false
             }
@@ -913,7 +1094,7 @@ priv fn run_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys
             },
         }
     }
-    if ok {
+    if ok && !positional {
         let payload = std.bytes.of_str("probe-attachment")
         match client.register_attachment("probe.txt", "text/plain", payload.view_of(), .None) {
             .Ok(.Ok(meta)) => {
@@ -934,9 +1115,49 @@ priv fn run_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys
             },
         }
     }
+    if ok && positional {
+        match client.subscribe("fixture.ticks", j_obj([("count", j_int(3i64))]), acidcat.core.SubscribeOptions {}) {
+            .Ok(.Ok(sub_idx)) => {
+                let seen: i64 = 0i64
+                loop {
+                    match client.subscribe_next(sub_idx, 5000u64) {
+                        .Occurrence { occurrence } => {
+                            seen = seen + 1i64
+                            if (acidcat.core.json_get_i64(occurrence.data, "n") ?? 0i64) != seen {
+                                std.sys.Stdio.eprintln("capnp-probe ticks order mismatch")
+                                ok = false
+                                break
+                            }
+                        },
+                        .Done => break,
+                        .Error { .. } | .TimedOut => {
+                            std.sys.Stdio.eprintln("capnp-probe ticks stream failed")
+                            ok = false
+                            break
+                        },
+                    }
+                }
+                if ok && seen != 3i64 {
+                    std.sys.Stdio.eprintln("capnp-probe ticks count mismatch")
+                    ok = false
+                }
+            },
+            .Ok(.Err(_)) | .Err(_) => {
+                std.sys.Stdio.eprintln("capnp-probe subscribe ticks failed")
+                ok = false
+            },
+        }
+    }
     let _ = client.close_graceful()
     client.close()
-    if ok { 0u8 } else { 1u8 }
+    if ok {
+        if positional {
+            write_stdout_line_raw("OK\n")
+        }
+        0u8
+    } else {
+        1u8
+    }
 }
 
 pub fn main() -> u8 {
@@ -978,6 +1199,10 @@ pub fn main() -> u8 {
 
         if cmd == "capnp-probe" {
             return run_capnp_probe_cmd(args)
+        }
+
+        if cmd == "http-capnp-probe" {
+            return run_http_capnp_probe_cmd(args)
         }
 
         if cmd == "mcp-stdio" {

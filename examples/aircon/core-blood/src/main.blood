@@ -1,0 +1,79 @@
+namespace aircon.core
+
+priv fn collect_args() -> Vec<str> needs { std.sys.Env } {
+    let args: Vec<str> = []
+    let i: u64 = 0u64
+    loop {
+        match std.sys.Env.arg(i) {
+            .Some(a) => {
+                args.push(a)
+                i = i + 1u64
+            },
+            .None => break,
+        }
+    }
+    args
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = match aircon_app() {
+            .Ok(a) => a,
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("the air conditioner does not conform: ${msg}")
+                return 1u8
+            },
+        }
+        let forwarded: Option<std.sync.Shared<std.sync.Mutex<acidcat.core.HttpProviderInner>>> = match std.sys.Env.var("AIRCON_URL") {
+            .Some(url) => if url.len() > 0u64 {
+                let client = match acidcat.core.HttpClient.new(url) {
+                    .Ok(c) => c,
+                    .Err(msg) => {
+                        std.sys.Stdio.eprintln("AIRCON_URL: ${msg}")
+                        return 2u8
+                    },
+                }
+                let configured = match std.sys.Env.var("AIRCON_SOCKET") {
+                    .Some(sock) => if sock.len() > 0u64 { client.with_unix_socket(sock) } else { client },
+                    .None => client,
+                }
+                .Some(acidcat.core.new_http_provider_state(configured))
+            } else {
+                .None
+            },
+            .None => .None,
+        }
+
+        let unit = new_unit(true)
+        let admin_token = ""
+        let has_admin_token = false
+        if std.sys.Env.var("AIRCON_ADMIN_TOKEN") is .Some(tok) {
+            admin_token = tok
+            has_admin_token = true
+        }
+        let power_limit: i64 = match std.sys.Env.var("AIRCON_POWER_LIMIT") {
+            .Some(raw) => try { std.num.parse_i64(raw.trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => 0i64 },
+            .None => 0i64,
+        }
+        let unix_socket = std.sys.Env.var("AIRCON_SOCKET") ?? ""
+        unit_configure_env(unit, admin_token, has_admin_token, power_limit, unix_socket)
+        let args = collect_args()
+        let opts = acidcat.core.CliOptions {
+            name: "aircon",
+            version: "0.1.0",
+            output: .Some(aircon_cli_output()),
+            interrupt_grace_ms: 5_000u64,
+        }
+        let code = provide { acidcat.core.NoopClientHooks } {
+            provide { AirconBackend(unit, forwarded), AirconCliFormatter } {
+                acidcat.core.run_cli_process_formatted(app, opts, args)
+            }
+        }
+
+        if move forwarded is .Some(prov) {
+            acidcat.core.release_http_provider_state(move prov)
+        }
+        release_unit(move unit)
+        code.to_u8()
+    }
+}

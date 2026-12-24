@@ -593,7 +593,20 @@ pub fn run_mcp_stdio(
     raw_options: McpStdioOptions,
     provided_skills: Vec<Skill>,
     move store_opt: Option<AttachmentStore>,
-) -> Result<(), str> needs { AppBackend, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+) -> Result<(), str> needs { AppBackend, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let never_stop = CancelToken.new()
+    let res = run_mcp_stdio_until_cancelled(app, raw_options, provided_skills, move store_opt, never_stop)
+    never_stop.release()
+    res
+}
+
+pub fn run_mcp_stdio_until_cancelled(
+    app: App,
+    raw_options: McpStdioOptions,
+    provided_skills: Vec<Skill>,
+    move store_opt: Option<AttachmentStore>,
+    external_stop: CancelToken,
+) -> Result<(), str> needs { AppBackend, std.sys.Stdio, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let opts = normalize_mcp_stdio_options(raw_options)
     let skills = match resolve_target_skills(app, opts.target, provided_skills) {
         .Ok(s) => s,
@@ -719,9 +732,44 @@ pub fn run_mcp_stdio(
             req_tasks.push_linear(move t)
         }
 
+        let stdin_poller: Option<std.sys.Poller> = try {
+            let p = std.sys.Poll.open()?
+            std.sys.Poll.register(
+                mut p,
+                0i32,
+                std.sys.Token { raw: 1u64 },
+                std.sys.Interest.of(std.sys.InterestFlag.Readable),
+            )?
+            .Some(p)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        let poll_events: Vec<std.sys.PollEvent> = Vec.with_capacity(4u64)
         let read_buf = std.bytes.Bytes.with_capacity(4096u64)
         let pending_line = std.bytes.Bytes.with_capacity(4096u64)
         loop {
+            if external_stop.is_cancelled() {
+                break
+            }
+            let ready_to_read = match move stdin_poller {
+                .Some(p) => {
+                    poll_events.clear()
+                    let ready = try {
+                        std.sys.Poll.wait(mut p, mut poll_events, .Some(20_000_000u64))?
+                    } catch {
+                        std.sys.IoError { .. } => 1u64,
+                    }
+                    stdin_poller = .Some(p)
+                    ready > 0u64
+                },
+                .None => {
+                    stdin_poller = .None
+                    true
+                },
+            }
+            if !ready_to_read {
+                continue
+            }
             read_buf.clear()
             let n = try {
                 std.sys.Stdio.read_in(mut read_buf)?
@@ -747,6 +795,9 @@ pub fn run_mcp_stdio(
                     pending_line.push_byte(b)
                 }
             }
+        }
+        if stdin_poller is .Some(p) {
+            let _ = try { std.sys.Poll.close(mut p)?; true } catch { std.sys.IoError { .. } => false }
         }
 
         stop.cancel()

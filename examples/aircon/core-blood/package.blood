@@ -1,0 +1,10 @@
+Package {
+    name: "aircon.core"
+    version: "0.1.0"
+    src: "."
+    entry: "aircon.core.main"
+    deps: [
+        Dep { name: "acidcat.catalog", source: .Path { path: "../../../packages/catalog/blood" } }
+        Dep { name: "acidcat.core", source: .Path { path: "../../../packages/core-blood" }, caps: [.Fs, .Net] }
+    ]
+}

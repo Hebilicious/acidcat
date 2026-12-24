@@ -1,0 +1,170 @@
+namespace aircon.core
+
+priv fn run_cli_capture(
+    app: acidcat.core.App,
+    unit: std.sync.Shared<std.sync.Mutex<UnitInner>>,
+    args: Vec<str>,
+    human: bool,
+) -> (i32, str, str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    let out_buf = std.sync.Shared.new_mutex<str>("")
+    let err_buf = std.sync.Shared.new_mutex<str>("")
+    let cancel = acidcat.core.CancelToken.new()
+    let opts = acidcat.core.CliOptions {
+        name: "aircon",
+        version: "0.1.0",
+        output: .Some(aircon_cli_output()),
+        auto_form: if human { .Some(acidcat.core.OutputForm.Human) } else { .Some(acidcat.core.OutputForm.Json) },
+    }
+    let no_fwd: Option<std.sync.Shared<std.sync.Mutex<acidcat.core.HttpProviderInner>>> = .None
+    let res = provide { acidcat.core.NoopClientHooks } {
+        provide { AirconBackend(unit, no_fwd), AirconCliFormatter, CaptureCliIo(out_buf, err_buf) } {
+            acidcat.core.run_cli_formatted(app, opts, args, cancel)
+        }
+    }
+    if move no_fwd is .Some(prov) {
+        acidcat.core.release_http_provider_state(move prov)
+    }
+    cancel.release()
+    let stdout = std.sync.Shared.with_mutex<str, str>(out_buf) { mut s => s.clone() }
+    let stderr = std.sync.Shared.with_mutex<str, str>(err_buf) { mut s => s.clone() }
+    std.sync.Shared.release_mutex<str>(move out_buf)
+    std.sync.Shared.release_mutex<str>(move err_buf)
+    assert(res.startup_error is .None)
+    (res.exit_code, stdout, stderr)
+}
+
+priv layer CaptureCliIo(
+    out_buf: std.sync.Shared<std.sync.Mutex<str>>,
+    err_buf: std.sync.Shared<std.sync.Mutex<str>>,
+): acidcat.core.CliIo {
+    fn stdout_line(text: str) {
+        std.sync.Shared.with_mutex<str, ()>(out_buf) { mut s =>
+            s.push("${text}\n")
+        }
+    }
+    fn stderr_line(text: str) {
+        std.sync.Shared.with_mutex<str, ()>(err_buf) { mut s =>
+            s.push("${text}\n")
+        }
+    }
+    fn write_stdout(text: str) {
+        std.sync.Shared.with_mutex<str, ()>(out_buf) { mut s =>
+            s.push(text)
+        }
+    }
+    fn read_stdin() -> Result<Vec<u8>, str> {
+        .Ok([])
+    }
+}
+
+test "generated catalog matches aircon.acidcat.json byte for byte" {
+    provide { std.sys.Host } {
+        let dir = aircon_root_dir()
+        let want = try {
+            std.sys.Fs.read_text("${dir}/acidcatgen/aircon.acidcat.json")?
+        } catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => {
+                assert(false)
+                ""
+            },
+        }
+        let .Ok(app) = aircon_app() else {
+            assert(false)
+            return
+        }
+        assert(app.render_catalog() == want)
+    }
+}
+
+test "aircon unit works through session with typed failures and state" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Ok(app) = aircon_app() else {
+            assert(false)
+            return
+        }
+        let unit = new_unit(false)
+        let cancel = acidcat.core.CancelToken.new()
+        let sess = acidcat.core.Session.open(app, "app", acidcat.core.SessionOptions {})
+
+        let no_fwd: Option<std.sync.Shared<std.sync.Mutex<acidcat.core.HttpProviderInner>>> = .None
+        provide { acidcat.core.NoopClientHooks } {
+            provide { AirconBackend(unit, no_fwd) } {
+                let off_mode = sess.invoke(
+                    cancel,
+                    aircon.core.acidcatgen.CAP_AIRCON_MODE_SET,
+                    acidcat.core.json_object([("mode", acidcat.core.json_str("heat"))]),
+                )
+                assert(off_mode is .Failure { .. })
+
+                let pwr = sess.invoke(
+                    cancel,
+                    aircon.core.acidcatgen.CAP_AIRCON_POWER_SET,
+                    acidcat.core.json_object([("on", acidcat.core.json_bool(true))]),
+                )
+                assert(pwr is .Value { negative: false, .. })
+
+                let bad_temp = sess.invoke(
+                    cancel,
+                    aircon.core.acidcatgen.CAP_AIRCON_TEMPERATURE_SET,
+                    acidcat.core.json_object([("celsius", acidcat.core.json_int(40i64))]),
+                )
+                assert(bad_temp is .CallFailure { .. })
+
+                let sched = sess.invoke(
+                    cancel,
+                    aircon.core.acidcatgen.CAP_AIRCON_SCHEDULE_SET,
+                    acidcat.core.json_object([("days", acidcat.core.json_strings(["sat"]))]),
+                )
+                if sched is .Value { value, negative } {
+                    assert(!negative)
+                    assert(acidcat.core.json_equal(
+                        value,
+                        acidcat.core.json_object([
+                            ("days", acidcat.core.json_strings(["sat"])),
+                            ("hours", acidcat.core.json_array([acidcat.core.json_int(7i64)])),
+                        ]),
+                    ))
+                } else {
+                    assert(false)
+                }
+
+                let fw = sess.invoke(cancel, aircon.core.acidcatgen.CAP_AIRCON_FIRMWARE_UPDATE, acidcat.core.json_object([]))
+                assert(fw is .Failure { .. })
+
+                unit_set_online(unit, false)
+                let fw_off = sess.invoke(cancel, aircon.core.acidcatgen.CAP_AIRCON_FIRMWARE_UPDATE, acidcat.core.json_object([]))
+                assert(fw_off is .CallFailure { .. })
+            }
+        }
+
+        sess.close()
+        sess.release()
+        cancel.release()
+        if move no_fwd is .Some(prov) {
+            acidcat.core.release_http_provider_state(move prov)
+        }
+        release_unit(move unit)
+    }
+}
+
+test "aircon CLI aliases and human output match specification" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Ok(app) = aircon_app() else {
+            assert(false)
+            return
+        }
+        let unit = new_unit(false)
+        let (c1, _, _) = run_cli_capture(app, unit, ["--on"], false)
+        assert(c1 == 0i32 && unit_status(unit).power)
+        let (c2, _, _) = run_cli_capture(app, unit, ["--off"], false)
+        assert(c2 == 0i32 && !unit_status(unit).power)
+        let (c3, out3, _) = run_cli_capture(app, unit, ["fan", "high"], false)
+        assert(c3 == 0i32 && out3.len() == 0u64 && unit_status(unit).fan == aircon.core.acidcatgen.FanSpeed.High)
+        let (c4, out4, _) = run_cli_capture(app, unit, ["status"], true)
+        assert(c4 == 0i32 && out4 == "off · cool · fan high · target 22°C · room 25°C\n")
+        unit_set_online(unit, false)
+        let (c5, out5, _) = run_cli_capture(app, unit, ["aircon", "status", "get"], true)
+        assert(c5 == 1i32 && out5 == "offline\n")
+        release_unit(move unit)
+    }
+}
