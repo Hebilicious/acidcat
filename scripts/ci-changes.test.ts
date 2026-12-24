@@ -12,7 +12,7 @@ test("full mode and null file list fail open to every gate", () => {
 });
 
 test("unknown or root config files fail open to every gate", () => {
-  for (const file of [".github/workflows/ci.yml", "moon.yml", "pnpm-lock.yaml", ".prototools", "schemas/catalog.schema.json", "scripts/check-ci-verify.ts", "unknown-top-level.txt"]) {
+  for (const file of [".github/workflows/ci.yml", "moon.yml", "pnpm-lock.yaml", ".prototools", "proto/blood.toml", "workspace.blood", "schemas/catalog.schema.json", "scripts/check-ci-verify.ts", "unknown-top-level.txt"]) {
     assert.deepEqual(decide([file]), allTrue, file);
   }
 });
@@ -42,6 +42,11 @@ test("site and spec docs run only site jobs", () => {
 });
 
 test("single-language core changes run only affected jobs", () => {
+  assert.deepEqual(decide(["packages/catalog/blood/src/catalog.blood"]), {
+    ...allFalse,
+    blood: true,
+    examples: true,
+  });
   assert.deepEqual(decide(["packages/core-rust/src/http.rs"]), {
     ...allFalse,
     cli_generate: true,
@@ -83,6 +88,13 @@ test("package manifests, core READMEs and test-support match all moon inputs", (
   assert.deepEqual(decide(["packages/catalog/python/pyproject.toml"]), {
     ...allFalse,
     catalog_other: true,
+    examples: true,
+    site: true,
+    site_browsers: true,
+  });
+  assert.deepEqual(decide(["packages/catalog/blood/package.blood"]), {
+    ...allFalse,
+    blood: true,
     examples: true,
     site: true,
     site_browsers: true,

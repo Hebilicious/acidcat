@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadConfig, type PackageConfig } from "@kazix/core/node";
 
-export type Registry = "npm" | "crates.io" | "PyPI" | "Go" | "Pkl";
+export type Registry = "npm" | "crates.io" | "PyPI" | "Go" | "Pkl" | "Blood";
 
 export interface KazixPackageEntry {
   readonly key: string;
@@ -41,6 +41,11 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 const tomlField = async (path: string, field: string): Promise<string | undefined> => {
   const source = await readFile(path, "utf8");
   return new RegExp(`^${field}\\s*=\\s*"([^"]*)"`, "m").exec(source)?.[1];
+};
+
+const bloodField = async (path: string, field: string): Promise<string | undefined> => {
+  const source = await readFile(path, "utf8");
+  return new RegExp(`^\\s*${field}:\\s*"([^"]*)"`, "m").exec(source)?.[1];
 };
 
 const changelogVersion = async (path: string): Promise<string | undefined> => {
@@ -85,6 +90,9 @@ const entryFromKazix = (key: string, pkg: PackageConfig): KazixPackageEntry | un
       const component = tag !== undefined && tag.endsWith("@{version}") ? tag.slice(0, -"@{version}".length) : undefined;
       return component === undefined ? { key, directory, registry: "Pkl" } : { key, directory, registry: "Pkl", component };
     }
+    if (file.format === "pattern" && file.path.endsWith("/package.blood")) {
+      return { key, directory: file.path.slice(0, -"/package.blood".length), registry: "Blood" };
+    }
   }
   if (pkg.version.files.length === 0 && typeof pkg.tag === "string" && pkg.tag.endsWith("/v{version}")) {
     return { key, directory: pkg.tag.slice(0, -"/v{version}".length), registry: "Go" };
@@ -121,6 +129,11 @@ export const readPackageVersion = async (root: string, directory: string, regist
   if (registry === "Pkl") {
     const version = (await readFile(join(root, directory, "version.txt"), "utf8")).trim();
     if (version === "") throw new Error(`${directory}/version.txt is empty.`);
+    return version;
+  }
+  if (registry === "Blood") {
+    const version = await bloodField(join(root, directory, "package.blood"), "version");
+    if (version === undefined) throw new Error(`${directory}/package.blood has no version.`);
     return version;
   }
   const version = await changelogVersion(join(root, directory, "CHANGELOG.md"));
@@ -192,6 +205,20 @@ export const readPublishedPackages = async (root: string): Promise<PublishedPack
           install: `go get ${name}`,
           url: `https://pkg.go.dev/${name}`,
           latest: `https://proxy.golang.org/${goEscape(name)}/@latest`,
+        };
+      }
+      if (registry === "Blood") {
+        const manifest = join(root, directory, "package.blood");
+        const name = (await bloodField(manifest, "name")) ?? directory;
+        return {
+          ...base,
+          name,
+          title: name,
+          registry: "Blood",
+          description: use,
+          install: `Dep { name: "${name}", source: .Git { url: "${repository}.git", tag: "${directory}/v${version}", path: "${directory}" } }`,
+          url: `${repository}/tree/main/${directory}`,
+          latest: `https://api.github.com/repos/Hebilicious/acidcat/git/matching-refs/tags/${directory}/v`,
         };
       }
       const component = entry.component ?? directory;

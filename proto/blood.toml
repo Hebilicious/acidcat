@@ -1,0 +1,39 @@
+format = "2"
+
+[plugin]
+description = "Blood programming language compiler plugin for proto."
+homepage_url = "https://blood-lang.org"
+repository_url = "https://github.com/anomalyco/blood"
+
+[metadata]
+name = "Blood"
+type = "language"
+default_version = "latest"
+minimum_proto_version = "0.63.0"
+
+[resolve]
+git_url = "https://github.com/anomalyco/blood"
+
+[install]
+download_url = "https://github.com/anomalyco/blood/releases/download/v{version}/{download_name}"
+checksum_url = "https://github.com/anomalyco/blood/releases/download/v{version}/{checksum_name}"
+checksum_name = "SHA256SUMS.txt"
+
+[install.arch]
+x64 = "x86_64"
+arm64 = "arm64"
+
+[locate]
+exes_dirs = ["."]
+
+[locate.exes.blood]
+exe_path = "blood"
+primary = true
+
+[platform.linux]
+archs = ["x64", "arm64"]
+download_name = "blood-{version}-linux-{arch}.tar.gz"
+
+[platform.macos]
+archs = ["arm64"]
+download_name = "blood-{version}-macos-{arch}.tar.gz"

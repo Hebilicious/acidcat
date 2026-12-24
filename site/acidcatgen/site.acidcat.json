@@ -39,7 +39,8 @@
             "crates.io",
             "PyPI",
             "Go",
-            "Pkl"
+            "Pkl",
+            "Blood"
           ],
           "type": "string"
         },

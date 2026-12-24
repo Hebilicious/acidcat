@@ -140,13 +140,13 @@ export async function buildMachine(host: HTMLElement, canvas: DrawableCanvas, gp
   const time = uniform(still ? 0 : performance.now() / 1000);
   const inputs = Array.from(host.querySelectorAll<HTMLElement>("[data-catalog-screen], [data-surface]"));
   const outlets = inputs.slice(1).map((_, index) => 96 - index * 192 / (inputs.length - 2));
-  const { device, pipe, finish } = hardware(scene, outlets);
+  const rail = host.querySelector<HTMLElement>(".language-rail");
+  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-language]"));
+  const { device, pipe, finish } = hardware(scene, outlets, buttons.length);
   const catalogWidth = tall ? 420 : 600;
   const catalogHeight = tall ? 420 : 436;
   const inlet = tall ? device(catalogWidth, catalogHeight, -14, 420, true, [0.08, 0, 0]) : device(catalogWidth, catalogHeight, -274, -40, true);
   const surfaceWidth = tall ? 380 : 384;
-  const rail = host.querySelector<HTMLElement>(".language-rail");
-  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-language]"));
   const railMarker = document.createTextNode("");
   rail?.before(railMarker);
   if (rail) host.after(rail);

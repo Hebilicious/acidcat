@@ -32,6 +32,7 @@ const manifestName = async (directory: string): Promise<string> => {
   if (files.includes("Cargo.toml")) return firstMatch(await read("Cargo.toml"), /^name = "([^"]+)"/m, `${directory}/Cargo.toml`);
   if (files.includes("pyproject.toml")) return firstMatch(await read("pyproject.toml"), /^name = "([^"]+)"/m, `${directory}/pyproject.toml`);
   if (files.includes("go.mod")) return firstMatch(await read("go.mod"), /^module (\S+)/m, `${directory}/go.mod`);
+  if (files.includes("package.blood")) return firstMatch(await read("package.blood"), /^\s*name:\s*"([^"]+)"/m, `${directory}/package.blood`);
   if (files.includes("PklProject")) {
     const project = await read("PklProject");
     const name = firstMatch(project, /^\s*name = "([^"]+)"/m, `${directory}/PklProject`);

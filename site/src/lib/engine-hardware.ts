@@ -2,9 +2,10 @@ import { AdditiveBlending, PlaneGeometry, InstancedMesh, TorusGeometry, BoxGeome
 import type * as Three from "three/webgpu";
 import { abs, cos, exp, floor, fract, length, max, min, mix, normalView, pow, sin, smoothstep, uv, vec2, vec3 } from "three/tsl";
 import { machinedFinish } from "./engine-finish.js";
+import { tubeStep } from "./nixie-scene.js";
 import { shaderMaterial } from "./engine-shader.js";
 
-export function hardware(scene: Three.Scene, outlets: readonly number[]) {
+export function hardware(scene: Three.Scene, outlets: readonly number[], socketCount = 5) {
   const finish = machinedFinish();
   const metal = (color: number, roughness: number) => new MeshStandardMaterial({ color, metalness: 0.93, map: finish.color, bumpMap: finish.relief, bumpScale: .72, roughnessMap: finish.relief, roughness });
   const brass = metal(0xc9944e, 0.31);
@@ -131,9 +132,11 @@ export function hardware(scene: Three.Scene, outlets: readonly number[]) {
         foot.add(sole);
         slab(sole, 72, 8, -22, 50, 3, brass);
       }
-      for (let socket = -2; socket <= 2; socket++) {
-        cable(group, new Vector3(socket * 86, socketY - 6, 1), new Vector3(socket * 86 + 42, h / 2 + 19, -7), 16, 2.8, rubber);
-        cable(group, new Vector3(socket * 86 + 6, socketY - 6, 0), new Vector3(socket * 86 + 49, h / 2 + 19, -7), 13, 1.6, copper);
+      const step = tubeStep(socketCount);
+      for (let index = 0; index < socketCount; index++) {
+        const socketX = (index - (socketCount - 1) / 2) * step;
+        cable(group, new Vector3(socketX, socketY - 6, 1), new Vector3(socketX + 42, h / 2 + 19, -7), 16, 2.8, rubber);
+        cable(group, new Vector3(socketX + 6, socketY - 6, 0), new Vector3(socketX + 49, h / 2 + 19, -7), 13, 1.6, copper);
       }
       const columnX = w / 2 + 29;
       const column = mesh(group, cylinder, copper, columnX, 0, -16);

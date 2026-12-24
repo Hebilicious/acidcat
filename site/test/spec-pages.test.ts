@@ -38,7 +38,7 @@ test("the build writes a page for every specification file", async () => {
 test("the packages page lists every package of the release configuration", async () => {
   const packages = await readPublishedPackages(repositoryRoot);
   const registries = new Set(packages.map((entry) => entry.registry));
-  for (const registry of ["npm", "crates.io", "PyPI", "Go", "Pkl"] as const) assert.ok(registries.has(registry), registry);
+  for (const registry of ["npm", "crates.io", "PyPI", "Go", "Pkl", "Blood"] as const) assert.ok(registries.has(registry), registry);
   for (const entry of packages) assert.ok(entry.description.length > 0, entry.name);
   await stat(join(dist, "packages/index.html"));
 });

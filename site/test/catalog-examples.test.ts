@@ -8,11 +8,11 @@ test("a catalog example gives the entry in each source, with JSON last", async (
   const examples = await catalogExamples({ capability: "aircon.power.set" }, repository);
   assert.deepEqual(
     examples.map((example) => example.label),
-    ["TypeScript", "Python", "Go", "Rust", "Pkl", "JSON"],
+    ["TypeScript", "Python", "Go", "Rust", "Blood", "Pkl", "JSON"],
   );
   for (const example of examples) assert.match(example.code, /aircon\.power\.set/, example.label);
-  for (const example of examples.slice(0, 5)) assert.match(example.code, /setting/, `${example.label} shows the helper that the entry calls`);
-  const json: unknown = JSON.parse(examples[5]?.code ?? "");
+  for (const example of examples.slice(0, 6)) assert.match(example.code, /setting/, `${example.label} shows the helper that the entry calls`);
+  const json: unknown = JSON.parse(examples[6]?.code ?? "");
   assert.ok(typeof json === "object" && json !== null);
   assert.deepEqual(Object.keys(json), ["capabilities"]);
 });

@@ -98,6 +98,24 @@ export const catalogLanguages: readonly CatalogLanguage[] = [
     write: ["cargo run --quiet --manifest-path rust/Cargo.toml > aircon.acidcat.json"],
   },
   {
+    id: "blood",
+    label: "Blood",
+    abbreviation: "bl",
+    directory: "packages/catalog/blood",
+    packageName: "acidcat.catalog",
+    registry: "Blood",
+    lang: "blood",
+    example: `${catalogDirectory}/blood/src/main.blood`,
+    install: [
+      {
+        kind: "code",
+        lang: "blood",
+        code: 'Dep { name: "acidcat.catalog", source: .Git { url: "https://github.com/Hebilicious/acidcat.git", tag: "packages/catalog/blood/v{version}", path: "packages/catalog/blood" } }',
+      },
+    ],
+    write: ["blood run aircon.catalog.main > aircon.acidcat.json"],
+  },
+  {
     id: "pkl",
     label: "Pkl",
     abbreviation: "pkl",

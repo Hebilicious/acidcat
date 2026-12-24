@@ -311,6 +311,7 @@
   }
 
   .explorer .icon[data-icon="rs"],
+.explorer [data-role="tree"] .icon[data-icon="bl"],
 .explorer [data-role="tree"] .icon[data-icon="toml"] {
     color: var(--palette-copper-300);
   }

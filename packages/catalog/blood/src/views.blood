@@ -1,0 +1,237 @@
+namespace acidcat.catalog
+
+@derive(std.Eq)
+pub struct OutputView {
+    pub select: str,
+    pub content_media_type: str,
+}
+
+pub fn OutputView.project(v: OutputView, value: std.json.Value) -> Option<std.json.Value> {
+    let .Some(tokens) = parse_pointer(v.select) else { return .None }
+    let current = value.clone()
+    for token in tokens {
+        match current {
+            .Object { .. } => {
+                let .Some(next) = current.get_view(token) else { return .None }
+                current = next.to_owned()
+            },
+            .List { items } => {
+                let .Some(idx) = parse_array_index(token) else { return .None }
+                if idx >= items.len() { return .None }
+                current = items.get(idx).clone()
+            },
+            .Null | .Bool { .. } | .Number { .. } | .Str { .. } => return .None,
+        }
+    }
+    .Some(current)
+}
+
+priv fn is_valid_view_name(name: str) -> bool {
+    if name.len() == 0 { return false }
+    let first = name.byte(0)
+    if first < 97u8 || first > 122u8 { return false }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn is_http_tchar(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || (b >= 48u8 && b <= 57u8)
+        || b == 33u8
+        || b == 35u8
+        || b == 36u8
+        || b == 37u8
+        || b == 38u8
+        || b == 39u8
+        || b == 42u8
+        || b == 43u8
+        || b == 45u8
+        || b == 46u8
+        || b == 94u8
+        || b == 95u8
+        || b == 96u8
+        || b == 124u8
+        || b == 126u8
+}
+
+priv fn is_valid_text_media_type(media: str) -> bool {
+    if !media.starts_with("text/") || media.len() <= 5 { return false }
+    for i in 5..media.len() {
+        if !is_http_tchar(media.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn parse_pointer(select: str) -> Option<Vec<str>> {
+    if select.len() == 0 {
+        return .Some([])
+    }
+    if select.byte(0) != 47u8 {
+        return .None
+    }
+    let path = select[1..select.len()].clone()
+    for i in 0..path.len() {
+        if path.byte(i) == 126u8 {
+            if i + 1 >= path.len() { return .None }
+            let next = path.byte(i + 1)
+            if next != 48u8 && next != 49u8 { return .None }
+        }
+    }
+    let raw_parts = path.split("/")
+    let parts: Vec<str> = Vec.with_capacity(raw_parts.len())
+    for part in raw_parts {
+        let unescaped = part.replace("~1", "/").replace("~0", "~")
+        parts.push(move unescaped)
+    }
+    .Some(parts)
+}
+
+priv fn parse_array_index(token: str) -> Option<u64> {
+    if token.len() == 0 { return .None }
+    if token.len() > 1 && token.byte(0) == 48u8 { return .None }
+    for i in 0..token.len() {
+        let b = token.byte(i)
+        if b < 48u8 || b > 57u8 { return .None }
+    }
+    let idx: Option<u64> = try { .Some(std.text.parse_u64(token)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    match idx {
+        .Some(n) if n <= 9007199254740991u64 => .Some(n),
+        .Some(_) | .None => .None,
+    }
+}
+
+priv fn is_string_schema(schema: std.json.Value) -> bool {
+    match schema.get_view("type") {
+        .Some(t) => t.as_str_view() is .Some("string"),
+        .None => match schema.get_view("enum") {
+            .Some(e) => match json_as_string_list(e.to_owned()) {
+                .Some(items) => items.len() > 0,
+                .None => false,
+            },
+            .None => false,
+        },
+    }
+}
+
+priv fn view_type(c: Catalog, initial: std.json.Value) -> Option<std.json.Value> {
+    let current = initial.clone()
+    let limit = c.types.len() + 1
+    for _ in 0..limit {
+        if current.get_view("$$ref") is .None {
+            return if current.is_object() { .Some(current) } else { .None }
+        }
+        current = resolve_schema(c, current)
+    }
+    .None
+}
+
+priv fn selected_schema(c: Catalog, output: std.json.Value, tokens: Vec<str>) -> Option<std.json.Value> {
+    let .Some(first) = view_type(c, output) else { return .None }
+    let schema = first
+    for token in tokens {
+        let is_array = match schema.get_view("type") {
+            .Some(t) => t.as_str_view() is .Some("array"),
+            .None => false,
+        }
+        let child: std.json.Value = if is_array {
+            let .Some(index) = parse_array_index(token) else { return .None }
+            if schema.get_view("maxItems") is .Some(max_val) {
+                let .Some(max_f) = max_val.as_f64() else { return .None }
+                if index.to_f64() >= max_f { return .None }
+            }
+            let .Some(items) = schema.get_view("items") else { return .None }
+            items.to_owned()
+        } else {
+            let .Some(props) = schema.get_view("properties") else { return .None }
+            let .Some(prop) = props.get_view(token) else { return .None }
+            prop.to_owned()
+        }
+        let .Some(resolved) = view_type(c, child) else { return .None }
+        schema = resolved
+    }
+    .Some(schema)
+}
+
+priv fn check_views(c: Catalog, id: str, cap: Capability, mut problems: Vec<str>) {
+    let .Some(views) = cap.views else { return }
+    if views.len() == 0 {
+        problems.push("${id} has invalid views")
+        return
+    }
+    for name in sorted_map_keys(views) {
+        let .Some(view) = views.get_view(name) else { continue }
+        let label = "${id} view ${name}"
+        if !is_valid_view_name(name) {
+            problems.push("${label} is invalid")
+        }
+        let .Some(tokens) = parse_pointer(view.select) else {
+            problems.push("${label} has an invalid pointer")
+            continue
+        }
+        let selected: Option<std.json.Value> = match cap.output {
+            .Some(out) => selected_schema(c, out, tokens),
+            .None => .None,
+        }
+        let .Some(schema) = selected else {
+            problems.push("${label} selects an unknown path")
+            continue
+        }
+        let media = view.content_media_type
+        if media != "application/json" && !(is_valid_text_media_type(media) && is_string_schema(schema)) {
+            problems.push("${label} has an incompatible media type")
+        }
+    }
+}
+
+priv fn check_preferences(c: Catalog, name: str, target: Target, mut problems: Vec<str>) {
+    let .Some(opts) = target.options else { return }
+    if json_get_path(opts, "cli", "flagCase") is .Some(raw_fc) {
+        let valid_fc = target.surfaces.contains("cli") && match raw_fc.as_str_view() {
+            .Some("exact") | .Some("kebab") | .Some("any") => true,
+            .Some(_) | .None => false,
+        }
+        if !valid_fc {
+            problems.push("target ${name} has invalid flagCase")
+        }
+    }
+    let .Some(preferred) = json_get_path(opts, "cli", "preferredViews") else { return }
+    if !preferred.is_object() || !target.surfaces.contains("cli") {
+        problems.push("target ${name} has invalid preferredViews")
+        return
+    }
+    for id in obj_sorted_keys(preferred) {
+        let .Some(order_val) = preferred.get_view(id) else { continue }
+        let cap_views: Option<Map<str, OutputView>> = capability_views_for_target(c, id, name)
+        let valid = match json_as_string_list(order_val.to_owned()) {
+            .Some(names) => {
+                if names.len() == 0 || has_repeat(names) {
+                    false
+                } else {
+                    match cap_views {
+                        .Some(views) => {
+                            let all_ok = true
+                            for vn in names {
+                                if !views.contains(vn) {
+                                    all_ok = false
+                                }
+                            }
+                            all_ok
+                        },
+                        .None => false,
+                    }
+                }
+            },
+            .None => false,
+        }
+        if !valid {
+            problems.push("target ${name} has invalid preferredViews for ${id}")
+        }
+    }
+}

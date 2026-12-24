@@ -1,0 +1,102 @@
+namespace acidcat.catalog.examples
+
+pub fn observatory_catalog() -> acidcat.catalog.Catalog {
+    let c = acidcat.catalog.Catalog.new(
+        .Some("Observatory"),
+        .Some("Control and monitor one backyard telescope dome and camera."),
+    )
+    c.scope("operator")
+    c.target("console", acidcat.catalog.Target {
+        surfaces: ["typescript"],
+        description: .Some("The desktop control console."),
+    })
+    c.target("shell", acidcat.catalog.Target {
+        surfaces: ["cli"],
+        description: .Some("Shell scripts and cron jobs."),
+        options: .Some(acidcat.catalog.json_object([
+            ("cli", acidcat.catalog.json_object([
+                ("preferredViews", acidcat.catalog.json_object([
+                    ("observatory.status.get", acidcat.catalog.json_strings(["summary"])),
+                ])),
+            ])),
+        ])),
+    })
+    c.target("assistant", acidcat.catalog.Target {
+        surfaces: ["mcp"],
+        description: .Some("Assistants, through an MCP server."),
+    })
+
+    let sky = c.def_type("SkyCondition", acidcat.catalog.json_object([
+        ("enum", acidcat.catalog.json_strings(["clear", "partly-cloudy", "overcast"])),
+    ]))
+    let dome_state = c.def_type("DomeState", acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+        ("required", acidcat.catalog.json_strings(["shutterOpen", "azimuthDeg", "sky"])),
+        ("properties", acidcat.catalog.json_object([
+            ("shutterOpen", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("boolean"))])),
+            ("azimuthDeg", acidcat.catalog.json_object([
+                ("type", acidcat.catalog.json_str("number")),
+                ("minimum", acidcat.catalog.json_int(0)),
+                ("maximum", acidcat.catalog.json_int(360)),
+            ])),
+            ("sky", sky.clone()),
+        ])),
+    ]))
+    let weather_lock = c.def_type("WeatherLock", acidcat.catalog.json_object([
+        ("type", acidcat.catalog.json_str("object")),
+        ("description", acidcat.catalog.json_str("The weather sensor locked the dome closed.")),
+        ("properties", acidcat.catalog.json_object([
+            ("sky", move sky),
+        ])),
+    ]))
+
+    c.capability("observatory.status.get", acidcat.catalog.Capability {
+        description: "Read the dome shutter state, azimuth and sky condition.",
+        audience: ["console", "shell", "assistant"],
+        access: .Some(acidcat.catalog.Access.Public),
+        output: .Some(dome_state.clone()),
+        views: .Some(acidcat.catalog.view_map([
+            ("summary", acidcat.catalog.OutputView {
+                select: "/sky",
+                content_media_type: "text/plain",
+            }),
+        ])),
+        read_only: true,
+        state: .Some(dome_state.clone()),
+    })
+    c.capability("observatory.dome.slew", acidcat.catalog.Capability {
+        description: "Rotate the dome to a target azimuth in degrees.",
+        audience: ["console", "shell"],
+        access: .Some(acidcat.catalog.Access.Scope { name: "operator" }),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["azimuthDeg"])),
+            ("properties", acidcat.catalog.json_object([
+                ("azimuthDeg", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("number")),
+                    ("minimum", acidcat.catalog.json_int(0)),
+                    ("maximum", acidcat.catalog.json_int(360)),
+                ])),
+                ("openShutter", acidcat.catalog.json_object([
+                    ("type", acidcat.catalog.json_str("boolean")),
+                ])),
+            ])),
+        ])),
+        output: .Some(dome_state.clone()),
+        failures: acidcat.catalog.schema_map([("WeatherLock", move weather_lock)]),
+        destructive: .Some(true),
+        idempotent: .Some(true),
+        input_property_audience: acidcat.catalog.audience_map([("openShutter", ["console"])]),
+    })
+    c.event("observatory.dome.moved", acidcat.catalog.Event {
+        description: "The dome finished moving or changed shutter state.",
+        audience: ["console", "assistant"],
+        access: .Some(acidcat.catalog.Access.Public),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("properties", acidcat.catalog.json_object([])),
+        ])),
+        payload: .Some(move dome_state),
+    })
+    c
+}

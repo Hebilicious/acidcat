@@ -26,7 +26,8 @@ const unselectablePrompt: ShikiTransformer = {
 };
 
 const colored = async (code: string, language: string): Promise<string> => {
-  const lang = isBundledLanguage(language) ? language : "text";
+  const mapped = language === "blood" ? "rust" : language;
+  const lang = isBundledLanguage(mapped) ? mapped : "text";
   if (lang !== "text") await highlighter.loadLanguage(lang);
   return highlighter.codeToHtml(code.replace(/\n$/, ""), { lang, theme: codeTheme.name ?? "acidcat", transformers: [unselectablePrompt] }).replace(/^<pre /, '<pre dir="ltr" ');
 };

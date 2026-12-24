@@ -79,6 +79,15 @@ const sources: Readonly<Partial<Record<string, Source>>> = {
       { uses: /\boffline_only\(/, start: /let offline_only = / },
     ],
   },
+  blood: {
+    kind: "code",
+    header: [/^namespace aircon\.catalog$/, /let c = acidcat\.catalog\.Catalog\.new\(/],
+    calls: { target: "c\\.target", type: "c\\.def_type", capability: "c\\.capability", event: "c\\.event" },
+    helpers: [
+      { uses: /\bsetting\(/, start: /^priv fn setting\(/ },
+      { uses: /\boffline_only\b/, start: /let offline_only = / },
+    ],
+  },
   pkl: {
     kind: "pkl",
     header: [/^amends /, /^title = /, /^description = /],

@@ -1,0 +1,833 @@
+namespace acidcat.catalog
+
+@derive(std.Eq)
+pub struct Scope {
+    pub name: str,
+}
+
+@derive(std.Eq)
+pub enum Access {
+    Public,
+    Scope { name: str },
+    All { rules: Vec<Access> },
+    Any { rules: Vec<Access> },
+}
+
+pub fn Access.to_json(a: Access) -> std.json.Value {
+    match a {
+        .Public => json_str("public"),
+        .Scope { name } => json_str(name),
+        .All { rules } => {
+            let items: Vec<std.json.Value> = Vec.with_capacity(rules.len())
+            for r in rules {
+                items.push(r.to_json())
+            }
+            json_object([("all", json_array(move items))])
+        },
+        .Any { rules } => {
+            let items: Vec<std.json.Value> = Vec.with_capacity(rules.len())
+            for r in rules {
+                items.push(r.to_json())
+            }
+            json_object([("any", json_array(move items))])
+        },
+    }
+}
+
+pub fn Access.from_json(v: std.json.Value) -> Option<Access> {
+    match v {
+        .Str { value } => if value == "public" {
+            .Some(Access.Public)
+        } else {
+            .Some(Access.Scope { name: value.clone() })
+        },
+        .Object { .. } => {
+            if v.get_view("all") is .Some(arr) {
+                let .Some(rules) = access_list_from_json(arr.to_owned()) else { return .None }
+                return .Some(Access.All { rules })
+            }
+            if v.get_view("any") is .Some(arr) {
+                let .Some(rules) = access_list_from_json(arr.to_owned()) else { return .None }
+                return .Some(Access.Any { rules })
+            }
+            .None
+        },
+        .Null | .Bool { .. } | .Number { .. } | .List { .. } => .None,
+    }
+}
+
+priv fn access_list_from_json(v: std.json.Value) -> Option<Vec<Access>> {
+    match v {
+        .List { items } => {
+            let out: Vec<Access> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                let .Some(rule) = Access.from_json(items.get(i).clone()) else { return .None }
+                out.push(move rule)
+            }
+            .Some(out)
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => .None,
+    }
+}
+
+@derive(std.Eq)
+pub struct CatalogError {
+    pub problems: Vec<str>,
+}
+
+pub fn CatalogError.format(e: CatalogError) -> str {
+    let body = std.text.join(e.problems, "\n")
+    "the catalog does not conform:\n${body}"
+}
+
+pub struct Target {
+    pub surfaces: Vec<str> = [],
+    pub description: Option<str> = .None,
+    pub options: Option<std.json.Value> = .None,
+}
+
+pub struct Capability {
+    pub description: str,
+    pub audience: Vec<str> = [],
+    pub access: Option<Access> = .None,
+    pub input: Option<std.json.Value> = .None,
+    pub output: Option<std.json.Value> = .None,
+    pub views: Option<Map<str, OutputView>> = .None,
+    pub failures: Map<str, std.json.Value> = Map.new(),
+    pub read_only: bool = false,
+    pub destructive: Option<bool> = .None,
+    pub idempotent: Option<bool> = .None,
+    pub state: Option<std.json.Value> = .None,
+    pub input_property_audience: Map<str, Vec<str>> = Map.new(),
+}
+
+pub struct Event {
+    pub description: str,
+    pub audience: Vec<str> = [],
+    pub access: Option<Access> = .None,
+    pub input: Option<std.json.Value> = .None,
+    pub payload: Option<std.json.Value> = .None,
+}
+
+priv struct NamedTarget {
+    name: str,
+    value: Target,
+}
+
+priv struct NamedType {
+    name: str,
+    value: std.json.Value,
+}
+
+priv struct NamedCapability {
+    name: str,
+    value: Capability,
+}
+
+priv struct NamedEvent {
+    name: str,
+    value: Event,
+}
+
+pub struct Catalog {
+    priv scopes: Option<Vec<Scope>>,
+    priv title: Option<str>,
+    priv description: Option<str>,
+    priv targets: Vec<NamedTarget>,
+    priv types: Vec<NamedType>,
+    priv capabilities: Vec<NamedCapability>,
+    priv events: Vec<NamedEvent>,
+    priv duplicates: Vec<str>,
+}
+
+pub fn Catalog.new(title: Option<str>, description: Option<str>) -> Catalog {
+    Catalog {
+        scopes: .None,
+        title: title.clone(),
+        description: description.clone(),
+        targets: [],
+        types: [],
+        capabilities: [],
+        events: [],
+        duplicates: [],
+    }
+}
+
+pub fn Catalog.scope(mut c: Catalog, name: str) {
+    let next = Scope { name: name.clone() }
+    match move c.scopes {
+        .Some(list) => {
+            list.push(move next)
+            c.scopes = .Some(move list)
+        },
+        .None => {
+            c.scopes = .Some([move next])
+        },
+    }
+}
+
+pub fn Catalog.scopes(mut c: Catalog, names: Vec<str>) {
+    let list: Vec<Scope> = Vec.with_capacity(names.len())
+    for name in names {
+        list.push(Scope { name: name.clone() })
+    }
+    c.scopes = .Some(move list)
+}
+
+pub fn Catalog.target(mut c: Catalog, name: str, move target: Target) {
+    if c.has_target(name) {
+        c.duplicates.push("the target ${name} is declared twice")
+    }
+    c.targets.push(NamedTarget { name: name.clone(), value: move target })
+}
+
+pub fn Catalog.def_type(mut c: Catalog, name: str, move schema: std.json.Value) -> std.json.Value {
+    if c.type_named(name) is .Some(_) {
+        c.duplicates.push("the type ${name} is declared twice")
+    }
+    c.types.push(NamedType { name: name.clone(), value: move schema })
+    Catalog.type_ref(name)
+}
+
+pub fn Catalog.type_ref(name: str) -> std.json.Value {
+    json_object([("$$ref", json_str("#/$$defs/${name}"))])
+}
+
+pub fn Catalog.where_schema(mut c: Catalog, item: std.json.Value) -> std.json.Value {
+    let resolved = resolve_schema(c, item)
+    let filters: Vec<std.json.Value> = []
+    if resolved.get_view("properties") is .Some(props) {
+        let props_val = props.to_owned()
+        for field in obj_sorted_keys(props_val) {
+            let .Some(schema_view) = props_val.get_view(field) else { continue }
+            let schema = schema_view.to_owned()
+            if !schema.is_object() { continue }
+            let .Some(values) = c.filter_value_schema(schema) else { continue }
+            filters.push(json_object([
+                ("properties", json_object([
+                    ("field", json_object([("const", json_str(field))])),
+                    ("op", json_object([("enum", json_strings(["=", "!="]))])),
+                    ("values", json_object([
+                        ("items", move values),
+                        ("minItems", json_int(1)),
+                        ("type", json_str("array")),
+                    ])),
+                ])),
+                ("required", json_strings(["field", "op", "values"])),
+                ("type", json_str("object")),
+            ]))
+        }
+    }
+    if filters.len() == 0 {
+        c.duplicates.push("the item schema of where_schema has no filterable field: an enum of strings, a string, an integer, a number, a boolean, or an array of one of them")
+    }
+    json_object([
+        ("description", json_str("Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).")),
+        ("items", json_object([("anyOf", json_array(move filters))])),
+        ("type", json_str("array")),
+    ])
+}
+
+pub fn Catalog.capability(mut c: Catalog, id: str, move capability: Capability) {
+    if c.has_capability(id) {
+        c.duplicates.push("the capability ${id} is declared twice")
+    }
+    c.capabilities.push(NamedCapability { name: id.clone(), value: move capability })
+}
+
+pub fn Catalog.event(mut c: Catalog, id: str, move event: Event) {
+    if c.has_event(id) {
+        c.duplicates.push("the event ${id} is declared twice")
+    }
+    c.events.push(NamedEvent { name: id.clone(), value: move event })
+}
+
+pub fn Catalog.validate(c: Catalog) -> Vec<str> {
+    let problems: Vec<str> = Vec.with_capacity(c.duplicates.len())
+    for d in c.duplicates {
+        problems.push(d.clone())
+    }
+
+    for entry in c.targets {
+        let name = entry.name
+        let target = entry.value
+        if !is_valid_name(name) {
+            problems.push("the target name ${name} is malformed")
+        }
+        check_preferences(c, name, target, mut problems)
+        if target.surfaces.len() == 0 {
+            problems.push("the target ${name} has no surfaces")
+        }
+        if has_repeat(target.surfaces) {
+            problems.push("the target ${name} repeats a surface")
+        }
+        for surface in target.surfaces {
+            if !is_valid_name(surface) {
+                problems.push("the target ${name} names the malformed surface ${surface}")
+            }
+        }
+    }
+
+    for entry in c.types {
+        let name = entry.name
+        let schema = entry.value
+        if !is_valid_type_name(name) {
+            problems.push("the type name ${name} is malformed")
+        }
+        if !schema.is_object() {
+            problems.push("the type ${name} is not a JSON object")
+        }
+        for problem in c.reference_problems(schema) {
+            problems.push("the type ${name} ${problem}")
+        }
+    }
+
+    for entry in c.capabilities {
+        let id = entry.name
+        let cap = entry.value
+        if cap.input is .Some(s) {
+            if !s.is_object() { problems.push("${id} input is not a JSON object") }
+        }
+        if cap.output is .Some(s) {
+            if !s.is_object() { problems.push("${id} output is not a JSON object") }
+        }
+        if cap.state is .Some(s) {
+            if !s.is_object() { problems.push("${id} state is not a JSON object") }
+        }
+        for tag in sorted_map_keys(cap.failures) {
+            if cap.failures.get_view(tag) is .Some(s) {
+                if !s.is_object() { problems.push("${id} failure ${tag} is not a JSON object") }
+            }
+        }
+
+        c.entry_problems(id, cap.description, cap.audience, cap.input, mut problems)
+
+        let resolved_input: Option<std.json.Value> = match cap.input {
+            .Some(s) => .Some(resolve_schema(c, s)),
+            .None => .None,
+        }
+        for field in sorted_map_keys(cap.input_property_audience) {
+            let has_prop = match resolved_input {
+                .Some(s) => match s.get_view("properties") {
+                    .Some(props) => props.get_view(field) is .Some(_),
+                    .None => false,
+                },
+                .None => false,
+            }
+            let is_required = match resolved_input {
+                .Some(s) => match s.get_view("required") {
+                    .Some(req) => match json_as_string_list(req.to_owned()) {
+                        .Some(names) => names.contains(field),
+                        .None => false,
+                    },
+                    .None => false,
+                },
+                .None => false,
+            }
+            if !has_prop || is_required {
+                problems.push("${id} inputPropertyAudience needs an optional property ${field}")
+            }
+            if cap.input_property_audience.get_view(field) is .Some(targets_view) {
+                let targets = targets_view.to_owned()
+                let outside = false
+                for target_name in targets {
+                    if !cap.audience.contains(target_name) {
+                        outside = true
+                    }
+                }
+                if has_repeat(targets) || outside {
+                    problems.push("${id} inputPropertyAudience.${field} must name distinct targets in the audience")
+                }
+            }
+        }
+
+        check_views(c, id, cap, mut problems)
+
+        if cap.input is .Some(s) {
+            for problem in c.reference_problems(s) { problems.push("${id} ${problem}") }
+        }
+        if cap.output is .Some(s) {
+            for problem in c.reference_problems(s) { problems.push("${id} ${problem}") }
+        }
+        if cap.state is .Some(s) {
+            for problem in c.reference_problems(s) { problems.push("${id} ${problem}") }
+        }
+        for tag in sorted_map_keys(cap.failures) {
+            if cap.failures.get_view(tag) is .Some(s) {
+                for problem in c.reference_problems(s.to_owned()) { problems.push("${id} ${problem}") }
+            }
+        }
+    }
+
+    for entry in c.events {
+        let id = entry.name
+        let ev = entry.value
+        if c.has_capability(id) {
+            problems.push("${id} is both a capability and an event")
+        }
+        if ev.input is .Some(s) {
+            if !s.is_object() { problems.push("${id} input is not a JSON object") }
+        }
+        if ev.payload is .Some(s) {
+            if !s.is_object() { problems.push("${id} payload is not a JSON object") }
+        }
+        c.entry_problems(id, ev.description, ev.audience, ev.input, mut problems)
+        if ev.payload is .Some(s) {
+            if s.is_object() && !c.describes_object(s) {
+                problems.push("${id} payload does not describe an object")
+            }
+        }
+        if ev.input is .Some(s) {
+            for problem in c.reference_problems(s) { problems.push("${id} ${problem}") }
+        }
+        if ev.payload is .Some(s) {
+            for problem in c.reference_problems(s) { problems.push("${id} ${problem}") }
+        }
+    }
+
+    problems
+}
+
+pub fn Catalog.to_json(c: Catalog) -> std.json.Value fails { CatalogError } {
+    let problems = c.validate()
+    if problems.len() > 0 {
+        fail CatalogError { problems }
+    }
+    let doc = std.json.object()
+    doc.push("acidcat", json_str("0.1"))
+    if c.title is .Some(title) {
+        if title.len() > 0 {
+            doc.push("title", json_str(title))
+        }
+    }
+    if c.description is .Some(description) {
+        if description.len() > 0 {
+            doc.push("description", json_str(description))
+        }
+    }
+
+    let targets_obj = std.json.object()
+    for entry in c.targets {
+        let t_obj = std.json.object()
+        t_obj.push("surfaces", json_strings(entry.value.surfaces))
+        if entry.value.description is .Some(d) {
+            if d.len() > 0 {
+                t_obj.push("description", json_str(d))
+            }
+        }
+        if entry.value.options is .Some(opts) {
+            t_obj.push("options", opts)
+        }
+        targets_obj.push(entry.name, t_obj.finish())
+    }
+    doc.push("targets", targets_obj.finish())
+
+    if c.scopes is .Some(scope_list) {
+        let names: Vec<str> = Vec.with_capacity(scope_list.len())
+        for s in scope_list {
+            names.push(s.name.clone())
+        }
+        doc.push("scopes", json_strings(names))
+    }
+
+    if c.types.len() > 0 {
+        let defs_obj = std.json.object()
+        for entry in c.types {
+            defs_obj.push(entry.name, entry.value)
+        }
+        doc.push("$$defs", defs_obj.finish())
+    }
+
+    let caps_obj = std.json.object()
+    for entry in c.capabilities {
+        let cap = entry.value
+        let out = std.json.object()
+        out.push("description", json_str(cap.description))
+        out.push("audience", json_strings(cap.audience))
+        if cap.access is .Some(a) {
+            out.push("access", a.to_json())
+        }
+        if cap.input is .Some(s) { out.push("input", s) }
+        if cap.output is .Some(s) { out.push("output", s) }
+        if cap.views is .Some(views) {
+            let v_obj = std.json.object()
+            for vname in sorted_map_keys(views) {
+                if views.get_view(vname) is .Some(v) {
+                    v_obj.push(vname, json_object([
+                        ("select", json_str(v.select)),
+                        ("contentMediaType", json_str(v.content_media_type)),
+                    ]))
+                }
+            }
+            out.push("views", v_obj.finish())
+        }
+        if cap.failures.len() > 0 {
+            let f_obj = std.json.object()
+            for tag in sorted_map_keys(cap.failures) {
+                if cap.failures.get_view(tag) is .Some(s) {
+                    f_obj.push(tag, s.to_owned())
+                }
+            }
+            out.push("failures", f_obj.finish())
+        }
+        if cap.read_only {
+            out.push("readOnly", json_bool(true))
+        }
+        if cap.destructive is .Some(d) {
+            out.push("destructive", json_bool(d))
+        }
+        if cap.idempotent is .Some(idem) {
+            out.push("idempotent", json_bool(idem))
+        }
+        if cap.state is .Some(s) { out.push("state", s) }
+        if cap.input_property_audience.len() > 0 {
+            let ipa_obj = std.json.object()
+            for field in sorted_map_keys(cap.input_property_audience) {
+                if cap.input_property_audience.get_view(field) is .Some(targets) {
+                    ipa_obj.push(field, json_strings(targets.to_owned()))
+                }
+            }
+            out.push("inputPropertyAudience", ipa_obj.finish())
+        }
+        caps_obj.push(entry.name, out.finish())
+    }
+    doc.push("capabilities", caps_obj.finish())
+
+    if c.events.len() > 0 {
+        let evs_obj = std.json.object()
+        for entry in c.events {
+            let ev = entry.value
+            let out = std.json.object()
+            out.push("description", json_str(ev.description))
+            out.push("audience", json_strings(ev.audience))
+            if ev.access is .Some(a) {
+                out.push("access", a.to_json())
+            }
+            if ev.input is .Some(s) { out.push("input", s) }
+            if ev.payload is .Some(s) { out.push("payload", s) }
+            evs_obj.push(entry.name, out.finish())
+        }
+        doc.push("events", evs_obj.finish())
+    }
+
+    doc.finish()
+}
+
+pub fn Catalog.render(c: Catalog) -> str fails { CatalogError } {
+    canonical_text(c.to_json()?)?
+}
+
+priv fn Catalog.entry_problems(
+    c: Catalog,
+    id: str,
+    description: str,
+    audience: Vec<str>,
+    input: Option<std.json.Value>,
+    mut problems: Vec<str>,
+) {
+    if id.len() > 128 || !is_valid_id(id) {
+        problems.push("the id ${id} is malformed")
+    }
+    if description.trim().len() == 0 {
+        problems.push("${id} has no description")
+    }
+    if has_repeat(audience) {
+        problems.push("${id} repeats a target in its audience")
+    }
+    for target in audience {
+        if !c.has_target(target) {
+            problems.push("${id} names the undeclared target ${target}")
+        }
+    }
+    if input is .Some(s) {
+        if s.is_object() && !c.describes_object(s) {
+            problems.push("${id} input does not describe an object")
+        }
+    }
+}
+
+priv fn Catalog.has_target(c: Catalog, name: str) -> bool {
+    for entry in c.targets {
+        if entry.name == name { return true }
+    }
+    false
+}
+
+priv fn Catalog.has_capability(c: Catalog, id: str) -> bool {
+    for entry in c.capabilities {
+        if entry.name == id { return true }
+    }
+    false
+}
+
+priv fn Catalog.has_event(c: Catalog, id: str) -> bool {
+    for entry in c.events {
+        if entry.name == id { return true }
+    }
+    false
+}
+
+priv fn capability_views_for_target(c: Catalog, id: str, target: str) -> Option<Map<str, OutputView>> {
+    for entry in c.capabilities {
+        if entry.name == id && entry.value.audience.contains(target) {
+            return entry.value.views.clone()
+        }
+    }
+    .None
+}
+
+priv fn Catalog.type_named(c: Catalog, name: str) -> Option<std.json.Value> {
+    for entry in c.types {
+        if entry.name == name { return .Some(entry.value.clone()) }
+    }
+    .None
+}
+
+priv fn resolve_schema(c: Catalog, schema: std.json.Value) -> std.json.Value {
+    if schema.get_view("$$ref") is .Some(ref_val) {
+        if ref_val.as_str_view() is .Some(ref_text) {
+            if parse_reference(ref_text.to_owned()) is .Some(type_name) {
+                if c.type_named(type_name) is .Some(resolved) {
+                    return resolved
+                }
+            }
+        }
+    }
+    schema.clone()
+}
+
+priv fn Catalog.describes_object(c: Catalog, schema: std.json.Value) -> bool {
+    match resolve_schema(c, schema).get_view("type") {
+        .Some(t) => t.as_str_view() is .Some("object"),
+        .None => false,
+    }
+}
+
+priv fn Catalog.reference_problems(c: Catalog, schema: std.json.Value) -> Vec<str> {
+    let problems: Vec<str> = []
+    c.visit_references(schema, mut problems)
+    problems
+}
+
+priv fn Catalog.visit_references(c: Catalog, value: std.json.Value, mut problems: Vec<str>) {
+    match value {
+        .Object { .. } => {
+            if value.get_view("$$defs") is .Some(_) {
+                problems.push("carries its own $$defs; declare shared types with def_type()")
+            }
+            if value.get_view("$$ref") is .Some(ref_val) {
+                let known = match ref_val.as_str_view() {
+                    .Some(text) => match parse_reference(text.to_owned()) {
+                        .Some(name) => c.type_named(name) is .Some(_),
+                        .None => false,
+                    },
+                    .None => false,
+                }
+                if !known {
+                    let display = match ref_val.as_str_view() {
+                        .Some(text) => text.to_owned(),
+                        .None => ref_val.encode(),
+                    }
+                    problems.push("references ${display}, which is not a type")
+                }
+            }
+            for key in obj_sorted_keys(value) {
+                if value.get_view(key) is .Some(child) {
+                    c.visit_references(child.to_owned(), mut problems)
+                }
+            }
+        },
+        .List { items } => {
+            for i in 0..items.len() {
+                c.visit_references(items.get(i).clone(), mut problems)
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => {},
+    }
+}
+
+priv fn is_filterable_type_name(kind: str) -> bool {
+    kind == "string" || kind == "integer" || kind == "number" || kind == "boolean"
+}
+
+priv fn Catalog.filter_value_schema(c: Catalog, schema: std.json.Value) -> Option<std.json.Value> {
+    if c.is_filterable_scalar(schema) {
+        return .Some(schema.clone())
+    }
+    let resolved = resolve_schema(c, schema)
+    let is_array = match resolved.get_view("type") {
+        .Some(t) => t.as_str_view() is .Some("array"),
+        .None => false,
+    }
+    if is_array {
+        if resolved.get_view("items") is .Some(items) {
+            let owned_items = items.to_owned()
+            if owned_items.is_object() && c.is_filterable_scalar(owned_items) {
+                return .Some(owned_items)
+            }
+        }
+    }
+    .None
+}
+
+priv fn Catalog.is_scalar_filter_schema(c: Catalog, schema: std.json.Value) -> bool {
+    let resolved = resolve_schema(c, schema)
+    if resolved.get_view("enum") is .Some(ev) {
+        if json_as_string_list(ev.to_owned()) is .Some(items) {
+            if items.len() > 0 { return true }
+        }
+    }
+    if resolved.get_view("type") is .Some(tv) {
+        if tv.as_str_view() is .Some(kind) {
+            if is_filterable_type_name(kind.to_owned()) { return true }
+        }
+    }
+    false
+}
+
+priv fn Catalog.is_null_schema(c: Catalog, schema: std.json.Value) -> bool {
+    match resolve_schema(c, schema).get_view("type") {
+        .Some(t) => t.as_str_view() is .Some("null"),
+        .None => false,
+    }
+}
+
+priv fn Catalog.is_filterable_scalar(c: Catalog, schema: std.json.Value) -> bool {
+    if c.is_scalar_filter_schema(schema) {
+        return true
+    }
+    let resolved = resolve_schema(c, schema)
+    if resolved.get_view("enum") is .Some(ev) {
+        if ev is .List { items } {
+            if items.len() > 0 {
+                let all_ok = true
+                let has_str = false
+                for i in 0..items.len() {
+                    match items.get(i) {
+                        .Str { .. } => { has_str = true },
+                        .Null => {},
+                        .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => { all_ok = false },
+                    }
+                }
+                if all_ok && has_str { return true }
+            }
+        }
+    }
+    if resolved.get_view("type") is .Some(tv) {
+        if json_as_string_list(tv.to_owned()) is .Some(types) {
+            if types.len() == 2 && types.contains("null") {
+                for kind in types {
+                    if kind != "null" && is_filterable_type_name(kind) {
+                        return true
+                    }
+                }
+            }
+        }
+    }
+    let has_any = resolved.get_view("anyOf") is .Some(_)
+    let has_one = resolved.get_view("oneOf") is .Some(_)
+    if has_any != has_one {
+        let union_opt = if has_any { resolved.get_view("anyOf") } else { resolved.get_view("oneOf") }
+        if union_opt is .Some(uv) {
+            if uv is .List { items } {
+                if items.len() == 2 {
+                    let first = items.get(0).clone()
+                    let second = items.get(1).clone()
+                    if first.is_object() && second.is_object() {
+                        if (c.is_null_schema(first) && c.is_scalar_filter_schema(second))
+                            || (c.is_null_schema(second) && c.is_scalar_filter_schema(first))
+                        {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn is_lower_alpha(b: u8) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+priv fn is_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_lower_alnum(b: u8) -> bool {
+    is_lower_alpha(b) || is_digit(b)
+}
+
+priv fn is_valid_id_segment(seg: str) -> bool {
+    if seg.len() == 0 || !is_lower_alpha(seg.byte(0)) { return false }
+    let prev_dash = false
+    for i in 1..seg.len() {
+        let b = seg.byte(i)
+        if b == 45u8 {
+            if prev_dash { return false }
+            prev_dash = true
+        } else if is_lower_alnum(b) {
+            prev_dash = false
+        } else {
+            return false
+        }
+    }
+    !prev_dash
+}
+
+priv fn is_valid_id(id: str) -> bool {
+    let parts = id.split(".")
+    if parts.len() < 2 { return false }
+    for part in parts {
+        if !is_valid_id_segment(part) { return false }
+    }
+    true
+}
+
+priv fn is_valid_name_part(part: str) -> bool {
+    if part.len() == 0 || !is_lower_alpha(part.byte(0)) { return false }
+    for i in 1..part.len() {
+        let b = part.byte(i)
+        if !is_lower_alnum(b) && b != 45u8 { return false }
+    }
+    true
+}
+
+priv fn is_valid_name(name: str) -> bool {
+    let parts = name.split(":")
+    if parts.len() == 1 {
+        is_valid_name_part(parts[0])
+    } else if parts.len() == 2 {
+        is_valid_name_part(parts[0]) && is_valid_name_part(parts[1])
+    } else {
+        false
+    }
+}
+
+priv fn is_valid_type_name(name: str) -> bool {
+    if name.len() == 0 || !is_alpha(name.byte(0)) { return false }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        if !is_alpha(b) && !is_digit(b) && b != 95u8 { return false }
+    }
+    true
+}
+
+priv fn parse_reference(text: str) -> Option<str> {
+    if !text.starts_with("#/$$defs/") { return .None }
+    let name = text[8..text.len()].clone()
+    if is_valid_type_name(name) { .Some(name) } else { .None }
+}
+
+priv fn has_repeat(values: Vec<str>) -> bool {
+    let seen: Set<str> = Set.new()
+    for value in values {
+        if !seen.insert(value.clone()) { return true }
+    }
+    false
+}

@@ -20,6 +20,7 @@ jobs:
     outputs:
       npm: ${{ steps.detect.outputs.npm }}
       catalog_other: ${{ steps.detect.outputs.catalog_other }}
+      blood: ${{ steps.detect.outputs.blood }}
       model: ${{ steps.detect.outputs.model }}
       cli_generate: ${{ steps.detect.outputs.cli_generate }}
       core_suite_self: ${{ steps.detect.outputs.core_suite_self }}
@@ -67,8 +68,8 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-ci
         with:
-          tools: "pkl kazix rust go"
-          cache-key: pkl-kazix-rust-go
+          tools: "pkl kazix rust go blood"
+          cache-key: pkl-kazix-rust-go-blood
           save-pnpm-store: "true"
       - run: moon run check lint conflict-markers kazix npm-packages go-modules typecheck ci-verify benchmarks:typecheck
 
@@ -100,6 +101,21 @@ jobs:
           tools: "pkl python uv"
           cache-key: pkl-python-uv
       - run: moon run catalog-pkl:test catalog-python:test catalog-python:package
+
+  blood:
+    name: Blood catalog
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.blood != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          tools: "blood"
+          cache-key: blood
+      - run: moon run catalog-blood:test
 
   model:
     name: Formal models
@@ -267,9 +283,9 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-ci
         with:
-          tools: "pkl python uv rust go"
+          tools: "pkl python uv rust go blood"
           capnp: "true"
-          cache-key: pkl-python-uv-rust-go
+          cache-key: pkl-python-uv-rust-go-blood
           rust-workspaces: |
             examples/aircon/catalog/rust
             examples/aircon/core-rust
@@ -325,6 +341,7 @@ jobs:
       - checks
       - npm
       - catalog-other
+      - blood
       - model
       - cli-generate
       - core-suite-self
