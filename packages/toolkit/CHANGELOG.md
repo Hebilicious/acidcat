@@ -1,5 +1,11 @@
 # @acid-cat/toolkit
 
+## [0.58.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.2...npm/v0.58.0) (2026-12-24)
+
+### Features
+
+- add acid-cat generate blood, Aircon Blood core, core-suite interop, and explorer coverage ([#583](https://github.com/Hebilicious/acidcat/pull/583), [`1f238fe`](https://github.com/Hebilicious/acidcat/commit/1f238fec0f631f539ffdccc4d628ce86a689461a))
+
 ## [0.57.2](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.1...npm/v0.57.2) (2026-12-23)
 
 ## [0.57.1](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.0...npm/v0.57.1) (2026-12-22)
