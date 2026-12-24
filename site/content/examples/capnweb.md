@@ -2,7 +2,7 @@
 title: A Cap'n Web API
 description: A Cap'n Web API on a session of the TypeScript core, with typed methods over HTTP batches and WebSockets.
 sidebar:
-  order: 8
+  order: 9
   label: Cap'n Web
 tableOfContents: false
 ---

@@ -382,6 +382,56 @@ The catalog conforms.
 ```
 
 </TabItem>
+<TabItem for="core-blood">
+
+A Blood package holds the catalog builder and `AppBackend` layer:
+
+```blood title="main.blood"
+namespace home
+
+pub fn build_app() -> Result<acidcat.core.App, str> {
+    let cat = acidcat.catalog.Catalog.new(.Some("Air conditioner"), .None)
+    cat.target("app", acidcat.catalog.Target { surfaces: ["blood", "webmcp"] })
+    cat.target("cli", acidcat.catalog.Target { surfaces: ["cli"] })
+    cat.target("mcp", acidcat.catalog.Target { surfaces: ["mcp"] })
+    cat.target("api", acidcat.catalog.Target { surfaces: ["http"] })
+    let offline = cat.def_type("Offline", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("object"))]))
+    cat.capability("aircon.power.set", acidcat.catalog.Capability {
+        description: "Turn the unit on or off.",
+        audience: ["app", "cli", "mcp", "api"],
+        destructive: .Some(true),
+        idempotent: .Some(true),
+        input: .Some(acidcat.catalog.json_object([
+            ("type", acidcat.catalog.json_str("object")),
+            ("required", acidcat.catalog.json_strings(["on"])),
+            ("properties", acidcat.catalog.json_object([
+                ("on", acidcat.catalog.json_object([("type", acidcat.catalog.json_str("boolean"))])),
+            ])),
+        ])),
+        failures: acidcat.catalog.schema_map([("Offline", offline)]),
+    })
+    acidcat.core.App.from_catalog(cat, acidcat.core.AppBuildOptions {})
+}
+```
+
+- `App.from_catalog` compiles every schema once and validates the catalog.
+- Provide an `AppBackend` shareable service layer to run handlers; return `HandlerOutcome.value(...)` or `HandlerOutcome.failure(...)`.
+- `app.render_catalog()` writes the canonical catalog JSON.
+
+Write the catalog and check it:
+
+```sh
+blood run home.catalog > aircon.acidcat.json
+npx @acid-cat/cli check aircon.acidcat.json
+```
+
+The command prints:
+
+```txt
+The catalog conforms.
+```
+
+</TabItem>
 <TabItem for="your-own-core">
 
 <OwnCore />
@@ -498,6 +548,35 @@ Flags:
 ```
 
 </TabItem>
+<TabItem for="core-blood">
+
+```blood title="cli.blood"
+namespace home
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Ok(app) = build_app() else { return 1u8 }
+        let code = provide { HomeBackend } {
+            acidcat.core.run_cli_process(app, acidcat.core.CliOptions { name: "home", version: "0.1.0" }, collect_args())
+        }
+        code.to_u8()
+    }
+}
+```
+
+```sh
+$ blood build home.main -o home
+$ ./home aircon power set --on
+$ ./home aircon power set --help
+Usage: home aircon power set --on
+
+Turn the unit on or off.
+
+Flags:
+  --on
+```
+
+</TabItem>
 </EcosystemTabs>
 
 The command line has one command for each capability in the target of the `cli` target. The segments of the id give the path of the command. The capability has no output schema, so its value is `null`, and the command line writes nothing for it. The command `listCatalog` lists every command.
@@ -563,6 +642,26 @@ func main() {
 ```
 
 Run `go build -o mcp ./cmd/mcp`, then give the command `./mcp` to your MCP client.
+
+</TabItem>
+<TabItem for="core-blood">
+
+```blood title="mcp.blood"
+namespace home
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Ok(app) = build_app() else { return 1u8 }
+        let opts = acidcat.core.McpStdioOptions { name: "home", version: "0.1.0" }
+        let _ = provide { HomeBackend } {
+            acidcat.core.run_mcp_stdio(app, opts, [], .None)
+        }
+        0u8
+    }
+}
+```
+
+Build the binary with `blood build home.mcp -o mcp`, then give `./mcp` to your MCP client.
 
 </TabItem>
 </EcosystemTabs>
@@ -693,6 +792,40 @@ func main() {
 Start it with `go run ./cmd/serve`.
 
 </TabItem>
+<TabItem for="core-blood">
+
+`HttpRoute.surface` and `HttpRoute.mcp` mount the HTTP and MCP surfaces on an `HttpRouteTable`, served by `serve_http_until_cancelled`.
+
+```blood title="serve.blood"
+namespace home
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Ok(app) = build_app() else { return 1u8 }
+        let cancel = acidcat.core.CancelToken.new()
+        let mcp = acidcat.core.McpSurface.new(app, acidcat.core.McpHttpOptions { name: "home", version: "0.1.0" }, [], .None)
+        let routes = acidcat.core.HttpRouteTable.from_routes([
+            acidcat.core.HttpRoute.mcp("/mcp", mcp),
+            acidcat.core.HttpRoute.surface("/", app, acidcat.core.HttpSurfaceOptions {}, .None),
+        ])
+        let _ = provide { HomeBackend } {
+            acidcat.core.serve_http_until_cancelled(
+                acidcat.core.HttpListen.Tcp { host: "127.0.0.1", port: 3000u16 },
+                routes,
+                cancel,
+                |url| { std.sys.Stdio.println(url) },
+            )
+        }
+        routes.release()
+        cancel.release()
+        0u8
+    }
+}
+```
+
+Start it with `blood run home.serve`.
+
+</TabItem>
 </EcosystemTabs>
 
 The server prints `http://127.0.0.1:3000`. Call the capability from another terminal:
@@ -765,6 +898,11 @@ The Rust core has no WebMCP surface, because WebMCP runs in a web page and the R
 The Go core has no WebMCP surface, because WebMCP runs in a web page and the Go core runs as a process. Its catalog can still list the `webmcp` surface, so a page on a TypeScript core can serve the same target.
 
 </TabItem>
+<TabItem for="core-blood">
+
+The Blood core has no WebMCP surface, because WebMCP runs in a web page and the Blood core runs as a process. Its catalog can still list the `webmcp` surface, so a page on a TypeScript core can serve the same target.
+
+</TabItem>
 </EcosystemTabs>
 
 Bundle `page.ts` for the browser with your bundler, and load it in the page. In a browser with WebMCP, the tool `aircon.power.set` appears, and the status goes to `ready`. The [example pages](/examples/web-page/) show the status, and remove a tool while its capability is unavailable.
@@ -821,6 +959,11 @@ The TypeScript surface is for TypeScript code, so the Rust core does not serve i
 The TypeScript surface is for TypeScript code, so the Go core does not serve it. Go code in the same process opens a session with `acidcat.OpenSession(app, target, context)`, and calls `Invoke` and `Subscribe`.
 
 </TabItem>
+<TabItem for="core-blood">
+
+The TypeScript surface is for TypeScript code, so the Blood core does not serve it. Blood code in the same process opens a linear session with `acidcat.core.Session.open(app, target, opts)`, provides an `AppBackend` layer, and calls `invoke` and `subscribe`.
+
+</TabItem>
 </EcosystemTabs>
 
 `session.call` checks the input against the input schema. The result is `{ ok: true, value }` or `{ ok: false, error }`, where `error` is a failure such as `Offline`.
@@ -833,7 +976,7 @@ Each other program takes its declarations and its types from the catalog file at
 
 <PackageRun command="acid-cat generate ts acidcatgen/aircon.acidcat.json --out acidcatgen/catalog.ts" />
 
-Use `generate effect … --out acidcatgen/catalog.ts` for core-effect, `generate rust … --out src/acidcatgen/mod.rs` for core-rust, and `generate go … --out acidcatgen/catalog.go` for core-go. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/unit.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/unit.ts) shows one capability:
+Use `generate effect … --out acidcatgen/catalog.ts` for core-effect, `generate rust … --out src/acidcatgen/mod.rs` for core-rust, `generate go … --out acidcatgen/catalog.go` for core-go, and `generate blood … --out acidcatgen/catalog.blood` for core-blood. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/unit.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/unit.ts) shows one capability:
 
 ```ts
 import * as catalog from "./acidcatgen/catalog.ts";

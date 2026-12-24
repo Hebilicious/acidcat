@@ -9,6 +9,7 @@
 /docs/concepts/surfaces/
 /docs/concepts/targets/
 /docs/guides/coding-agents/
+/docs/guides/serve-with-core-blood/
 /docs/guides/serve-with-core-effect/
 /docs/guides/serve-with-core-go/
 /docs/guides/serve-with-core-rust/
@@ -20,6 +21,7 @@
 /examples/
 /examples/capnweb/
 /examples/catalog/
+/examples/core-blood/
 /examples/core-effect/
 /examples/core-go/
 /examples/core-rust/
@@ -39,6 +41,7 @@
 /spec/extensions/pagination/
 /spec/invocation/
 /spec/surfaces/
+/spec/surfaces/blood/
 /spec/surfaces/capnp/
 /spec/surfaces/cli/
 /spec/surfaces/go/

@@ -30,13 +30,14 @@ To change a rule:
 
 The case tests:
 
-- `http-refresh.qnt` gives the expected hook count and HTTP status sequence for each credential refresh case. All four clients use the cases in [http-refresh.json](../test-support/http-refresh.json).
+- `http-refresh.qnt` gives the expected hook count and HTTP status sequence for each credential refresh case. All five clients use the cases in [http-refresh.json](../test-support/http-refresh.json).
 - `verdict.qnt` gives the [cases](../test-support/verdict.json) for the CLI exit code and MCP error flag for ordinary values and negative verdicts.
 - `input-property-audience.qnt` gives the visibility of an input property with and without a list of targets. The cores use [these cases](../test-support/input-property-audience.json).
-- `access-cases.qnt` checks nested `all` and `any` decisions. The TypeScript, Rust and Go evaluators check the result and the number of resolver calls for every combination.
+- `access-cases.qnt` checks nested `all` and `any` decisions. The TypeScript, Rust, Go and Blood evaluators check the result and the number of resolver calls for every combination.
 
 - The two TypeScript cores take the output rules from `@acid-cat/shared-ts`, the private package of the shared TypeScript code. `packages/shared-ts/test/cli-output-cases.test.ts` runs the `cli-output` cases against these functions, the result cases against `cliOutputKind` and `cliWritten` of `@acid-cat/spec-ts`, the input cases against `cliStandardInput` of `@acid-cat/spec-ts`, and the paging and page cases against `cliPages`, `cliFirstPage` and `cliAfterPage` of `@acid-cat/spec-ts`, which both cores use.
 - `packages/core-rust` has its own test that reads its `cli-output` cases file.
+- `packages/core-blood/src/model_cases_tests.blood` runs the shared `cli-output`, `cli-alias`, `cli-filter`, `cli-flagsets`, `access`, `verdict`, `input-property-audience`, `output-views`, `http-refresh` and `server-card-names` cases against `acidcat.core`.
 - `packages/spec-ts/test/alias-cases.test.ts` runs the alias cases against `cliAliases`, which `@acid-cat/core-ts`, `@acid-cat/core-effect` and `acid-cat check` use, and the reading cases against `cliReadArguments`, which both TypeScript cores use.
 - `packages/core-rust/src/cli/alias_cases.rs` runs them against `cli_aliases` and `read_arguments`. It is a unit test because these functions are private, and Cargo compiles it only for tests, so the crate builds without the cases file.
 - `packages/spec-ts/test/filter-cases.test.ts` runs the filter cases against `cliFilters`, which both TypeScript cores use. `packages/core-rust/src/cli/filter_cases.rs` runs them against `filters`, as a unit test for the same reason.
@@ -103,7 +104,7 @@ A message template has a named placeholder for each part, such as `The option {n
 
 ## Shared facts
 
-[`facts.qnt`](facts.qnt) holds facts that most rules do not read, so they need no proofs. `cli-output.qnt` imports it for the program flags, the flags of `watchEvent` and the exit codes. The generator writes the facts into `packages/spec-ts/src/facts.generated.ts`, which both TypeScript cores import, into `packages/core-rust/src/facts_generated.rs`, and into `packages/core-go/internal/facts/facts_generated.go`. It writes the call failure kinds into `lifecycle/Facts.tla`, which the TLA+ lifecycle models extend.
+[`facts.qnt`](facts.qnt) holds facts that most rules do not read, so they need no proofs. `cli-output.qnt` imports it for the program flags, the flags of `watchEvent` and the exit codes. The generator writes the facts into `packages/spec-ts/src/facts.generated.ts`, which both TypeScript cores import, into `packages/core-rust/src/facts_generated.rs`, into `packages/core-go/internal/facts/facts_generated.go`, and into `packages/core-blood/src/facts_generated.blood`. It writes the call failure kinds into `lifecycle/Facts.tla`, which the TLA+ lifecycle models extend.
 
 | Quint name | Fact | spec-ts | acid-cat-core |
 | --- | --- | --- | --- |
@@ -186,6 +187,7 @@ The bounds are `MOST_SEGMENTS`, `MOST_AFTER` and `MOST_NAMES` in each module, wi
 | `@acid-cat/core-ts` and `@acid-cat/core-effect`, through `@acid-cat/shared-ts` | `packages/shared-ts/src/cli-output.generated.ts` | `packages/shared-ts/test/fixtures/cli-output-cases.json` |
 | `acid-cat-core` | `packages/core-rust/src/facts_generated.rs`, `packages/core-rust/src/cli/output_generated.rs` | `packages/core-rust/tests/fixtures/cli_output_cases.json`, `packages/core-rust/tests/fixtures/cli_alias_cases.json`, `packages/core-rust/tests/fixtures/cli_filter_cases.json` |
 | `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/internal/facts/facts_generated.go`, `packages/core-go/internal/facts/cli_output_generated.go` | `packages/core-go/testdata/cli_output_cases.json`, `packages/core-go/testdata/cli_alias_cases.json`, `packages/core-go/testdata/cli_filter_cases.json` |
+| `acidcat.core` (Blood) | `packages/core-blood/src/facts_generated.blood`, `packages/core-blood/src/cli_output_generated.blood` | Read directly in `packages/core-blood/src/model_cases_tests.blood` from `packages/shared-ts/test/fixtures/`, `packages/spec-ts/test/fixtures/` and `test-support/` |
 | [Lifecycle models](#lifecycle-models) | `model/lifecycle/Facts.tla` | |
 
 The data holds the variables, false values and trim characters of the automatic form, the program, `watchEvent` and reserved flags, the bad-value exit code, every message and help template, the messages of standard input, the form names, and the list words. The generator fails on a model value it does not know, such as a new variant.

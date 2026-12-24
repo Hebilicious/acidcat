@@ -7,7 +7,7 @@ const alt: Record<Section, string> = {
   docs: "AcidCat documentation: quick start, concepts and guides.",
   examples: "AcidCat examples: an air conditioner on every core and every surface.",
   spec: "AcidCat specification 0.1.",
-  packages: "AcidCat packages on npm, crates.io, PyPI, Go and Pkl.",
+  packages: "AcidCat packages on npm, crates.io, PyPI, Go, Blood and Pkl.",
 };
 
 export const sectionOf = (path: string): Section => {

@@ -21,7 +21,7 @@ The specification does not depend on a language or a library. Each surface depen
 | [Catalog](catalog.md) | Targets, capabilities, events, ids, schemas, types, the catalog of a target, canonical form |
 | [Invocation](invocation.md) | Outcomes, availability, sessions, cancellation, concurrency, state |
 | [Events](events.md) | Subscriptions, occurrences, ending, resuming |
-| [Surfaces](surfaces/README.md) | Rules for all surfaces, and the surfaces this specification defines |
+| [Surfaces](surfaces/README.md) | Rules for all surfaces, and the surfaces this specification defines (`typescript`, `rust`, `go`, `blood`, `webmcp`, `mcp`, `cli`, `http`, `capnp`) |
 | [Programmatic surface](surfaces/programmatic.md) | The contract of every language surface: handles, calls, outcomes, observable values, cancellation, event handles |
 | [Extensions](extensions/README.md) | Optional conventions: attachments, pagination, filters |
 | [Conformance](conformance.md) | What makes a catalog, a provider and a surface conform |

@@ -2,7 +2,7 @@
 title: An Elysia API
 description: A REST API on a session of the TypeScript core, with Elysia, server-sent events and a WebSocket.
 sidebar:
-  order: 9
+  order: 10
   label: Elysia
 tableOfContents: false
 ---

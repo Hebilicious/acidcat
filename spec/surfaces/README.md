@@ -79,6 +79,7 @@ A binary stream remote surface runs over a framed binary transport such as TCP w
 | [`typescript`](typescript.md) | Language | Handles in TypeScript and JavaScript | Async iterables |
 | [`rust`](rust.md) | Language | The functions of a session in Rust | `Occurrences`, read with `next` |
 | [`go`](go.md) | Language | The methods of a session in Go | `Occurrences`, read with `Next` |
+| [`blood`](blood.md) | Language | The functions of a linear `Session` with `AppBackend` in Blood | `Occurrences`, read with `next` |
 | [`webmcp`](webmcp.md) | Protocol | WebMCP tools in a web page | None |
 | [`mcp`](mcp.md) | Protocol | An MCP server through HTTP, or through standard input and output | The MCP events extension |
 | [`cli`](cli.md) | Protocol | A command line | `watchEvent`, with one line of JSON for each occurrence |

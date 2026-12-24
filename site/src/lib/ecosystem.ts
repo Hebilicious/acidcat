@@ -206,6 +206,35 @@ export const cores: readonly Core[] = [
     ],
     webmcp: false,
   },
+  {
+    id: "core-blood",
+    label: "Blood",
+    directory: "packages/core-blood",
+    packageName: "acidcat.core",
+    registry: "Blood",
+    language: "Blood",
+    lang: "blood",
+    readme: "packages/core-blood/README.md",
+    example: "examples/aircon/core-blood",
+    guide: "/docs/guides/serve-with-core-blood/",
+    note: "Blood (pre-alpha on 0.0.21). It serves the Blood, MCP, HTTP, Cap'n Proto and CLI surfaces.",
+    requires: ["Blood 0.0.21 (pre-alpha)."],
+    install: [
+      {
+        kind: "code",
+        lang: "blood",
+        code: [
+          "Package {",
+          '    name: "home"',
+          "    deps: [",
+          '        Dep { name: "acidcat.core", source: .Git { url: "https://github.com/Hebilicious/acidcat.git", tag: "packages/core-blood/v{version}", path: "packages/core-blood" } }',
+          "    ]",
+          "}",
+        ].join("\n"),
+      },
+    ],
+    webmcp: false,
+  },
 ];
 
 export const ownCore: OwnCore = {

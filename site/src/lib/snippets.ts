@@ -5,7 +5,9 @@ import { catalogLanguages, cores, exampleFor, repositoryRoot as repository } fro
 import { fences } from "./markdown-fences.ts";
 
 const fence = async (file: string, language: string, from?: RegExp): Promise<string> => {
-  const code = fences(await readFile(join(repository, file), "utf8")).find((candidate) => candidate.language === language)?.code;
+  const code = fences(await readFile(join(repository, file), "utf8")).find(
+    (candidate) => candidate.language === language && (from === undefined || candidate.code.split("\n").some((line) => from.test(line))),
+  )?.code;
   if (code === undefined) throw new Error(`No ${language} block in ${file}.`);
   if (from === undefined) return code;
   const lines = code.split("\n");
@@ -60,6 +62,7 @@ const coreFences: Readonly<Partial<Record<string, ReadmeFence>>> = {
   "core-effect": { language: "ts" },
   "core-rust": { language: "rust", from: /^#\[tokio::main\]/ },
   "core-go": { language: "go", from: /^func main\(\)/ },
+  "core-blood": { language: "blood", from: /^pub fn main\(\)/ },
 };
 
 export const coreSnippets = async (): Promise<Snippet[]> =>
