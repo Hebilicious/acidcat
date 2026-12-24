@@ -1,6 +1,6 @@
 {
   "name": "@acid-cat/shared-ts",
-  "version": "0.57.2",
+  "version": "0.58.0",
   "private": true,
   "sideEffects": false,
   "description": "The run-time code that the TypeScript packages share. The build of each package that uses it bundles it, so it is never published.",
