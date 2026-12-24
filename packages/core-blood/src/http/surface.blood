@@ -22,7 +22,7 @@ pub struct HttpSurfaceOptions {
     pub attachments_enabled: bool = false,
     pub attachment_max_bytes: u64 = ATTACHMENT_MAX_BYTES_DEFAULT,
     pub capnp_bindings: Option<CapnpBindings> = .None,
-    pub capnp_limits: acidcat.capnp.Limits = acidcat.capnp.Limits.default(),
+    pub capnp_limits: capnp.Limits = capnp.Limits.default(),
 }
 
 pub linear enum HttpRoute {
@@ -170,6 +170,7 @@ pub fn serve_http_until_cancelled(
             let addr = match addr_res {
                 .Ok(a) => a,
                 .Err(msg) => {
+                    ready_ch.close()
                     table.release()
                     return .Err(msg)
                 },
@@ -182,6 +183,7 @@ pub fn serve_http_until_cancelled(
             let fd = match move fd_res {
                 .Ok(f) => f,
                 .Err(msg) => {
+                    ready_ch.close()
                     table.release()
                     return .Err(msg)
                 },
@@ -205,6 +207,7 @@ pub fn serve_http_until_cancelled(
             let fd = match move fd_res {
                 .Ok(f) => f,
                 .Err(msg) => {
+                    ready_ch.close()
                     table.release()
                     return .Err(msg)
                 },

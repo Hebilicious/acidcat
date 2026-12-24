@@ -47,8 +47,17 @@ tasks:
     options:
       cache: false
 
+  blood-fetch:
+    description: "Fetch and verify locked Blood dependencies."
+    command: "blood"
+    args: ["pkg", "fetch"]
+    inputs: ["package.lock", "workspace.blood"]
+    toolchains: ["system"]
+    options:
+      cache: false
+
   lint:
-    deps: ["source-coverage"]
+    deps: ["source-coverage", "blood-fetch"]
     description: "Lint every TypeScript file with type information, check that no code turns the type checks off, check that rustfmt formats every Rust crate, check that gofmt formats every Go file, and check and lint every Blood package."
     script: >-
       oxlint --deny-warnings . && node scripts/check-escapes.ts

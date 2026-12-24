@@ -5,5 +5,6 @@ Package {
     deps: [
         Dep { name: "acidcat.catalog", source: .Path { path: "../../catalog/blood" } }
         Dep { name: "acidcat.core", source: .Path { path: ".." }, caps: [.Fs, .Net] }
+        Dep { name: "capnp", source: .Git { url: "https://github.com/Hebilicious/capnp-blood.git", tag: "v0.1.0" } }
     ]
 }

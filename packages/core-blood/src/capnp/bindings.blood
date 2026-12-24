@@ -436,8 +436,8 @@ priv fn json_arm_name(v: std.json.Value) -> str {
 
 priv fn write_bound_list_at(
     b: CapnpBindings,
-    mut mb: acidcat.capnp.MessageBuilder,
-    ptr_loc: acidcat.capnp.PointerLoc,
+    mut mb: capnp.MessageBuilder,
+    ptr_loc: capnp.PointerLoc,
     elem_type: str,
     val: std.json.Value,
 ) -> Result<(), str> {
@@ -455,8 +455,8 @@ priv fn write_bound_list_at(
     let count = items.len().to_u32()
 
     if elem_type == "Bool" {
-        let lb_res: Result<acidcat.capnp.ListBuilder, str> = try {
-            .Ok(mb.init_list_at(ptr_loc, acidcat.capnp.ELEM_BIT, count)?)
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_BIT, count)?)
         } catch {
             err => .Err(err.message()),
         }
@@ -473,8 +473,8 @@ priv fn write_bound_list_at(
     }
 
     if elem_type == "Text" {
-        let lb_res: Result<acidcat.capnp.ListBuilder, str> = try {
-            .Ok(mb.init_list_at(ptr_loc, acidcat.capnp.ELEM_POINTER, count)?)
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_POINTER, count)?)
         } catch {
             err => .Err(err.message()),
         }
@@ -491,8 +491,8 @@ priv fn write_bound_list_at(
     }
 
     if elem_type == "Int64" {
-        let lb_res: Result<acidcat.capnp.ListBuilder, str> = try {
-            .Ok(mb.init_list_at(ptr_loc, acidcat.capnp.ELEM_EIGHT_BYTES, count)?)
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_EIGHT_BYTES, count)?)
         } catch {
             err => .Err(err.message()),
         }
@@ -509,8 +509,8 @@ priv fn write_bound_list_at(
     }
 
     if elem_type == "Float64" {
-        let lb_res: Result<acidcat.capnp.ListBuilder, str> = try {
-            .Ok(mb.init_list_at(ptr_loc, acidcat.capnp.ELEM_EIGHT_BYTES, count)?)
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_EIGHT_BYTES, count)?)
         } catch {
             err => .Err(err.message()),
         }
@@ -528,8 +528,8 @@ priv fn write_bound_list_at(
 
     if b.enums.get_view(elem_type) is .Some(variants) {
         let vars = variants.to_owned()
-        let lb_res: Result<acidcat.capnp.ListBuilder, str> = try {
-            .Ok(mb.init_list_at(ptr_loc, acidcat.capnp.ELEM_TWO_BYTES, count)?)
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_TWO_BYTES, count)?)
         } catch {
             err => .Err(err.message()),
         }
@@ -547,15 +547,15 @@ priv fn write_bound_list_at(
     }
 
     if list_element_type(elem_type) is .Some(inner_elem) {
-        let lb_res: Result<acidcat.capnp.ListBuilder, str> = try {
-            .Ok(mb.init_list_at(ptr_loc, acidcat.capnp.ELEM_POINTER, count)?)
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_POINTER, count)?)
         } catch {
             err => .Err(err.message()),
         }
         let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
         for i in 0u32..count {
             let item = items.get(i.to_u64()).clone()
-            let child_loc = acidcat.capnp.PointerLoc {
+            let child_loc = capnp.PointerLoc {
                 segment_id: lb.segment_id,
                 byte_offset: lb.byte_offset + i.to_u64() * 8u64,
             }
@@ -569,14 +569,14 @@ priv fn write_bound_list_at(
 
     if b.types.get_view(elem_type) is .Some(lv) {
         let layout = lv.to_owned()
-        let lb_res: Result<acidcat.capnp.ListBuilder, str> = try {
+        let lb_res: Result<capnp.ListBuilder, str> = try {
             .Ok(mb.init_composite_list_at(ptr_loc, count, layout.words, layout.pointers)?)
         } catch {
             err => .Err(err.message()),
         }
         let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
         for i in 0u32..count {
-            let elem_sb_res: Result<acidcat.capnp.StructBuilder, str> = try {
+            let elem_sb_res: Result<capnp.StructBuilder, str> = try {
                 .Ok(lb.get_struct(i)?)
             } catch {
                 err => .Err(err.message()),
@@ -596,8 +596,8 @@ priv fn write_bound_list_at(
 
 pub fn CapnpBindings.write_field(
     b: CapnpBindings,
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     field_type: str,
     offset: u32,
     val: std.json.Value,
@@ -640,7 +640,7 @@ pub fn CapnpBindings.write_field(
         }
     }
     if list_element_type(field_type) is .Some(elem_type) {
-        let loc_res: Result<acidcat.capnp.PointerLoc, str> = try {
+        let loc_res: Result<capnp.PointerLoc, str> = try {
             .Ok(sb.ptr_loc(offset.to_u16())?)
         } catch {
             err => .Err(err.message()),
@@ -650,7 +650,7 @@ pub fn CapnpBindings.write_field(
     }
     if b.types.get_view(field_type) is .Some(lv) {
         let child_layout = lv.to_owned()
-        let child_sb_res: Result<acidcat.capnp.StructBuilder, str> = try {
+        let child_sb_res: Result<capnp.StructBuilder, str> = try {
             .Ok(sb.init_struct(mut mb, offset.to_u16(), child_layout.words, child_layout.pointers)?)
         } catch {
             err => .Err(err.message()),
@@ -691,8 +691,8 @@ priv fn value_matches_union_field(b: CapnpBindings, f: CapnpField, val: std.json
 
 pub fn CapnpBindings.write_struct(
     b: CapnpBindings,
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     layout: CapnpLayout,
     val: std.json.Value,
 ) -> Result<(), str> {
@@ -838,8 +838,8 @@ pub fn CapnpBindings.write_struct(
 
 priv fn read_bound_list(
     b: CapnpBindings,
-    mut m: acidcat.capnp.Message,
-    lr: acidcat.capnp.ListReader,
+    mut m: capnp.Message,
+    lr: capnp.ListReader,
     elem_type: str,
 ) -> Result<std.json.Value, str> {
     let count = lr.len()
@@ -906,13 +906,13 @@ priv fn read_bound_list(
     }
     if list_element_type(elem_type) is .Some(inner_elem) {
         for i in 0u32..count {
-            let loc_res: Result<acidcat.capnp.PointerLoc, str> = try {
+            let loc_res: Result<capnp.PointerLoc, str> = try {
                 .Ok(lr.get_pointer_loc(i)?)
             } catch {
                 err => .Err(err.message()),
             }
             let loc = match loc_res { .Ok(l) => l, .Err(e) => return .Err(e) }
-            let res_ptr: Result<acidcat.capnp.ResolvedPointer, str> = try {
+            let res_ptr: Result<capnp.ResolvedPointer, str> = try {
                 .Ok(m.follow_pointer(loc, lr.depth)?)
             } catch {
                 err => .Err(err.message()),
@@ -932,7 +932,7 @@ priv fn read_bound_list(
     if b.types.get_view(elem_type) is .Some(lv) {
         let layout = lv.to_owned()
         for i in 0u32..count {
-            let sr_res: Result<acidcat.capnp.StructReader, str> = try {
+            let sr_res: Result<capnp.StructReader, str> = try {
                 .Ok(lr.get_struct(i)?)
             } catch {
                 err => .Err(err.message()),
@@ -954,8 +954,8 @@ priv fn read_bound_list(
 
 pub fn CapnpBindings.read_field(
     b: CapnpBindings,
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
     field_type: str,
     offset: u32,
 ) -> Result<std.json.Value, str> {
@@ -999,17 +999,17 @@ pub fn CapnpBindings.read_field(
     }
     if list_element_type(field_type) is .Some(elem_type) {
         let expected_sz: u8 = if elem_type == "Bool" {
-            acidcat.capnp.ELEM_BIT
+            capnp.ELEM_BIT
         } else if elem_type == "Text" || list_element_type(elem_type) is .Some(_) {
-            acidcat.capnp.ELEM_POINTER
+            capnp.ELEM_POINTER
         } else if elem_type == "Int64" || elem_type == "Float64" {
-            acidcat.capnp.ELEM_EIGHT_BYTES
+            capnp.ELEM_EIGHT_BYTES
         } else if b.enums.contains(elem_type) {
-            acidcat.capnp.ELEM_TWO_BYTES
+            capnp.ELEM_TWO_BYTES
         } else {
-            acidcat.capnp.ELEM_COMPOSITE
+            capnp.ELEM_COMPOSITE
         }
-        let lr_res: Result<acidcat.capnp.ListReader, str> = try {
+        let lr_res: Result<capnp.ListReader, str> = try {
             .Ok(sr.get_list(mut m, offset.to_u16(), expected_sz)?)
         } catch {
             err => .Err(err.message()),
@@ -1019,7 +1019,7 @@ pub fn CapnpBindings.read_field(
     }
     if b.types.get_view(field_type) is .Some(lv) {
         let child_layout = lv.to_owned()
-        let child_sr_res: Result<acidcat.capnp.StructReader, str> = try {
+        let child_sr_res: Result<capnp.StructReader, str> = try {
             .Ok(sr.get_struct(mut m, offset.to_u16())?)
         } catch {
             err => .Err(err.message()),
@@ -1032,8 +1032,8 @@ pub fn CapnpBindings.read_field(
 
 pub fn CapnpBindings.read_struct(
     b: CapnpBindings,
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
     layout: CapnpLayout,
 ) -> Result<std.json.Value, str> {
     if layout.tag is .Some(tag_off) {
@@ -1135,8 +1135,8 @@ pub fn CapnpBindings.read_struct(
 
 pub fn CapnpBindings.write_outcome_struct(
     b: CapnpBindings,
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     result_type: str,
     outcome: Outcome,
 ) -> Result<(), str> {
@@ -1229,8 +1229,8 @@ pub fn CapnpBindings.write_outcome_struct(
 
 pub fn CapnpBindings.read_outcome_struct(
     b: CapnpBindings,
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
     result_type: str,
     negative: bool,
 ) -> Outcome {
@@ -1244,17 +1244,16 @@ pub fn CapnpBindings.read_outcome_struct(
     let disc_opt: Option<u16> = try {
         .Some(sr.get_u16(m, tag_off.to_u64() * 2u64)?)
     } catch {
-        acidcat.capnp.CapnpError.MessageTooBig { .. }
-        | acidcat.capnp.CapnpError.MalformedFrame { .. }
-        | acidcat.capnp.CapnpError.OutOfBounds { .. }
-        | acidcat.capnp.CapnpError.TraversalLimitExceeded
-        | acidcat.capnp.CapnpError.NestingLimitExceeded
-        | acidcat.capnp.CapnpError.InvalidPointer { .. }
-        | acidcat.capnp.CapnpError.InvalidUtf8 { .. }
-        | acidcat.capnp.CapnpError.InvalidArgument { .. }
-        | acidcat.capnp.CapnpError.ZstdError { .. }
-        | acidcat.capnp.CapnpError.IoError { .. }
-        | acidcat.capnp.CapnpError.RpcError { .. } => .None,
+        capnp.CapnpError.MessageTooBig { .. }
+        | capnp.CapnpError.MalformedFrame { .. }
+        | capnp.CapnpError.OutOfBounds { .. }
+        | capnp.CapnpError.TraversalLimitExceeded
+        | capnp.CapnpError.NestingLimitExceeded
+        | capnp.CapnpError.InvalidPointer { .. }
+        | capnp.CapnpError.InvalidUtf8 { .. }
+        | capnp.CapnpError.InvalidArgument { .. }
+        | capnp.CapnpError.IoError { .. }
+        | capnp.CapnpError.RpcError { .. } => .None,
     }
     let .Some(disc) = disc_opt else {
         return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Invalid typed outcome."))
@@ -1307,7 +1306,7 @@ priv fn occurrence_to_wire_json(occ: Occurrence, compact: bool) -> std.json.Valu
         entries.push(("cursor", json_str(cur)))
         return json_object(move entries)
     }
-    match acidcat.capnp.parse_timestamp_ms(occ.timestamp) {
+    match parse_timestamp_ms(occ.timestamp) {
         .Some(ms) => {
             entries.push(("timestampMs", json_int(ms)))
         },
@@ -1325,8 +1324,8 @@ priv fn occurrence_to_wire_json(occ: Occurrence, compact: bool) -> std.json.Valu
 
 pub fn CapnpBindings.write_typed_occurrence(
     b: CapnpBindings,
-    mut mb: acidcat.capnp.MessageBuilder,
-    parent: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
     method: CapnpBoundMethod,
     occ: Occurrence,
 ) -> Result<(), str> {
@@ -1334,7 +1333,7 @@ pub fn CapnpBindings.write_typed_occurrence(
         return .Err("missing occurrence layout ${method.result}")
     }
     let layout = lv.to_owned()
-    let occ_sb_res: Result<acidcat.capnp.StructBuilder, str> = try {
+    let occ_sb_res: Result<capnp.StructBuilder, str> = try {
         .Ok(parent.init_struct(mut mb, 0u16, layout.words, layout.pointers)?)
     } catch {
         err => .Err(err.message()),
@@ -1345,8 +1344,8 @@ pub fn CapnpBindings.write_typed_occurrence(
 
 pub fn CapnpBindings.write_typed_occurrence_batch(
     b: CapnpBindings,
-    mut mb: acidcat.capnp.MessageBuilder,
-    parent: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
     method: CapnpBoundMethod,
     items: Vec<Occurrence>,
 ) -> Result<(), str> {
@@ -1359,8 +1358,8 @@ pub fn CapnpBindings.write_typed_occurrence_batch(
 
 pub fn CapnpBindings.read_typed_occurrence(
     b: CapnpBindings,
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
     method: CapnpBoundMethod,
 ) -> Result<Occurrence, str> {
     let .Some(lv) = b.types.get_view(method.result) else {
@@ -1378,7 +1377,7 @@ pub fn CapnpBindings.read_typed_occurrence(
     let timestamp: str = match json_get(wire, "timestampMs") {
         .Some(ts_val) => match json_as_i64(ts_val) {
             .Some(ms) => try {
-                acidcat.capnp.format_timestamp_ms(ms)?
+                format_timestamp_ms(ms)?
             } catch {
                 err => return .Err(err.message()),
             },
@@ -1412,12 +1411,12 @@ pub fn CapnpBindings.read_typed_occurrence(
 
 pub fn CapnpBindings.read_typed_occurrence_batch(
     b: CapnpBindings,
-    mut m: acidcat.capnp.Message,
-    parent: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
     method: CapnpBoundMethod,
 ) -> Result<Vec<Occurrence>, str> {
-    let lr_res: Result<acidcat.capnp.ListReader, str> = try {
-        .Ok(parent.get_list(mut m, 0u16, acidcat.capnp.ELEM_COMPOSITE)?)
+    let lr_res: Result<capnp.ListReader, str> = try {
+        .Ok(parent.get_list(mut m, 0u16, capnp.ELEM_COMPOSITE)?)
     } catch {
         err => .Err(err.message()),
     }
@@ -1428,7 +1427,7 @@ pub fn CapnpBindings.read_typed_occurrence_batch(
     }
     let out: Vec<Occurrence> = Vec.with_capacity(count)
     for i in 0u32..lr.len() {
-        let elem_res: Result<acidcat.capnp.StructReader, str> = try {
+        let elem_res: Result<capnp.StructReader, str> = try {
             .Ok(lr.get_struct(i)?)
         } catch {
             err => .Err(err.message()),

@@ -22,17 +22,17 @@ pub enum CapnpDialTarget {
 pub struct CapnpDialOptions {
     pub target: CapnpDialTarget,
     pub mode: CapnpMode = CapnpMode.Gate,
-    pub framing: acidcat.capnp.FramingMode = acidcat.capnp.FramingMode.Unpacked,
+    pub framing: FramingMode = FramingMode.Unpacked,
     pub bearer_token: str = "",
     pub metadata: Vec<HttpHeader> = [],
     pub bindings: Option<CapnpBindings> = .None,
-    pub limits: acidcat.capnp.Limits = acidcat.capnp.Limits.default(),
+    pub limits: capnp.Limits = capnp.Limits.default(),
     pub chunk_bytes: u64 = CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
     pub timeout_ms: u64 = 10_000u64,
 }
 
 pub struct CapnpPendingCall {
-    pub cap: acidcat.capnp.RpcCapHandle,
+    pub cap: capnp.RpcCapHandle,
     pub call_iface: u64,
     pub typed_result: Option<str>,
 }
@@ -53,7 +53,7 @@ pub enum CapnpWatchNext {
 
 priv struct CapnpClientSubState {
     sink_export_id: u32,
-    handle_cap: acidcat.capnp.RpcCapHandle,
+    handle_cap: capnp.RpcCapHandle,
     handle_iface: u64,
     sink_iface: u64,
     typed_method: Option<CapnpBoundMethod>,
@@ -64,19 +64,19 @@ priv struct CapnpClientSubState {
 
 priv struct CapnpClientWatchState {
     sink_export_id: u32,
-    handle_cap: acidcat.capnp.RpcCapHandle,
+    handle_cap: capnp.RpcCapHandle,
     queue: Vec<CapnpWatchUpdate>,
     ended: bool,
     end_failure: Option<CallFailure>,
 }
 
 priv struct CapnpReturnedQuestion {
-    outcome: acidcat.capnp.RpcReturnOutcome,
+    outcome: capnp.RpcReturnOutcome,
 }
 
 priv struct CapnpClientWire {
     websocket: bool,
-    frame_codec: acidcat.capnp.FrameCodec,
+    frame_codec: FrameCodec,
     ws_reader: CapnpWsReader,
     max_message_bytes: u64,
     closed: bool,
@@ -227,9 +227,9 @@ priv fn CapnpClientWire.poll_frames(
                     return CapnpReadStep.Error { close_code: CAPNP_WS_CLOSE_PROTOCOL_ERROR, reason: "Invalid server WebSocket frame." }
                 },
                 .Binary { payload } => {
-                    let unpacked_res: Result<Vec<u8>, str> = if wc.frame_codec.mode == acidcat.capnp.FramingMode.Packed {
+                    let unpacked_res: Result<Vec<u8>, str> = if wc.frame_codec.mode == FramingMode.Packed {
                         try {
-                            .Ok(acidcat.capnp.unpack_frame(payload.view_of(), wc.max_message_bytes)?)
+                            .Ok(capnp.unpack_frame(payload.view_of(), wc.max_message_bytes)?)
                         } catch {
                             err => .Err(err.message()),
                         }
@@ -432,9 +432,9 @@ priv fn find_header_end_in_bytes(buf: std.bytes.Bytes) -> Option<u64> {
 pub linear struct CapnpClient {
     priv conn: ConnStream,
     priv wire: CapnpClientWire,
-    priv ep: acidcat.capnp.RpcEndpoint,
+    priv ep: capnp.RpcEndpoint,
     priv bindings: Option<CapnpBindings>,
-    priv limits: acidcat.capnp.Limits,
+    priv limits: capnp.Limits,
     priv chunk_bytes: u64,
     priv timeout_ms: u64,
     priv boot_qid: u32,
@@ -442,7 +442,7 @@ pub linear struct CapnpClient {
     priv auth_done: bool,
     priv auth_refusal: Option<(u16, str)>,
     priv cancellable_invokes: Vec<str>,
-    priv session_cap: acidcat.capnp.RpcCapHandle,
+    priv session_cap: capnp.RpcCapHandle,
     priv returned: Map<u32, CapnpReturnedQuestion>,
     priv subs: Vec<CapnpClientSubState>,
     priv watches: Vec<CapnpClientWatchState>,
@@ -450,14 +450,14 @@ pub linear struct CapnpClient {
 
 pub fn CapnpClient.dial(opts: CapnpDialOptions) -> Result<CapnpClient, str> needs { std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let is_ws = opts.target is .WebSocket { .. }
-    let fopts = acidcat.capnp.FramingOptions {
-        packed: opts.framing == acidcat.capnp.FramingMode.Packed,
-        zstd: opts.framing == acidcat.capnp.FramingMode.Zstd,
-        zstd_stream: opts.framing == acidcat.capnp.FramingMode.ZstdStream,
+    let fopts = FramingOptions {
+        packed: opts.framing == FramingMode.Packed,
+        zstd: opts.framing == FramingMode.Zstd,
+        zstd_stream: opts.framing == FramingMode.ZstdStream,
         websocket: is_ws,
     }
-    let mode_res: Result<acidcat.capnp.FramingMode, str> = try {
-        .Ok(acidcat.capnp.validate_framing_config(fopts)?)
+    let mode_res: Result<FramingMode, str> = try {
+        .Ok(validate_framing_config(fopts)?)
     } catch {
         err => .Err(err.message()),
     }
@@ -580,8 +580,8 @@ pub fn CapnpClient.dial(opts: CapnpDialOptions) -> Result<CapnpClient, str> need
         .Err(e) => return .Err(e),
     }
 
-    let ep = acidcat.capnp.RpcEndpoint.new(opts.limits)
-    let boot_res: Result<(u32, acidcat.capnp.RpcCapHandle), str> = try {
+    let ep = capnp.RpcEndpoint.new(opts.limits)
+    let boot_res: Result<(u32, capnp.RpcCapHandle), str> = try {
         .Ok(ep.bootstrap()?)
     } catch {
         err => .Err(err.message()),
@@ -594,10 +594,10 @@ pub fn CapnpClient.dial(opts: CapnpDialOptions) -> Result<CapnpClient, str> need
         },
     }
 
-    let (auth_qid, auth_done, session_cap): (Option<u32>, bool, acidcat.capnp.RpcCapHandle) = match opts.mode {
+    let (auth_qid, auth_done, session_cap): (Option<u32>, bool, capnp.RpcCapHandle) = match opts.mode {
         .Direct => (.None, true, boot_cap),
         .Gate => {
-            let mb = acidcat.capnp.MessageBuilder.new()
+            let mb = capnp.MessageBuilder.new()
             let params_res: Result<Vec<u8>, str> = try {
                 let root = mb.init_root_struct(0u16, 2u16)?
                 root.set_text(mut mb, 0u16, opts.bearer_token)?
@@ -625,13 +625,13 @@ pub fn CapnpClient.dial(opts: CapnpDialOptions) -> Result<CapnpClient, str> need
                     return .Err(e)
                 },
             }
-            (.Some(qid), false, acidcat.capnp.RpcEndpoint.pipeline(qid, 0u16))
+            (.Some(qid), false, capnp.RpcEndpoint.pipeline(qid, 0u16))
         },
     }
 
     let wire = CapnpClientWire {
         websocket: is_ws,
-        frame_codec: acidcat.capnp.FrameCodec.new(framing_mode, opts.limits.max_message_bytes),
+        frame_codec: FrameCodec.new(framing_mode, opts.limits.max_message_bytes),
         ws_reader: CapnpWsReader.new(initial_ws, opts.limits.max_message_bytes, false),
         max_message_bytes: opts.limits.max_message_bytes,
         closed: false,
@@ -676,12 +676,19 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
     for ev in events {
         match ev {
             .QuestionReturned { question_id, outcome } => {
+                if question_id == c.boot_qid && c.auth_qid is .None {
+                    if outcome is .Results { caps, .. } {
+                        if caps.get_view(0u64) is .Some(cap_v) {
+                            c.session_cap = cap_v.to_owned()
+                        }
+                    }
+                }
                 if c.auth_qid is .Some(aq) {
                     if question_id == aq && !c.auth_done {
                         c.auth_done = true
                         if outcome is .Results { content, caps } {
                             let parsed: Result<(bool, u16, str, Option<u32>, Vec<str>), str> = try {
-                                let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+                                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                                 let root = m.read_root_struct()?
                                 let refused = root.get_bool(m, 0u64)?
                                 let ref_status: u16 = 0u16
@@ -693,7 +700,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                                 }
                                 let sess_idx = root.get_cap(mut m, 0u16)?
                                 let ci_list: Vec<str> = []
-                                let lr = root.get_list(mut m, 2u16, acidcat.capnp.ELEM_POINTER)?
+                                let lr = root.get_list(mut m, 2u16, capnp.ELEM_POINTER)?
                                 for i in 0u32..lr.count {
                                     ci_list.push(lr.get_text(mut m, i)?)
                                 }
@@ -728,7 +735,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                         let dec_res: Result<Occurrence, str> = match c.subs[i].typed_method {
                             .Some(tm) => match c.bindings {
                                 .Some(b) => try {
-                                    let m = acidcat.capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                    let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
                                     let root = m.read_root_struct()?
                                     let occ_sr = root.get_struct(mut m, 0u16)?
                                     match b.read_typed_occurrence(mut m, occ_sr, tm) {
@@ -741,7 +748,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                                 .None => .Err("missing bindings"),
                             },
                             .None => try {
-                                let m = acidcat.capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
                                 let root = m.read_root_struct()?
                                 let occ_sr = root.get_struct(mut m, 0u16)?
                                 .Ok(capnp_read_occurrence(mut m, occ_sr)?)
@@ -757,7 +764,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                         if c.subs[i].typed_method is .Some(tm) {
                             if c.bindings is .Some(b) {
                                 let batch_res: Result<Vec<Occurrence>, str> = try {
-                                    let m = acidcat.capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                    let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
                                     let root = m.read_root_struct()?
                                     b.read_typed_occurrence_batch(mut m, root, tm)
                                 } catch {
@@ -773,7 +780,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                         let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
                     } else if method_id == CAPNP_EVENT_SINK_END {
                         let end_res: Result<Option<CallFailure>, str> = try {
-                            let m = acidcat.capnp.Message.from_bytes(params.view_of(), c.limits)?
+                            let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
                             let root = m.read_root_struct()?
                             let esr = root.get_struct(mut m, 0u16)?
                             .Ok(capnp_read_subscription_end(mut m, esr)?)
@@ -786,7 +793,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                         }
                         let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
                     } else {
-                        let _ = try { c.ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown EventSink method."))?; true } catch { err => { let _ = err; false } }
+                        let _ = try { c.ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown EventSink method."))?; true } catch { err => { let _ = err; false } }
                     }
                     break
                 }
@@ -796,7 +803,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                         handled = true
                         if method_id == CAPNP_WATCH_SINK_UPDATE {
                             let upd_res: Result<CapnpWatchUpdate, str> = try {
-                                let m = acidcat.capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
                                 let root = m.read_root_struct()?
                                 let usr = root.get_struct(mut m, 0u16)?
                                 .Ok(capnp_read_capability_update(mut m, usr)?)
@@ -809,7 +816,7 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                             let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
                         } else if method_id == CAPNP_WATCH_SINK_END {
                             let end_res: Result<Option<CallFailure>, str> = try {
-                                let m = acidcat.capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
                                 let root = m.read_root_struct()?
                                 let esr = root.get_struct(mut m, 0u16)?
                                 .Ok(capnp_read_subscription_end(mut m, esr)?)
@@ -822,13 +829,13 @@ priv fn CapnpClient.process_events(mut c: CapnpClient) {
                             }
                             let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
                         } else {
-                            let _ = try { c.ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown CapabilityWatchSink method."))?; true } catch { err => { let _ = err; false } }
+                            let _ = try { c.ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown CapabilityWatchSink method."))?; true } catch { err => { let _ = err; false } }
                         }
                         break
                     }
                 }
                 if !handled {
-                    let _ = try { c.ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown client capability."))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { c.ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown client capability."))?; true } catch { err => { let _ = err; false } }
                 }
             },
             .AnswerCanceled { .. } | .ExportReleased { .. } | .StreamAck { .. } | .PromiseResolved { .. } | .DisembargoCompleted { .. } | .Aborted { .. } => {},
@@ -863,7 +870,7 @@ priv fn CapnpClient.wait_question(
     mut c: CapnpClient,
     question_id: u32,
     release_result_caps: bool,
-) -> Result<acidcat.capnp.RpcReturnOutcome, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+) -> Result<capnp.RpcReturnOutcome, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let deadline_ns = std.sys.Clock.now() + c.timeout_ms * 1_000_000u64
     loop {
         if c.returned.get_cloned(question_id) is .Some(rq) {
@@ -928,7 +935,7 @@ pub fn CapnpClient.list_capabilities(mut c: CapnpClient) -> Result<Vec<CapnpCapa
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     match c.wait_question(qid, true) {
         .Ok(.Results { content, .. }) => try {
-            let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
             let root = m.read_root_struct()?
             .Ok(capnp_read_capability_info_list(mut m, root, 0u16)?)
         } catch {
@@ -950,7 +957,7 @@ pub fn CapnpClient.list_events(mut c: CapnpClient) -> Result<Vec<str>, str> need
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     match c.wait_question(qid, true) {
         .Ok(.Results { content, .. }) => try {
-            let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
             let root = m.read_root_struct()?
             .Ok(capnp_read_event_info_list(mut m, root, 0u16)?)
         } catch {
@@ -971,8 +978,8 @@ pub fn CapnpClient.start_call(
     if c.bindings is .Some(b) {
         if b.has_rpc {
             if b.find_method("call", id) is .Some(tm) {
-                let mb = acidcat.capnp.MessageBuilder.new()
-                let root_res: Result<acidcat.capnp.StructBuilder, str> = try {
+                let mb = capnp.MessageBuilder.new()
+                let root_res: Result<capnp.StructBuilder, str> = try {
                     .Ok(mb.init_root_struct(0u16, tm.input_ptr_count())?)
                 } catch {
                     err => .Err(err.message()),
@@ -991,7 +998,7 @@ pub fn CapnpClient.start_call(
                 let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
                 let _ = c.flush_outgoing()
                 return .Ok(CapnpPendingCall {
-                    cap: acidcat.capnp.RpcEndpoint.pipeline(qid, 0u16),
+                    cap: capnp.RpcEndpoint.pipeline(qid, 0u16),
                     call_iface: if tm.iface_id != 0u64 { tm.iface_id } else { CAPNP_IFACE_ACTIVE_CALL },
                     typed_result: .Some(tm.result.clone()),
                 })
@@ -999,7 +1006,7 @@ pub fn CapnpClient.start_call(
         }
     }
 
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     let params_res: Result<Vec<u8>, str> = try {
         let root = mb.init_root_struct(0u16, 2u16)?
         root.set_text(mut mb, 0u16, id)?
@@ -1018,7 +1025,7 @@ pub fn CapnpClient.start_call(
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     let _ = c.flush_outgoing()
     .Ok(CapnpPendingCall {
-        cap: acidcat.capnp.RpcEndpoint.pipeline(qid, 0u16),
+        cap: capnp.RpcEndpoint.pipeline(qid, 0u16),
         call_iface: CAPNP_IFACE_ACTIVE_CALL,
         typed_result: .None,
     })
@@ -1029,8 +1036,8 @@ priv fn CapnpClient.decode_wait_outcome(
     typed_result: Option<str>,
     content: [u8],
 ) -> Result<Outcome, str> {
-    let parsed_res: Result<(acidcat.capnp.Message, acidcat.capnp.StructReader, bool), str> = try {
-        let m = acidcat.capnp.Message.from_bytes(content, c.limits)?
+    let parsed_res: Result<(capnp.Message, capnp.StructReader, bool), str> = try {
+        let m = capnp.Message.from_bytes(content, c.limits)?
         let root = m.read_root_struct()?
         let neg = root.get_bool(m, 0u64)?
         let out_sr = root.get_struct(mut m, 0u16)?
@@ -1052,12 +1059,65 @@ priv fn CapnpClient.decode_wait_outcome(
     }
 }
 
+priv fn CapnpClient.resolve_cap(c: CapnpClient, cap: capnp.RpcCapHandle) -> capnp.RpcCapHandle {
+    let .Promised { question_id, transform } = cap else {
+        return cap.clone()
+    }
+    let .Some(rq) = c.returned.get_cloned(question_id) else {
+        return cap.clone()
+    }
+    match rq.outcome {
+        .Results { content, caps } => {
+            if transform.len() == 0u64 {
+                if caps.get_view(0u64) is .Some(v) {
+                    return v.to_owned()
+                }
+                return capnp.RpcCapHandle.None
+            }
+            let res: Option<capnp.RpcCapHandle> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let loc = capnp.PointerLoc { segment_id: 0u32, byte_offset: 0u64 }
+                let depth = c.limits.nesting_limit
+                for i in 0u64..transform.len() {
+                    let field_idx = transform.get(i)?
+                    let resolved = m.follow_pointer(loc, depth)?
+                    let .Struct { reader } = resolved else { return .None }
+                    let .Some(next_loc) = reader.ptr_loc(field_idx) else { return .None }
+                    loc = next_loc
+                    depth = reader.depth
+                }
+                let leaf = m.follow_pointer(loc, depth)?
+                let .Capability { index } = leaf else { return .None }
+                let .Some(found) = caps.get_view(index.to_u64()) else { return .None }
+                .Some(found.to_owned())
+            } catch {
+                std.NotFound { .. }
+                | capnp.CapnpError.MessageTooBig { .. }
+                | capnp.CapnpError.MalformedFrame { .. }
+                | capnp.CapnpError.OutOfBounds { .. }
+                | capnp.CapnpError.TraversalLimitExceeded
+                | capnp.CapnpError.NestingLimitExceeded
+                | capnp.CapnpError.InvalidPointer { .. }
+                | capnp.CapnpError.InvalidUtf8 { .. }
+                | capnp.CapnpError.InvalidArgument { .. }
+                | capnp.CapnpError.IoError { .. }
+                | capnp.CapnpError.RpcError { .. } => .None,
+            }
+            res ?? capnp.RpcCapHandle.None
+        },
+        .Exception { exception } => capnp.RpcCapHandle.Broken { exception },
+        .Canceled => capnp.RpcCapHandle.Broken { exception: capnp.RpcException.failed("call canceled") },
+        .ResultsSentElsewhere | .TakeFromOtherQuestion { .. } => cap.clone(),
+    }
+}
+
 pub fn CapnpClient.wait_call(
     mut c: CapnpClient,
     call: CapnpPendingCall,
 ) -> Result<Outcome, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let target_cap = c.resolve_cap(call.cap)
     let qid_res: Result<u32, str> = try {
-        .Ok(c.ep.call(call.cap, call.call_iface, CAPNP_ACTIVE_CALL_WAIT, encode_empty_struct(), [])?)
+        .Ok(c.ep.call(target_cap, call.call_iface, CAPNP_ACTIVE_CALL_WAIT, encode_empty_struct(), [])?)
     } catch {
         err => .Err(err.message()),
     }
@@ -1075,8 +1135,9 @@ pub fn CapnpClient.cancel_call(
     mut c: CapnpClient,
     call: CapnpPendingCall,
 ) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let target_cap = c.resolve_cap(call.cap)
     let qid_res: Result<u32, str> = try {
-        .Ok(c.ep.call(call.cap, call.call_iface, CAPNP_ACTIVE_CALL_CANCEL, encode_empty_struct(), [])?)
+        .Ok(c.ep.call(target_cap, call.call_iface, CAPNP_ACTIVE_CALL_CANCEL, encode_empty_struct(), [])?)
     } catch {
         err => .Err(err.message()),
     }
@@ -1097,8 +1158,8 @@ pub fn CapnpClient.invoke(
     if c.bindings is .Some(b) {
         if b.has_rpc {
             if b.find_method("invoke", id) is .Some(tm) {
-                let mb = acidcat.capnp.MessageBuilder.new()
-                let root_res: Result<acidcat.capnp.StructBuilder, str> = try {
+                let mb = capnp.MessageBuilder.new()
+                let root_res: Result<capnp.StructBuilder, str> = try {
                     .Ok(mb.init_root_struct(0u16, tm.input_ptr_count())?)
                 } catch {
                     err => .Err(err.message()),
@@ -1147,8 +1208,8 @@ pub fn CapnpClient.get_state(
                 let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
                 return match c.wait_question(qid, true) {
                     .Ok(.Results { content, .. }) => {
-                        let parsed: Result<(acidcat.capnp.Message, acidcat.capnp.StructReader), str> = try {
-                            let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+                        let parsed: Result<(capnp.Message, capnp.StructReader), str> = try {
+                            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                             let root = m.read_root_struct()?
                             let sr = root.get_struct(mut m, 0u16)?
                             .Ok((m, sr))
@@ -1173,7 +1234,7 @@ pub fn CapnpClient.get_state(
         }
     }
 
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     let params_res: Result<Vec<u8>, str> = try {
         let root = mb.init_root_struct(0u16, 1u16)?
         root.set_text(mut mb, 0u16, id)?
@@ -1190,7 +1251,7 @@ pub fn CapnpClient.get_state(
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     match c.wait_question(qid, true) {
         .Ok(.Results { content, .. }) => try {
-            let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
             let root = m.read_root_struct()?
             let res_sr = root.get_struct(mut m, 0u16)?
             let tag = res_sr.get_u16(m, 0u64)?
@@ -1221,7 +1282,7 @@ pub fn CapnpClient.subscribe(
     opts: SubscribeOptions,
 ) -> Result<Result<u32, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let sink_export_id = c.ep.export_cap()
-    let sink_cap = acidcat.capnp.RpcCapHandle.Exported { export_id: sink_export_id }
+    let sink_cap = capnp.RpcCapHandle.Exported { export_id: sink_export_id }
 
     let typed_opt: Option<CapnpBoundMethod> = match c.bindings {
         .Some(b) => if b.has_rpc {
@@ -1239,8 +1300,8 @@ pub fn CapnpClient.subscribe(
         .Some(tm) => {
             let .Some(b) = c.bindings else { return .Err("Missing bindings.") }
             let inputs_ptr = tm.input_ptr_count()
-            let mb = acidcat.capnp.MessageBuilder.new()
-            let root_res: Result<acidcat.capnp.StructBuilder, str> = try {
+            let mb = capnp.MessageBuilder.new()
+            let root_res: Result<capnp.StructBuilder, str> = try {
                 .Ok(mb.init_root_struct(2u16, inputs_ptr + 2u16)?)
             } catch {
                 err => .Err(err.message()),
@@ -1268,7 +1329,7 @@ pub fn CapnpClient.subscribe(
             (b.service_id, tm.ordinal, p, h_if, s_if)
         },
         .None => {
-            let mb = acidcat.capnp.MessageBuilder.new()
+            let mb = capnp.MessageBuilder.new()
             let enc: Result<Vec<u8>, str> = try {
                 let root = mb.init_root_struct(2u16, 4u16)?
                 root.set_text(mut mb, 0u16, id)?
@@ -1291,7 +1352,7 @@ pub fn CapnpClient.subscribe(
 
     c.subs.push(CapnpClientSubState {
         sink_export_id,
-        handle_cap: acidcat.capnp.RpcCapHandle.None,
+        handle_cap: capnp.RpcCapHandle.None,
         handle_iface,
         sink_iface,
         typed_method: typed_opt,
@@ -1308,18 +1369,18 @@ pub fn CapnpClient.subscribe(
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     match c.wait_question(qid, false) {
         .Ok(.Results { content, caps }) => {
-            let parsed: Result<Result<acidcat.capnp.RpcCapHandle, CallFailure>, str> = try {
-                let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                 let root = m.read_root_struct()?
                 let sr = root.get_struct(mut m, 0u16)?
                 let tag = sr.get_u16(m, 0u64)?
                 if tag == 0u16 {
-                    let hcap: acidcat.capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                    let hcap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
                         .Some(idx) => match caps.get_view(idx.to_u64()) {
                             .Some(v) => v.to_owned(),
-                            .None => acidcat.capnp.RpcCapHandle.None,
+                            .None => capnp.RpcCapHandle.None,
                         },
-                        .None => acidcat.capnp.RpcCapHandle.None,
+                        .None => capnp.RpcCapHandle.None,
                     }
                     .Ok(.Ok(hcap))
                 } else {
@@ -1390,7 +1451,7 @@ pub fn CapnpClient.cancel_subscription(
     mut c: CapnpClient,
     sub_id: u32,
 ) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let target: Option<(acidcat.capnp.RpcCapHandle, u64)> = .None
+    let target: Option<(capnp.RpcCapHandle, u64)> = .None
     for s in c.subs {
         if s.sink_export_id == sub_id {
             target = .Some((s.handle_cap.clone(), s.handle_iface))
@@ -1414,8 +1475,8 @@ pub fn CapnpClient.watch_capabilities(
     mut c: CapnpClient,
 ) -> Result<Result<u32, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let sink_export_id = c.ep.export_cap()
-    let sink_cap = acidcat.capnp.RpcCapHandle.Exported { export_id: sink_export_id }
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let sink_cap = capnp.RpcCapHandle.Exported { export_id: sink_export_id }
+    let mb = capnp.MessageBuilder.new()
     let params_res: Result<Vec<u8>, str> = try {
         let root = mb.init_root_struct(0u16, 1u16)?
         root.set_cap(mut mb, 0u16, 0u32)?
@@ -1427,7 +1488,7 @@ pub fn CapnpClient.watch_capabilities(
 
     c.watches.push(CapnpClientWatchState {
         sink_export_id,
-        handle_cap: acidcat.capnp.RpcCapHandle.None,
+        handle_cap: capnp.RpcCapHandle.None,
         queue: [],
         ended: false,
         end_failure: .None,
@@ -1441,18 +1502,18 @@ pub fn CapnpClient.watch_capabilities(
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     match c.wait_question(qid, false) {
         .Ok(.Results { content, caps }) => {
-            let parsed: Result<Result<acidcat.capnp.RpcCapHandle, CallFailure>, str> = try {
-                let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                 let root = m.read_root_struct()?
                 let sr = root.get_struct(mut m, 0u16)?
                 let tag = sr.get_u16(m, 0u64)?
                 if tag == 0u16 {
-                    let hcap: acidcat.capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                    let hcap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
                         .Some(idx) => match caps.get_view(idx.to_u64()) {
                             .Some(v) => v.to_owned(),
-                            .None => acidcat.capnp.RpcCapHandle.None,
+                            .None => capnp.RpcCapHandle.None,
                         },
-                        .None => acidcat.capnp.RpcCapHandle.None,
+                        .None => capnp.RpcCapHandle.None,
                     }
                     .Ok(.Ok(hcap))
                 } else {
@@ -1526,7 +1587,7 @@ pub fn CapnpClient.register_attachment(
     data: [u8],
     expected_sha256: Option<str>,
 ) -> Result<Result<AttachmentMeta, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     let params_res: Result<Vec<u8>, str> = try {
         let root = mb.init_root_struct(0u16, 3u16)?
         root.set_text(mut mb, 0u16, name)?
@@ -1547,18 +1608,18 @@ pub fn CapnpClient.register_attachment(
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     let writer_cap = match c.wait_question(qid, false) {
         .Ok(.Results { content, caps }) => {
-            let parsed: Result<Result<acidcat.capnp.RpcCapHandle, CallFailure>, str> = try {
-                let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                 let root = m.read_root_struct()?
                 let sr = root.get_struct(mut m, 0u16)?
                 let tag = sr.get_u16(m, 0u64)?
                 if tag == 0u16 {
-                    let wcap: acidcat.capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                    let wcap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
                         .Some(idx) => match caps.get_view(idx.to_u64()) {
                             .Some(v) => v.to_owned(),
-                            .None => acidcat.capnp.RpcCapHandle.None,
+                            .None => capnp.RpcCapHandle.None,
                         },
-                        .None => acidcat.capnp.RpcCapHandle.None,
+                        .None => capnp.RpcCapHandle.None,
                     }
                     .Ok(.Ok(wcap))
                 } else {
@@ -1585,7 +1646,7 @@ pub fn CapnpClient.register_attachment(
     let write_qids: Vec<u32> = []
     while offset < data.len {
         let end = if c.chunk_bytes > data.len - offset { data.len } else { offset + c.chunk_bytes }
-        let wmb = acidcat.capnp.MessageBuilder.new()
+        let wmb = capnp.MessageBuilder.new()
         let wparams_res: Result<Vec<u8>, str> = try {
             let root = wmb.init_root_struct(0u16, 1u16)?
             root.set_data(mut wmb, 0u16, data[offset..end])?
@@ -1616,7 +1677,7 @@ pub fn CapnpClient.register_attachment(
     let fqid = match fqid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     let res = match c.wait_question(fqid, true) {
         .Ok(.Results { content, .. }) => try {
-            let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
             let root = m.read_root_struct()?
             let mr = root.get_struct(mut m, 0u16)?
             let tag = mr.get_u16(m, 0u64)?
@@ -1646,7 +1707,7 @@ pub fn CapnpClient.open_attachment(
     mut c: CapnpClient,
     handle: str,
 ) -> Result<Result<Attachment, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     let params_res: Result<Vec<u8>, str> = try {
         let root = mb.init_root_struct(0u16, 1u16)?
         root.set_text(mut mb, 0u16, handle)?
@@ -1663,18 +1724,18 @@ pub fn CapnpClient.open_attachment(
     let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
     let att_cap = match c.wait_question(qid, false) {
         .Ok(.Results { content, caps }) => {
-            let parsed: Result<Result<acidcat.capnp.RpcCapHandle, CallFailure>, str> = try {
-                let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                 let root = m.read_root_struct()?
                 let sr = root.get_struct(mut m, 0u16)?
                 let tag = sr.get_u16(m, 0u64)?
                 if tag == 0u16 {
-                    let acap: acidcat.capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                    let acap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
                         .Some(idx) => match caps.get_view(idx.to_u64()) {
                             .Some(v) => v.to_owned(),
-                            .None => acidcat.capnp.RpcCapHandle.None,
+                            .None => capnp.RpcCapHandle.None,
                         },
-                        .None => acidcat.capnp.RpcCapHandle.None,
+                        .None => capnp.RpcCapHandle.None,
                     }
                     .Ok(.Ok(acap))
                 } else {
@@ -1705,7 +1766,7 @@ pub fn CapnpClient.open_attachment(
     let meta = match c.wait_question(mqid, true) {
         .Ok(.Results { content, .. }) => {
             let m_res: Result<AttachmentMeta, str> = try {
-                let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                 let root = m.read_root_struct()?
                 let msb = root.get_struct(mut m, 0u16)?
                 .Ok(capnp_read_attachment_meta(mut m, msb)?)
@@ -1721,7 +1782,7 @@ pub fn CapnpClient.open_attachment(
 
     let full_data: Vec<u8> = []
     loop {
-        let rmb = acidcat.capnp.MessageBuilder.new()
+        let rmb = capnp.MessageBuilder.new()
         let rparams_res: Result<Vec<u8>, str> = try {
             let root = rmb.init_root_struct(1u16, 0u16)?
             root.set_u32(mut rmb, 0u64, c.chunk_bytes.to_u32())?
@@ -1739,7 +1800,7 @@ pub fn CapnpClient.open_attachment(
         let (chunk, done) = match c.wait_question(rqid, true) {
             .Ok(.Results { content, .. }) => {
                 let d_res: Result<(Vec<u8>, bool), str> = try {
-                    let m = acidcat.capnp.Message.from_bytes(content.view_of(), c.limits)?
+                    let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
                     let root = m.read_root_struct()?
                     let ch = root.get_data(mut m, 0u16)?
                     let dn = root.get_bool(m, 0u64)?
@@ -1769,7 +1830,7 @@ pub fn CapnpClient.release_attachment(
     mut c: CapnpClient,
     handle: str,
 ) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     let params_res: Result<Vec<u8>, str> = try {
         let root = mb.init_root_struct(0u16, 1u16)?
         root.set_text(mut mb, 0u16, handle)?

@@ -53,14 +53,14 @@ priv fn share_attachment_store(store_opt: Option<AttachmentStore>) -> Option<Att
 }
 
 priv fn validate_capnp_server_framing(options: CapnpServerOptions) -> Result<(), str> {
-    let fopts = acidcat.capnp.FramingOptions {
-        packed: options.framing == acidcat.capnp.FramingMode.Packed,
-        zstd: options.framing == acidcat.capnp.FramingMode.Zstd,
-        zstd_stream: options.framing == acidcat.capnp.FramingMode.ZstdStream,
+    let fopts = FramingOptions {
+        packed: options.framing == FramingMode.Packed,
+        zstd: options.framing == FramingMode.Zstd,
+        zstd_stream: options.framing == FramingMode.ZstdStream,
         websocket: options.websocket,
     }
     try {
-        let _ = acidcat.capnp.validate_framing_config(fopts)?
+        let _ = validate_framing_config(fopts)?
         .Ok(())
     } catch {
         err => .Err(err.message()),

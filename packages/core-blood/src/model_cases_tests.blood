@@ -1397,7 +1397,7 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
         std.sync.Shared.release_mutex<MixedServerState>(move srv_state)
 
         let tmp_opt: Option<std.r#test.TempDir> = try {
-            .Some(std.r#test.TempDir.with_prefix("acidcat-http-unix-")?)
+            .Some(std.r#test.TempDir.with_prefix("ac-")?)
         } catch {
             std.sys.IoError { .. } => .None,
         }
@@ -1405,7 +1405,7 @@ test "model cases: test-support/http-refresh.json and HTTP Unix socket round-tri
             assert false
             return
         }
-        let sock_path = std.path.join(tmp_dir.path(), "api.sock")
+        let sock_path = std.path.join(tmp_dir.path(), "s")
         let u_state = std.sync.Shared.new_mutex<MixedServerState>(MixedServerState {
             next_ctx: 0u64,
             roles: Map.new(),

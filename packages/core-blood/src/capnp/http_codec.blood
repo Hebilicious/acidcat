@@ -2,13 +2,13 @@ namespace acidcat.core
 
 priv fn decode_http_capnp_message(
     data: [u8],
-    limits: acidcat.capnp.Limits,
-) -> Result<(acidcat.capnp.Message, acidcat.capnp.StructReader, bool), str> {
+    limits: capnp.Limits,
+) -> Result<(capnp.Message, capnp.StructReader, bool), str> {
     if data.len > limits.max_message_bytes {
         return .Err("Cap'n Proto message exceeds limit.")
     }
     try {
-        let m = acidcat.capnp.Message.from_bytes(data, limits)?
+        let m = capnp.Message.from_bytes(data, limits)?
         let seg0 = m.segment_bytes(0u32)?
         if seg0.len < 8u64 {
             return .Err("Empty Cap'n Proto root segment.")
@@ -42,7 +42,7 @@ pub fn CapnpBindings.decode_http_input(
     b: CapnpBindings,
     id: str,
     data: [u8],
-    limits: acidcat.capnp.Limits,
+    limits: capnp.Limits,
 ) -> Result<std.json.Value, str> {
     let .Some(entry) = b.capability_binding(id) else {
         return .Err("No Cap'n Proto binding for ${id}.")
@@ -74,7 +74,7 @@ pub fn CapnpBindings.encode_http_input(
     let .Some(entry) = b.capability_binding(id) else {
         return .Err("No Cap'n Proto binding for ${id}.")
     }
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     if entry.input.len() == 0u64 {
         if !(input is .Null) {
             if !input.is_object() || json_obj_sorted_keys(input).len() > 0u64 {
@@ -93,7 +93,7 @@ pub fn CapnpBindings.encode_http_input(
     let .Some(layout) = b.http_input_layout(entry) else {
         return .Err("Missing input layout for ${id}.")
     }
-    let root_res: Result<acidcat.capnp.StructBuilder, str> = try {
+    let root_res: Result<capnp.StructBuilder, str> = try {
         .Ok(mb.init_root_struct(layout.words, layout.pointers)?)
     } catch {
         err => .Err(err.message()),
@@ -121,8 +121,8 @@ pub fn CapnpBindings.encode_http_outcome(
         .Value { negative: neg, .. } => neg,
         .Failure { .. } | .CallFailure { .. } => false,
     }
-    let mb = acidcat.capnp.MessageBuilder.new()
-    let root_res: Result<acidcat.capnp.StructBuilder, str> = try {
+    let mb = capnp.MessageBuilder.new()
+    let root_res: Result<capnp.StructBuilder, str> = try {
         .Ok(mb.init_root_struct(layout.words, layout.pointers)?)
     } catch {
         err => .Err(err.message()),
@@ -139,7 +139,7 @@ pub fn CapnpBindings.decode_http_outcome(
     id: str,
     data: [u8],
     negative: bool,
-    limits: acidcat.capnp.Limits,
+    limits: capnp.Limits,
 ) -> Outcome {
     let .Some(entry) = b.capability_binding(id) else {
         return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Unknown capability binding."))
@@ -152,7 +152,7 @@ pub fn CapnpBindings.decode_http_outcome(
 }
 
 pub fn encode_http_capnp_call_failure(cf: CallFailure) -> Result<Vec<u8>, str> {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     try {
         let root = mb.init_root_struct(2u16, 1u16)?
         capnp_write_call_failure(mut mb, root, cf)?
@@ -164,7 +164,7 @@ pub fn encode_http_capnp_call_failure(cf: CallFailure) -> Result<Vec<u8>, str> {
 
 pub fn decode_http_capnp_call_failure(
     data: [u8],
-    limits: acidcat.capnp.Limits,
+    limits: capnp.Limits,
 ) -> Result<CallFailure, str> {
     let (m, root, _) = match decode_http_capnp_message(data, limits) {
         .Ok(parts) => parts,

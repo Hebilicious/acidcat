@@ -6,7 +6,7 @@ pub struct SubContext {
     pub target: str,
     pub cursor: Option<str>,
     pub max_age_ms: Option<u64>,
-    pub payload_validator: Option<acidcat.jsonschema.Schema>,
+    pub payload_validator: Option<jsonschema.Schema>,
 }
 
 pub enum SubscribeStart {
@@ -93,9 +93,9 @@ priv struct CompiledCapability {
     access: Option<std.json.Value>,
     has_input: bool,
     input_props: Set<str>,
-    input_validator: Option<acidcat.jsonschema.Schema>,
-    output_validator: Option<acidcat.jsonschema.Schema>,
-    failure_validators: Map<str, acidcat.jsonschema.Schema>,
+    input_validator: Option<jsonschema.Schema>,
+    output_validator: Option<jsonschema.Schema>,
+    failure_validators: Map<str, jsonschema.Schema>,
     has_state_schema: bool,
     finish_after_cancel: bool,
     entry_json: std.json.Value,
@@ -106,8 +106,8 @@ priv struct CompiledEvent {
     audience: Vec<str>,
     access: Option<std.json.Value>,
     has_input: bool,
-    input_validator: Option<acidcat.jsonschema.Schema>,
-    payload_validator: Option<acidcat.jsonschema.Schema>,
+    input_validator: Option<jsonschema.Schema>,
+    payload_validator: Option<jsonschema.Schema>,
 }
 
 pub struct App {
@@ -175,7 +175,7 @@ priv fn App.from_json_with_text(
             let access = json_get(cap, "access")
             let has_input = cap.get_view("input") is .Some(_)
             let input_props: Set<str> = Set.new()
-            let input_validator: Option<acidcat.jsonschema.Schema> = match json_get(cap, "input") {
+            let input_validator: Option<jsonschema.Schema> = match json_get(cap, "input") {
                 .Some(in_schema) => {
                     let resolved = resolve_schema(in_schema, defs)
                     if json_get(resolved, "properties") is .Some(props_val) {
@@ -190,14 +190,14 @@ priv fn App.from_json_with_text(
                 },
                 .None => .None,
             }
-            let output_validator: Option<acidcat.jsonschema.Schema> = match json_get(cap, "output") {
+            let output_validator: Option<jsonschema.Schema> = match json_get(cap, "output") {
                 .Some(out_schema) => match compile_schema(out_schema, defs) {
                     .Ok(s) => .Some(s),
                     .Err(e) => return .Err("${id} output schema: ${e}"),
                 },
                 .None => .None,
             }
-            let failure_validators: Map<str, acidcat.jsonschema.Schema> = Map.new()
+            let failure_validators: Map<str, jsonschema.Schema> = Map.new()
             if json_get(cap, "failures") is .Some(fails_val) {
                 let fm = json_obj_to_map(fails_val)
                 for tag in sorted_map_keys<std.json.Value>(fm) {
@@ -245,14 +245,14 @@ priv fn App.from_json_with_text(
             }
             let access = json_get(ev, "access")
             let has_input = ev.get_view("input") is .Some(_)
-            let input_validator: Option<acidcat.jsonschema.Schema> = match json_get(ev, "input") {
+            let input_validator: Option<jsonschema.Schema> = match json_get(ev, "input") {
                 .Some(in_schema) => match compile_schema(in_schema, defs) {
                     .Ok(s) => .Some(s),
                     .Err(e) => return .Err("${id} event input schema: ${e}"),
                 },
                 .None => .None,
             }
-            let payload_validator: Option<acidcat.jsonschema.Schema> = match json_get(ev, "payload") {
+            let payload_validator: Option<jsonschema.Schema> = match json_get(ev, "payload") {
                 .Some(p_schema) => match compile_schema(p_schema, defs) {
                     .Ok(s) => .Some(s),
                     .Err(e) => return .Err("${id} event payload schema: ${e}"),

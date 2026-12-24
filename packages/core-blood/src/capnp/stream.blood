@@ -464,7 +464,7 @@ pub fn tls_client_handshake(
     let now_ns = std.sys.Clock.now()
     let now_ms = now_ns / 1_000_000u64
     let deadline_ns = now_ns + eff_timeout * 1_000_000u64
-    let hs = tls.io.Handshake.client(cfg, move fd, seed, std.sys.Clock.wall(), now_ms, eff_timeout)
+    let hs = tls.io.Handshake.client(cfg.clone(), move fd, seed, std.sys.Clock.wall(), now_ms, eff_timeout)
 
     let cur_hs: Option<tls.io.Handshake> = .Some(move hs)
     let open_stream: Option<tls.io.Stream> = .None

@@ -142,20 +142,20 @@ pub fn has_hidden_input(
 pub fn compile_schema(
     schema: std.json.Value,
     defs: Map<str, std.json.Value>,
-) -> Result<acidcat.jsonschema.Schema, str> {
+) -> Result<jsonschema.Schema, str> {
     let with_defs = if defs.len() > 0u64 && schema.is_object() && schema.get_view("$$defs") is .None {
         json_obj_set(schema, "$$defs", json_map_to_obj(defs))
     } else {
         schema.clone()
     }
     try {
-        .Ok(acidcat.jsonschema.Schema.compile(with_defs)?)
+        .Ok(jsonschema.Schema.compile(with_defs)?)
     } catch {
         err => .Err(err.format()),
     }
 }
 
-pub fn validate_with_schema(schema: acidcat.jsonschema.Schema, instance: std.json.Value) -> Option<str> {
+pub fn validate_with_schema(schema: jsonschema.Schema, instance: std.json.Value) -> Option<str> {
     let res = schema.validate(instance)
     if res.valid {
         return .None

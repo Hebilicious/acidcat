@@ -20,7 +20,7 @@ pub struct FilterField {
     pub field: str,
     pub schema: std.json.Value,
     pub scalar: FilterScalar,
-    pub validator: Option<acidcat.jsonschema.Schema>,
+    pub validator: Option<jsonschema.Schema>,
 }
 
 pub fn FilterField.new(
@@ -28,7 +28,7 @@ pub fn FilterField.new(
     schema: std.json.Value,
     defs: Map<str, std.json.Value>,
 ) -> FilterField {
-    let validator: Option<acidcat.jsonschema.Schema> = match compile_schema(schema, defs) {
+    let validator: Option<jsonschema.Schema> = match compile_schema(schema, defs) {
         .Ok(s) => .Some(s),
         .Err(_) => .None,
     }

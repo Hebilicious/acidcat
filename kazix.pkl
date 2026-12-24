@@ -143,6 +143,7 @@ packages {
     ".prototools"
     "LICENSE"
     "kazix.pkl"
+    "package.lock"
     "workspace.blood"
   })
 }

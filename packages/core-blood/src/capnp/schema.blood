@@ -1,6 +1,6 @@
 namespace acidcat.core
 
-// Canonical 64-bit Cap'n Proto interface IDs compiled from schemas/acidcat.capnp.
+// Canonical 64-bit Cap'n Proto interface IDs compiled from schemas/capnp.
 pub const CAPNP_IFACE_GATE: u64 = 0xae62_964f_1f8e_c3b4u64
 pub const CAPNP_IFACE_SESSION: u64 = 0xea5f_34cc_0ed9_6850u64
 pub const CAPNP_IFACE_ACTIVE_CALL: u64 = 0xf0b2_e3f1_796e_8767u64
@@ -81,10 +81,10 @@ pub fn capnp_ordinal_to_call_failure_kind(ord: u16) -> CallFailureKind {
 }
 
 pub fn capnp_write_call_failure(
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     cf: CallFailure,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     sb.set_u16(mut mb, 0u64, call_failure_kind_to_capnp_ordinal(cf.kind))?
     if cf.message.len() > 0u64 {
         sb.set_text(mut mb, 0u16, cf.message)?
@@ -102,9 +102,9 @@ pub fn capnp_write_call_failure(
 }
 
 pub fn capnp_read_call_failure(
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
-) -> CallFailure fails { acidcat.capnp.CapnpError } {
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> CallFailure fails { capnp.CapnpError } {
     let kind = capnp_ordinal_to_call_failure_kind(sr.get_u16(m, 0u64)?)
     let msg = sr.get_text(mut m, 0u16)?
     let cf = CallFailure.new(kind, msg)
@@ -159,10 +159,10 @@ pub fn capnp_decode_json_value_bytes(bytes: [u8]) -> Result<std.json.Value, str>
 }
 
 pub fn capnp_write_outcome(
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     outcome: Outcome,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     match outcome {
         .Value { value, .. } => {
             sb.set_u16(mut mb, 0u64, 0u16)?
@@ -183,10 +183,10 @@ pub fn capnp_write_outcome(
 }
 
 pub fn capnp_read_outcome(
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
     negative: bool,
-) -> Outcome fails { acidcat.capnp.CapnpError } {
+) -> Outcome fails { capnp.CapnpError } {
     let disc = sr.get_u16(m, 0u64)?
     if disc == 0u16 {
         let raw = sr.get_data(mut m, 0u16)?
@@ -209,10 +209,10 @@ pub fn capnp_read_outcome(
 }
 
 pub fn capnp_write_capability_info(
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     info: CapnpCapabilityInfo,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     if info.id.len() > 0u64 {
         sb.set_text(mut mb, 0u16, info.id)?
     }
@@ -237,9 +237,9 @@ pub fn capnp_write_capability_info(
 }
 
 pub fn capnp_read_capability_info(
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
-) -> CapnpCapabilityInfo fails { acidcat.capnp.CapnpError } {
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> CapnpCapabilityInfo fails { capnp.CapnpError } {
     let id = sr.get_text(mut m, 0u16)?
     let av_sr = sr.get_struct(mut m, 1u16)?
     let available = av_sr.get_bool(m, 0u64)?
@@ -259,11 +259,11 @@ pub fn capnp_read_capability_info(
 }
 
 pub fn capnp_write_capability_info_list(
-    mut mb: acidcat.capnp.MessageBuilder,
-    parent: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
     ptr_idx: u16,
     items: Vec<CapnpCapabilityInfo>,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     let lb = parent.init_composite_list(mut mb, ptr_idx, items.len().to_u32(), 1u16, 2u16)?
     let i: u32 = 0u32
     for item in items {
@@ -274,15 +274,15 @@ pub fn capnp_write_capability_info_list(
 }
 
 pub fn capnp_read_capability_info_list(
-    mut m: acidcat.capnp.Message,
-    parent: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
     ptr_idx: u16,
-) -> Vec<CapnpCapabilityInfo> fails { acidcat.capnp.CapnpError } {
+) -> Vec<CapnpCapabilityInfo> fails { capnp.CapnpError } {
     let out: Vec<CapnpCapabilityInfo> = []
     if !parent.has_pointer(m, ptr_idx)? {
         return out
     }
-    let lr = parent.get_list(mut m, ptr_idx, acidcat.capnp.ELEM_COMPOSITE)?
+    let lr = parent.get_list(mut m, ptr_idx, capnp.ELEM_COMPOSITE)?
     for i in 0u32..lr.len() {
         let sr = lr.get_struct(i)?
         out.push(capnp_read_capability_info(mut m, sr)?)
@@ -291,11 +291,11 @@ pub fn capnp_read_capability_info_list(
 }
 
 pub fn capnp_write_event_info_list(
-    mut mb: acidcat.capnp.MessageBuilder,
-    parent: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
     ptr_idx: u16,
     ids: Vec<str>,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     let lb = parent.init_composite_list(mut mb, ptr_idx, ids.len().to_u32(), 0u16, 1u16)?
     let i: u32 = 0u32
     for id in ids {
@@ -308,15 +308,15 @@ pub fn capnp_write_event_info_list(
 }
 
 pub fn capnp_read_event_info_list(
-    mut m: acidcat.capnp.Message,
-    parent: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
     ptr_idx: u16,
-) -> Vec<str> fails { acidcat.capnp.CapnpError } {
+) -> Vec<str> fails { capnp.CapnpError } {
     let out: Vec<str> = []
     if !parent.has_pointer(m, ptr_idx)? {
         return out
     }
-    let lr = parent.get_list(mut m, ptr_idx, acidcat.capnp.ELEM_COMPOSITE)?
+    let lr = parent.get_list(mut m, ptr_idx, capnp.ELEM_COMPOSITE)?
     for i in 0u32..lr.len() {
         let sr = lr.get_struct(i)?
         out.push(sr.get_text(mut m, 0u16)?)
@@ -325,11 +325,11 @@ pub fn capnp_read_event_info_list(
 }
 
 pub fn capnp_write_headers(
-    mut mb: acidcat.capnp.MessageBuilder,
-    parent: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
     ptr_idx: u16,
     headers: Vec<HttpHeader>,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     if headers.len() == 0u64 { return }
     let lb = parent.init_composite_list(mut mb, ptr_idx, headers.len().to_u32(), 0u16, 2u16)?
     let i: u32 = 0u32
@@ -342,15 +342,15 @@ pub fn capnp_write_headers(
 }
 
 pub fn capnp_read_headers(
-    mut m: acidcat.capnp.Message,
-    parent: acidcat.capnp.StructReader,
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
     ptr_idx: u16,
-) -> Vec<HttpHeader> fails { acidcat.capnp.CapnpError } {
+) -> Vec<HttpHeader> fails { capnp.CapnpError } {
     let out: Vec<HttpHeader> = []
     if !parent.has_pointer(m, ptr_idx)? {
         return out
     }
-    let lr = parent.get_list(mut m, ptr_idx, acidcat.capnp.ELEM_COMPOSITE)?
+    let lr = parent.get_list(mut m, ptr_idx, capnp.ELEM_COMPOSITE)?
     for i in 0u32..lr.len() {
         let sr = lr.get_struct(i)?
         let name = sr.get_text(mut m, 0u16)?
@@ -361,10 +361,10 @@ pub fn capnp_read_headers(
 }
 
 pub fn capnp_write_occurrence(
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     occ: Occurrence,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     if occ.event_id.len() > 0u64 { sb.set_text(mut mb, 0u16, occ.event_id)? }
     if occ.name.len() > 0u64 { sb.set_text(mut mb, 1u16, occ.name)? }
     if occ.timestamp.len() > 0u64 { sb.set_text(mut mb, 2u16, occ.timestamp)? }
@@ -379,9 +379,9 @@ pub fn capnp_write_occurrence(
 }
 
 pub fn capnp_read_occurrence(
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
-) -> Occurrence fails { acidcat.capnp.CapnpError } {
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> Occurrence fails { capnp.CapnpError } {
     let event_id = sr.get_text(mut m, 0u16)?
     let name = sr.get_text(mut m, 1u16)?
     let timestamp = sr.get_text(mut m, 2u16)?
@@ -401,10 +401,10 @@ pub fn capnp_read_occurrence(
 }
 
 pub fn capnp_write_subscription_end(
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     failure: Option<CallFailure>,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     match failure {
         .None => {
             sb.set_u16(mut mb, 0u64, 0u16)?
@@ -418,9 +418,9 @@ pub fn capnp_write_subscription_end(
 }
 
 pub fn capnp_read_subscription_end(
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
-) -> Option<CallFailure> fails { acidcat.capnp.CapnpError } {
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> Option<CallFailure> fails { capnp.CapnpError } {
     let disc = sr.get_u16(m, 0u64)?
     if disc == 0u16 {
         return .None
@@ -430,10 +430,10 @@ pub fn capnp_read_subscription_end(
 }
 
 pub fn capnp_write_capability_update(
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     update: CapnpWatchUpdate,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     match update {
         .Availability { capabilities } => {
             sb.set_u16(mut mb, 0u64, 0u16)?
@@ -450,9 +450,9 @@ pub fn capnp_write_capability_update(
 }
 
 pub fn capnp_read_capability_update(
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
-) -> CapnpWatchUpdate fails { acidcat.capnp.CapnpError } {
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> CapnpWatchUpdate fails { capnp.CapnpError } {
     let disc = sr.get_u16(m, 0u64)?
     if disc == 0u16 {
         let caps = capnp_read_capability_info_list(mut m, sr, 0u16)?
@@ -470,10 +470,10 @@ pub fn capnp_read_capability_update(
 }
 
 pub fn capnp_write_attachment_meta(
-    mut mb: acidcat.capnp.MessageBuilder,
-    sb: acidcat.capnp.StructBuilder,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
     meta: AttachmentMeta,
-) fails { acidcat.capnp.CapnpError } {
+) fails { capnp.CapnpError } {
     sb.set_u64(mut mb, 0u64, meta.size)?
     if meta.handle.len() > 0u64 { sb.set_text(mut mb, 0u16, meta.handle)? }
     if meta.name.len() > 0u64 { sb.set_text(mut mb, 1u16, meta.name)? }
@@ -483,9 +483,9 @@ pub fn capnp_write_attachment_meta(
 }
 
 pub fn capnp_read_attachment_meta(
-    mut m: acidcat.capnp.Message,
-    sr: acidcat.capnp.StructReader,
-) -> AttachmentMeta fails { acidcat.capnp.CapnpError } {
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> AttachmentMeta fails { capnp.CapnpError } {
     let size = sr.get_u64(m, 0u64)?
     let handle = sr.get_text(mut m, 0u16)?
     let name = sr.get_text(mut m, 1u16)?

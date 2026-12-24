@@ -68,7 +68,7 @@ pub fn json_encode_pretty(value: std.json.Value) -> str {
 }
 
 pub fn json_equal(a: std.json.Value, b: std.json.Value) -> bool {
-    acidcat.jsonschema.json_equal(a, b)
+    jsonschema.json_equal(a, b)
 }
 
 pub fn json_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
@@ -316,7 +316,7 @@ pub fn now_rfc3339() -> str needs { std.sys.Clock } {
     let wall = std.sys.Clock.wall()
     let ms = wall.ns / 1_000_000i64
     try {
-        acidcat.capnp.format_timestamp_ms(ms)?
+        format_timestamp_ms(ms)?
     } catch {
         err => {
             let _ = err

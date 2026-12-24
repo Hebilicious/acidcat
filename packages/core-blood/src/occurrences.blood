@@ -436,7 +436,7 @@ pub fn Occurrences.release(move o: Occurrences) {
 pub fn build_occurrence(
     name: str,
     emitted: Emitted,
-    payload_validator: Option<acidcat.jsonschema.Schema>,
+    payload_validator: Option<jsonschema.Schema>,
 ) -> Result<Occurrence, str> needs { std.sys.Clock, std.sys.Random } {
     if emitted.event_id is .Some(eid) {
         if eid.len() == 0u64 {

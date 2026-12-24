@@ -619,13 +619,13 @@ priv fn run_serve_capnp_cmd(app: acidcat.core.App, args: Vec<str>) -> u8 needs {
     }
 
     let framing = if zstd_stream {
-        acidcat.capnp.FramingMode.ZstdStream
+        acidcat.core.FramingMode.ZstdStream
     } else if zstd {
-        acidcat.capnp.FramingMode.Zstd
+        acidcat.core.FramingMode.Zstd
     } else if packed {
-        acidcat.capnp.FramingMode.Packed
+        acidcat.core.FramingMode.Packed
     } else {
-        acidcat.capnp.FramingMode.Unpacked
+        acidcat.core.FramingMode.Unpacked
     }
 
     let mode = match explicit_mode {
@@ -873,7 +873,7 @@ priv fn run_capnp_probe_cmd(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys
     } else {
         acidcat.core.CapnpDialTarget.Tcp { host, port }
     }
-    let framing = if packed { acidcat.capnp.FramingMode.Packed } else { acidcat.capnp.FramingMode.Unpacked }
+    let framing = if packed { acidcat.core.FramingMode.Packed } else { acidcat.core.FramingMode.Unpacked }
     let cli_res = acidcat.core.CapnpClient.dial(acidcat.core.CapnpDialOptions {
         target,
         mode: acidcat.core.CapnpMode.Gate,

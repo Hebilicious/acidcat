@@ -51,12 +51,12 @@ priv fn monotonic_now_ms() -> u64 needs { std.sys.Clock } {
 pub struct CapnpServerOptions {
     pub target: str = "api",
     pub mode: CapnpMode = CapnpMode.Gate,
-    pub framing: acidcat.capnp.FramingMode = acidcat.capnp.FramingMode.Unpacked,
+    pub framing: FramingMode = FramingMode.Unpacked,
     pub websocket: bool = false,
     pub ws_path: str = "/capnp",
     pub allowed_origins: Vec<str> = [],
     pub bindings: Option<CapnpBindings> = .None,
-    pub limits: acidcat.capnp.Limits = acidcat.capnp.Limits.default(),
+    pub limits: capnp.Limits = capnp.Limits.default(),
     pub buffer_limit: u64 = CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
     pub batch_limit: u64 = CAPNP_MAX_BATCH_SIZE,
     pub auth_timeout_ms: u64 = CAPNP_AUTH_TIMEOUT_MS_DEFAULT,
@@ -216,7 +216,7 @@ pub fn CapnpWsReader.try_decode(mut r: CapnpWsReader) -> CapnpWsDecodeStep {
 
 priv struct CapnpWireCodec {
     websocket: bool,
-    frame_codec: acidcat.capnp.FrameCodec,
+    frame_codec: FrameCodec,
     ws_reader: CapnpWsReader,
     max_message_bytes: u64,
     ws_close_code: Option<u16>,
@@ -225,24 +225,24 @@ priv struct CapnpWireCodec {
 }
 
 priv fn CapnpWireCodec.new(
-    framing: acidcat.capnp.FramingMode,
+    framing: FramingMode,
     websocket: bool,
     initial_ws_bytes: std.bytes.Bytes,
     max_message_bytes: u64,
     require_masked: bool,
 ) -> CapnpWireCodec {
     let eff_mode = if websocket {
-        if framing == acidcat.capnp.FramingMode.Packed {
-            acidcat.capnp.FramingMode.Packed
+        if framing == FramingMode.Packed {
+            FramingMode.Packed
         } else {
-            acidcat.capnp.FramingMode.Unpacked
+            FramingMode.Unpacked
         }
     } else {
         framing
     }
     CapnpWireCodec {
         websocket,
-        frame_codec: acidcat.capnp.FrameCodec.new(eff_mode, max_message_bytes),
+        frame_codec: FrameCodec.new(eff_mode, max_message_bytes),
         ws_reader: CapnpWsReader.new(initial_ws_bytes, max_message_bytes, require_masked),
         max_message_bytes,
         ws_close_code: .None,
@@ -361,10 +361,10 @@ priv fn CapnpWireCodec.drain_ws_frames(
                         reason: "Empty Cap'n Proto WebSocket frame.",
                     }
                 }
-                let unpacked_res: Result<Vec<u8>, str> = if wc.frame_codec.mode == acidcat.capnp.FramingMode.Packed {
+                let unpacked_res: Result<Vec<u8>, str> = if wc.frame_codec.mode == FramingMode.Packed {
                     try {
-                        let unpacked = acidcat.capnp.unpack_frame(payload.view_of(), wc.max_message_bytes)?
-                        let exp_opt = acidcat.capnp.inspect_frame_len(unpacked.view_of(), wc.max_message_bytes)?
+                        let unpacked = capnp.unpack_frame(payload.view_of(), wc.max_message_bytes)?
+                        let exp_opt = capnp.inspect_frame_len(unpacked.view_of(), wc.max_message_bytes)?
                         match exp_opt {
                             .Some(exp) => if exp == unpacked.len() { .Ok(unpacked) } else { .Err("Malformed packed frame.") },
                             .None => .Err("Incomplete packed frame."),
@@ -374,7 +374,7 @@ priv fn CapnpWireCodec.drain_ws_frames(
                     }
                 } else {
                     try {
-                        let exp_opt = acidcat.capnp.inspect_frame_len(payload.view_of(), wc.max_message_bytes)?
+                        let exp_opt = capnp.inspect_frame_len(payload.view_of(), wc.max_message_bytes)?
                         match exp_opt {
                             .Some(exp) => if exp == payload.len() { .Ok(payload.clone()) } else { .Err("Trailing bytes in WebSocket Cap'n Proto frame.") },
                             .None => .Err("Incomplete WebSocket Cap'n Proto frame."),
@@ -386,7 +386,7 @@ priv fn CapnpWireCodec.drain_ws_frames(
                 match unpacked_res {
                     .Ok(frame) => out.push(frame),
                     .Err(msg) => {
-                        let is_packed_too_big = wc.frame_codec.mode == acidcat.capnp.FramingMode.Packed
+                        let is_packed_too_big = wc.frame_codec.mode == FramingMode.Packed
                             && (msg.contains("exceeds") || msg.contains("MessageTooBig"))
                         let code = if is_packed_too_big { CAPNP_WS_CLOSE_MESSAGE_TOO_BIG } else { CAPNP_WS_CLOSE_PROTOCOL_ERROR }
                         wc.ws_close_code = .Some(code)
@@ -467,7 +467,7 @@ priv fn CapnpWireCodec.poll_frames(
 @derive(Copy)
 priv struct CapnpWaitAnswer {
     answer_id: u32,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    send_results_to: capnp.RpcSendResultsTo,
 }
 
 priv linear struct CapnpActiveCall {
@@ -503,7 +503,7 @@ priv linear struct CapnpActiveSub {
     handle_export_id: u32,
     handle_iface: u64,
     stream_id: u32,
-    sink_cap: acidcat.capnp.RpcCapHandle,
+    sink_cap: capnp.RpcCapHandle,
     sink_iface: u64,
     typed_method: Option<CapnpBoundMethod>,
     is_batch: bool,
@@ -545,7 +545,7 @@ priv fn drop_active_sub(move s: CapnpActiveSub) {
 priv linear struct CapnpActiveWatch {
     handle_export_id: u32,
     stream_id: u32,
-    sink_cap: acidcat.capnp.RpcCapHandle,
+    sink_cap: capnp.RpcCapHandle,
     watcher: CapabilityWatcher,
     cancel: CancelToken,
     pending_updates: Vec<CapnpWatchUpdate>,
@@ -804,28 +804,27 @@ priv fn open_capnp_session(
 }
 
 pub fn encode_empty_struct() -> Vec<u8> {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     let _ = try {
         let _ = mb.init_root_struct(0u16, 0u16)?
         true
     } catch {
-        acidcat.capnp.CapnpError.MessageTooBig { .. }
-        | acidcat.capnp.CapnpError.MalformedFrame { .. }
-        | acidcat.capnp.CapnpError.OutOfBounds { .. }
-        | acidcat.capnp.CapnpError.TraversalLimitExceeded
-        | acidcat.capnp.CapnpError.NestingLimitExceeded
-        | acidcat.capnp.CapnpError.InvalidPointer { .. }
-        | acidcat.capnp.CapnpError.InvalidUtf8 { .. }
-        | acidcat.capnp.CapnpError.InvalidArgument { .. }
-        | acidcat.capnp.CapnpError.ZstdError { .. }
-        | acidcat.capnp.CapnpError.IoError { .. }
-        | acidcat.capnp.CapnpError.RpcError { .. } => false,
+        capnp.CapnpError.MessageTooBig { .. }
+        | capnp.CapnpError.MalformedFrame { .. }
+        | capnp.CapnpError.OutOfBounds { .. }
+        | capnp.CapnpError.TraversalLimitExceeded
+        | capnp.CapnpError.NestingLimitExceeded
+        | capnp.CapnpError.InvalidPointer { .. }
+        | capnp.CapnpError.InvalidUtf8 { .. }
+        | capnp.CapnpError.InvalidArgument { .. }
+        | capnp.CapnpError.IoError { .. }
+        | capnp.CapnpError.RpcError { .. } => false,
     }
     mb.to_bytes()
 }
 
 priv fn encode_subscribe_result_failure(cf: CallFailure) -> Result<Vec<u8>, str> {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     try {
         let root = mb.init_root_struct(0u16, 1u16)?
         let res = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
@@ -839,7 +838,7 @@ priv fn encode_subscribe_result_failure(cf: CallFailure) -> Result<Vec<u8>, str>
 }
 
 priv fn encode_subscribe_result_handle() -> Result<Vec<u8>, str> {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     try {
         let root = mb.init_root_struct(0u16, 1u16)?
         let res = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
@@ -860,7 +859,7 @@ priv fn encode_wait_outcome(
         .Value { negative: neg, .. } => neg,
         .Failure { .. } | .CallFailure { .. } => false,
     }
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     match typed_result {
         .Some(res_type) => {
             let .Some(b) = bindings else { return .Err("Missing bindings for typed outcome.") }
@@ -868,7 +867,7 @@ priv fn encode_wait_outcome(
                 return .Err("Missing outcome layout ${res_type}.")
             }
             let layout = lv.to_owned()
-            let root_res: Result<(acidcat.capnp.StructBuilder, acidcat.capnp.StructBuilder), str> = try {
+            let root_res: Result<(capnp.StructBuilder, capnp.StructBuilder), str> = try {
                 let root = mb.init_root_struct(1u16, 1u16)?
                 root.set_bool(mut mb, 0u64, negative)?
                 let out_sb = root.init_struct(mut mb, 0u16, layout.words, layout.pointers)?
@@ -895,7 +894,7 @@ priv fn encode_wait_outcome(
 }
 
 priv fn encode_subscription_end(failure: Option<CallFailure>) -> Result<Vec<u8>, str> {
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     try {
         let root = mb.init_root_struct(0u16, 1u16)?
         let end_sb = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
@@ -916,8 +915,8 @@ priv fn encode_typed_batch_chunks(
     if items.len() == 0u64 {
         return .Ok(())
     }
-    let mb = acidcat.capnp.MessageBuilder.new()
-    let root_res: Result<acidcat.capnp.StructBuilder, str> = try {
+    let mb = capnp.MessageBuilder.new()
+    let root_res: Result<capnp.StructBuilder, str> = try {
         .Ok(mb.init_root_struct(0u16, 1u16)?)
     } catch {
         err => .Err(err.message()),
@@ -977,26 +976,26 @@ priv fn start_graceful_close(
 }
 
 priv fn dispatch_gate_call(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     answer_id: u32,
     interface_id: u64,
     method_id: u16,
     params: Vec<u8>,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    send_results_to: capnp.RpcSendResultsTo,
 ) needs { AppBackend, CapnpAuthenticator, std.sys.Random } {
     if interface_id != CAPNP_IFACE_GATE || method_id != CAPNP_GATE_AUTHENTICATE {
-        let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown Gate method."))?; true } catch { err => { let _ = err; false } }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Gate method."))?; true } catch { err => { let _ = err; false } }
         return
     }
     if st.gate_authed {
-        let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed("session already authenticated on this connection"))?; true } catch { err => { let _ = err; false } }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed("session already authenticated on this connection"))?; true } catch { err => { let _ = err; false } }
         return
     }
     st.gate_authed = true
 
     let parsed: Result<(str, Vec<HttpHeader>), str> = try {
-        let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+        let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
         let root = m.read_root_struct()?
         let token = root.get_text(mut m, 0u16)?
         let meta = capnp_read_headers(mut m, root, 1u16)?
@@ -1007,14 +1006,14 @@ priv fn dispatch_gate_call(
     let (token, metadata) = match parsed {
         .Ok(pair) => pair,
         .Err(msg) => {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
             return
         },
     }
 
     match CapnpAuthenticator.authenticate(st.options.auth_id, token, metadata) {
         .Refused { status, message } => {
-            let mb = acidcat.capnp.MessageBuilder.new()
+            let mb = capnp.MessageBuilder.new()
             let res: Result<Vec<u8>, str> = try {
                 let root = mb.init_root_struct(1u16, 3u16)?
                 root.set_bool(mut mb, 0u64, true)?
@@ -1030,7 +1029,7 @@ priv fn dispatch_gate_call(
                     let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
                 },
                 .Err(msg) => {
-                    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 },
             }
         },
@@ -1045,13 +1044,13 @@ priv fn dispatch_gate_call(
                 .Some(b) => b.cancellable_invokes(st.app, eff_bid),
                 .None => [],
             }
-            let mb = acidcat.capnp.MessageBuilder.new()
+            let mb = capnp.MessageBuilder.new()
             let res: Result<Vec<u8>, str> = try {
                 let root = mb.init_root_struct(1u16, 3u16)?
                 root.set_bool(mut mb, 0u64, false)?
                 root.set_cap(mut mb, 0u16, 0u32)?
                 if cancellable.len() > 0u64 {
-                    let list = root.init_list(mut mb, 2u16, acidcat.capnp.ELEM_POINTER, cancellable.len().to_u32())?
+                    let list = root.init_list(mut mb, 2u16, capnp.ELEM_POINTER, cancellable.len().to_u32())?
                     let idx: u32 = 0u32
                     for id in cancellable {
                         list.set_text(mut mb, idx, id)?
@@ -1064,11 +1063,11 @@ priv fn dispatch_gate_call(
             }
             match res {
                 .Ok(content) => {
-                    let caps: Vec<acidcat.capnp.RpcCapHandle> = [acidcat.capnp.RpcCapHandle.Exported { export_id: sess_export }]
+                    let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: sess_export }]
                     let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
                 },
                 .Err(msg) => {
-                    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 },
             }
         },
@@ -1076,11 +1075,11 @@ priv fn dispatch_gate_call(
 }
 
 priv fn spawn_capnp_call(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     sub_ch: std.sync.Channel<ServerWorkJob>,
     answer_id: u32,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    send_results_to: capnp.RpcSendResultsTo,
     cap_id: str,
     input: std.json.Value,
     pre_failure: Option<CallFailure>,
@@ -1142,7 +1141,7 @@ priv fn spawn_capnp_call(
                     let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
                 },
                 .Err(msg) => {
-                    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 },
             }
             return
@@ -1177,7 +1176,7 @@ priv fn spawn_capnp_call(
     }
     st.calls.push_linear(move ac)
 
-    let mb = acidcat.capnp.MessageBuilder.new()
+    let mb = capnp.MessageBuilder.new()
     let res: Result<Vec<u8>, str> = try {
         let root = mb.init_root_struct(0u16, 1u16)?
         root.set_cap(mut mb, 0u16, 0u32)?
@@ -1187,28 +1186,28 @@ priv fn spawn_capnp_call(
     }
     match res {
         .Ok(content) => {
-            let caps: Vec<acidcat.capnp.RpcCapHandle> = [acidcat.capnp.RpcCapHandle.Exported { export_id }]
+            let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id }]
             let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
         },
         .Err(msg) => {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
         },
     }
 }
 
 priv fn start_capnp_subscribe(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     sub_ch: std.sync.Channel<ServerWorkJob>,
     answer_id: u32,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    send_results_to: capnp.RpcSendResultsTo,
     event_id: str,
     input: std.json.Value,
     pre_failure: Option<CallFailure>,
     cursor: str,
     has_max_age: bool,
     max_age_ms: i64,
-    sink_cap: acidcat.capnp.RpcCapHandle,
+    sink_cap: capnp.RpcCapHandle,
     typed_method: Option<CapnpBoundMethod>,
 ) needs { AppBackend } {
     let sink_valid = match sink_cap {
@@ -1243,7 +1242,7 @@ priv fn start_capnp_subscribe(
                 let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
             },
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
             },
         }
         return
@@ -1269,7 +1268,7 @@ priv fn start_capnp_subscribe(
                     let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
                 },
                 .Err(msg) => {
-                    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 },
             }
         },
@@ -1325,11 +1324,11 @@ priv fn start_capnp_subscribe(
 
             match encode_subscribe_result_handle() {
                 .Ok(content) => {
-                    let caps: Vec<acidcat.capnp.RpcCapHandle> = [acidcat.capnp.RpcCapHandle.Exported { export_id: handle_export_id }]
+                    let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: handle_export_id }]
                     let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
                 },
                 .Err(msg) => {
-                    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 },
             }
         },
@@ -1337,15 +1336,15 @@ priv fn start_capnp_subscribe(
 }
 
 priv fn dispatch_session_call(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     sub_ch: std.sync.Channel<ServerWorkJob>,
     answer_id: u32,
     interface_id: u64,
     method_id: u16,
     params: Vec<u8>,
-    param_caps: Vec<acidcat.capnp.RpcCapHandle>,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    param_caps: Vec<capnp.RpcCapHandle>,
+    send_results_to: capnp.RpcSendResultsTo,
 ) needs { AppBackend, std.sys.Clock } {
     if interface_id != CAPNP_IFACE_SESSION {
         if st.options.bindings is .Some(b) {
@@ -1356,7 +1355,7 @@ priv fn dispatch_session_call(
                 }
             }
         }
-        let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown Session method."))?; true } catch { err => { let _ = err; false } }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Session method."))?; true } catch { err => { let _ = err; false } }
         return
     }
 
@@ -1369,11 +1368,11 @@ priv fn dispatch_session_call(
         cancel.release()
         match listed_res {
             .Err(cf) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(cf.message))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(cf.message))?; true } catch { err => { let _ = err; false } }
             },
             .Ok(listed) => {
                 let infos = build_capnp_capability_infos(st.app, listed)
-                let mb = acidcat.capnp.MessageBuilder.new()
+                let mb = capnp.MessageBuilder.new()
                 let res: Result<Vec<u8>, str> = try {
                     let root = mb.init_root_struct(0u16, 1u16)?
                     capnp_write_capability_info_list(mut mb, root, 0u16, infos)?
@@ -1383,7 +1382,7 @@ priv fn dispatch_session_call(
                 }
                 match res {
                     .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-                    .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                    .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
                 }
             },
         }
@@ -1395,7 +1394,7 @@ priv fn dispatch_session_call(
             .Some(s) => s.event_ids(),
             .None => [],
         }
-        let mb = acidcat.capnp.MessageBuilder.new()
+        let mb = capnp.MessageBuilder.new()
         let res: Result<Vec<u8>, str> = try {
             let root = mb.init_root_struct(0u16, 1u16)?
             capnp_write_event_info_list(mut mb, root, 0u16, ids)?
@@ -1405,14 +1404,14 @@ priv fn dispatch_session_call(
         }
         match res {
             .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-            .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+            .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
         }
         return
     }
 
     if method_id == CAPNP_SESSION_START_CALL {
         let parsed: Result<(str, Vec<u8>), str> = try {
-            let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = m.read_root_struct()?
             let id = root.get_text(mut m, 0u16)?
             let raw_in = root.get_data(mut m, 1u16)?
@@ -1423,7 +1422,7 @@ priv fn dispatch_session_call(
         let (cap_id, raw_in) = match parsed {
             .Ok(pair) => pair,
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
@@ -1437,7 +1436,7 @@ priv fn dispatch_session_call(
 
     if method_id == CAPNP_SESSION_SUBSCRIBE {
         let parsed: Result<(str, Vec<u8>, str, bool, i64, Option<u32>), str> = try {
-            let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = m.read_root_struct()?
             let id = root.get_text(mut m, 0u16)?
             let raw_in = root.get_data(mut m, 1u16)?
@@ -1452,16 +1451,16 @@ priv fn dispatch_session_call(
         let (event_id, raw_in, cursor, has_max, max_age, cap_idx_opt) = match parsed {
             .Ok(t) => t,
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
-        let sink_cap: acidcat.capnp.RpcCapHandle = match cap_idx_opt {
+        let sink_cap: capnp.RpcCapHandle = match cap_idx_opt {
             .Some(idx) => match param_caps.get_view(idx.to_u64()) {
                 .Some(v) => v.to_owned(),
-                .None => acidcat.capnp.RpcCapHandle.None,
+                .None => capnp.RpcCapHandle.None,
             },
-            .None => acidcat.capnp.RpcCapHandle.None,
+            .None => capnp.RpcCapHandle.None,
         }
         let (input, pre_cf): (std.json.Value, Option<CallFailure>) = match capnp_decode_json_input_bytes(raw_in.view_of()) {
             .Ok(v) => (v, .None),
@@ -1473,7 +1472,7 @@ priv fn dispatch_session_call(
 
     if method_id == CAPNP_SESSION_GET_STATE {
         let id_res: Result<str, str> = try {
-            let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = m.read_root_struct()?
             .Ok(root.get_text(mut m, 0u16)?)
         } catch {
@@ -1482,7 +1481,7 @@ priv fn dispatch_session_call(
         let cap_id = match id_res {
             .Ok(s) => s,
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
@@ -1497,7 +1496,7 @@ priv fn dispatch_session_call(
             cancel.release()
             r
         }
-        let mb = acidcat.capnp.MessageBuilder.new()
+        let mb = capnp.MessageBuilder.new()
         let enc: Result<Vec<u8>, str> = try {
             let root = mb.init_root_struct(0u16, 1u16)?
             let res_sb = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
@@ -1519,14 +1518,14 @@ priv fn dispatch_session_call(
         }
         match enc {
             .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-            .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+            .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
         }
         return
     }
 
     if method_id == CAPNP_SESSION_WATCH_CAPABILITIES {
         let cap_idx_res: Result<Option<u32>, str> = try {
-            let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = m.read_root_struct()?
             .Ok(root.get_cap(mut m, 0u16)?)
         } catch {
@@ -1535,16 +1534,16 @@ priv fn dispatch_session_call(
         let cap_idx_opt = match cap_idx_res {
             .Ok(opt) => opt,
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
-        let sink_cap: acidcat.capnp.RpcCapHandle = match cap_idx_opt {
+        let sink_cap: capnp.RpcCapHandle = match cap_idx_opt {
             .Some(idx) => match param_caps.get_view(idx.to_u64()) {
                 .Some(v) => v.to_owned(),
-                .None => acidcat.capnp.RpcCapHandle.None,
+                .None => capnp.RpcCapHandle.None,
             },
-            .None => acidcat.capnp.RpcCapHandle.None,
+            .None => capnp.RpcCapHandle.None,
         }
         let sink_valid = match sink_cap {
             .Imported { .. } | .Promised { .. } => true,
@@ -1615,11 +1614,11 @@ priv fn dispatch_session_call(
         st.watches.push_linear(move entry)
         match encode_subscribe_result_handle() {
             .Ok(content) => {
-                let caps: Vec<acidcat.capnp.RpcCapHandle> = [acidcat.capnp.RpcCapHandle.Exported { export_id: handle_export_id }]
+                let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: handle_export_id }]
                 let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
             },
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
             },
         }
         return
@@ -1627,7 +1626,7 @@ priv fn dispatch_session_call(
 
     if method_id == CAPNP_SESSION_REGISTER_ATTACHMENT {
         let parsed: Result<(str, str, str), str> = try {
-            let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = m.read_root_struct()?
             let name = root.get_text(mut m, 0u16)?
             let media_type = root.get_text(mut m, 1u16)?
@@ -1639,7 +1638,7 @@ priv fn dispatch_session_call(
         let (raw_name, raw_media, raw_sha) = match parsed {
             .Ok(t) => t,
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
@@ -1678,7 +1677,7 @@ priv fn dispatch_session_call(
             aborted: false,
         })
         if encode_subscribe_result_handle() is .Ok(content) {
-            let caps: Vec<acidcat.capnp.RpcCapHandle> = [acidcat.capnp.RpcCapHandle.Exported { export_id: writer_export }]
+            let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: writer_export }]
             let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
         }
         return
@@ -1686,7 +1685,7 @@ priv fn dispatch_session_call(
 
     if method_id == CAPNP_SESSION_OPEN_ATTACHMENT {
         let handle_res: Result<str, str> = try {
-            let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = m.read_root_struct()?
             .Ok(root.get_text(mut m, 0u16)?)
         } catch {
@@ -1695,7 +1694,7 @@ priv fn dispatch_session_call(
         let handle = match handle_res {
             .Ok(h) => h,
             .Err(msg) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
@@ -1735,7 +1734,7 @@ priv fn dispatch_session_call(
                     offset: 0u64,
                 })
                 if encode_subscribe_result_handle() is .Ok(content) {
-                    let caps: Vec<acidcat.capnp.RpcCapHandle> = [acidcat.capnp.RpcCapHandle.Exported { export_id: reader_export }]
+                    let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: reader_export }]
                     let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
                 }
             },
@@ -1745,7 +1744,7 @@ priv fn dispatch_session_call(
 
     if method_id == CAPNP_SESSION_RELEASE_ATTACHMENT {
         let handle_res: Result<str, str> = try {
-            let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = m.read_root_struct()?
             .Ok(root.get_text(mut m, 0u16)?)
         } catch {
@@ -1770,21 +1769,21 @@ priv fn dispatch_session_call(
         return
     }
 
-    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown Session method."))?; true } catch { err => { let _ = err; false } }
+    let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Session method."))?; true } catch { err => { let _ = err; false } }
 }
 
 priv fn dispatch_typed_session_call(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     sub_ch: std.sync.Channel<ServerWorkJob>,
     answer_id: u32,
     m: CapnpBoundMethod,
     params: Vec<u8>,
-    param_caps: Vec<acidcat.capnp.RpcCapHandle>,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    param_caps: Vec<capnp.RpcCapHandle>,
+    send_results_to: capnp.RpcSendResultsTo,
 ) needs { AppBackend } {
     let .Some(b) = st.options.bindings else {
-        let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed("Cap'n Proto bindings not configured."))?; true } catch { err => { let _ = err; false } }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed("Cap'n Proto bindings not configured."))?; true } catch { err => { let _ = err; false } }
         return
     }
 
@@ -1805,12 +1804,12 @@ priv fn dispatch_typed_session_call(
             .Err(cf) => Outcome.CallFailure { failure: cf },
         }
         let .Some(lv) = b.types.get_view(m.result) else {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed("Missing state result layout."))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed("Missing state result layout."))?; true } catch { err => { let _ = err; false } }
             return
         }
         let layout = lv.to_owned()
-        let mb = acidcat.capnp.MessageBuilder.new()
-        let root_res: Result<acidcat.capnp.StructBuilder, str> = try {
+        let mb = capnp.MessageBuilder.new()
+        let root_res: Result<capnp.StructBuilder, str> = try {
             let root = mb.init_root_struct(0u16, 1u16)?
             .Ok(root.init_struct(mut mb, 0u16, layout.words, layout.pointers)?)
         } catch {
@@ -1819,9 +1818,9 @@ priv fn dispatch_typed_session_call(
         match root_res {
             .Ok(out_sb) => match b.write_outcome_struct(mut mb, out_sb, m.result, outcome) {
                 .Ok(_) => { let _ = try { ep.return_results(answer_id, mb.to_bytes(), [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-                .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
             },
-            .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+            .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
         }
         return
     }
@@ -1830,8 +1829,8 @@ priv fn dispatch_typed_session_call(
         let (input, pre_cf): (std.json.Value, Option<CallFailure>) = if m.input.len() == 0u64 {
             (json_object([]), .None)
         } else {
-            let msg_res: Result<(acidcat.capnp.Message, acidcat.capnp.StructReader), str> = try {
-                let msg = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let msg_res: Result<(capnp.Message, capnp.StructReader), str> = try {
+                let msg = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
                 let root = msg.read_root_struct()?
                 .Ok((msg, root))
             } catch {
@@ -1852,8 +1851,8 @@ priv fn dispatch_typed_session_call(
 
     if m.kind == "event" || m.kind == "batch" {
         let inputs_ptr: u16 = if m.input.len() > 0u64 { 1u16 } else { 0u16 }
-        let msg_res: Result<(acidcat.capnp.Message, acidcat.capnp.StructReader), str> = try {
-            let msg = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+        let msg_res: Result<(capnp.Message, capnp.StructReader), str> = try {
+            let msg = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
             let root = msg.read_root_struct()?
             .Ok((msg, root))
         } catch {
@@ -1862,7 +1861,7 @@ priv fn dispatch_typed_session_call(
         let (msg, root) = match msg_res {
             .Ok(pair) => pair,
             .Err(e) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(e))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(e))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
@@ -1886,44 +1885,44 @@ priv fn dispatch_typed_session_call(
         let (cursor, has_max, max_age, cap_idx_opt) = match meta_res {
             .Ok(t) => t,
             .Err(e) => {
-                let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(e))?; true } catch { err => { let _ = err; false } }
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(e))?; true } catch { err => { let _ = err; false } }
                 return
             },
         }
-        let sink_cap: acidcat.capnp.RpcCapHandle = match cap_idx_opt {
+        let sink_cap: capnp.RpcCapHandle = match cap_idx_opt {
             .Some(idx) => match param_caps.get_view(idx.to_u64()) {
                 .Some(v) => v.to_owned(),
-                .None => acidcat.capnp.RpcCapHandle.None,
+                .None => capnp.RpcCapHandle.None,
             },
-            .None => acidcat.capnp.RpcCapHandle.None,
+            .None => capnp.RpcCapHandle.None,
         }
         start_capnp_subscribe(mut ep, mut st, sub_ch, answer_id, send_results_to, m.id, input, pre_cf, cursor, has_max, max_age, sink_cap, .Some(m.clone()))
         return
     }
 
-    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown typed method kind."))?; true } catch { err => { let _ = err; false } }
+    let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown typed method kind."))?; true } catch { err => { let _ = err; false } }
 }
 
 priv fn dispatch_active_call_method(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     export_id: u32,
     answer_id: u32,
     interface_id: u64,
     method_id: u16,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    send_results_to: capnp.RpcSendResultsTo,
 ) -> bool {
     for i in 0..st.calls.len() {
         if st.calls[i].export_id != export_id || st.calls[i].is_direct_invoke { continue }
         if interface_id != st.calls[i].call_iface && interface_id != CAPNP_IFACE_ACTIVE_CALL {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown ActiveCall interface."))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown ActiveCall interface."))?; true } catch { err => { let _ = err; false } }
             return true
         }
         if method_id == CAPNP_ACTIVE_CALL_WAIT {
             if st.calls[i].completed is .Some(out) {
                 match encode_wait_outcome(st.options.bindings, st.calls[i].typed_result, out) {
                     .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-                    .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                    .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
                 }
             } else {
                 st.calls[i].wait_answers.push(CapnpWaitAnswer { answer_id, send_results_to })
@@ -1935,25 +1934,25 @@ priv fn dispatch_active_call_method(
             let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
             return true
         }
-        let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown ActiveCall method."))?; true } catch { err => { let _ = err; false } }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown ActiveCall method."))?; true } catch { err => { let _ = err; false } }
         return true
     }
     false
 }
 
 priv fn dispatch_sub_or_watch_handle(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     export_id: u32,
     answer_id: u32,
     interface_id: u64,
     method_id: u16,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    send_results_to: capnp.RpcSendResultsTo,
 ) -> bool {
     for i in 0..st.subs.len() {
         if st.subs[i].handle_export_id != export_id { continue }
         if (interface_id != st.subs[i].handle_iface && interface_id != CAPNP_IFACE_SUBSCRIPTION_HANDLE) || method_id != CAPNP_SUBSCRIPTION_HANDLE_CANCEL {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown SubscriptionHandle method."))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown SubscriptionHandle method."))?; true } catch { err => { let _ = err; false } }
             return true
         }
         st.subs[i].cancel.cancel()
@@ -1961,7 +1960,7 @@ priv fn dispatch_sub_or_watch_handle(
         st.subs[i].done = true
         if st.subs[i].sink_cap is .Imported { import_id } {
             let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-            st.subs[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+            st.subs[i].sink_cap = capnp.RpcCapHandle.None
         }
         let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
         return true
@@ -1969,14 +1968,14 @@ priv fn dispatch_sub_or_watch_handle(
     for i in 0..st.watches.len() {
         if st.watches[i].handle_export_id != export_id { continue }
         if interface_id != CAPNP_IFACE_SUBSCRIPTION_HANDLE || method_id != CAPNP_SUBSCRIPTION_HANDLE_CANCEL {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown SubscriptionHandle method."))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown SubscriptionHandle method."))?; true } catch { err => { let _ = err; false } }
             return true
         }
         st.watches[i].cancel.cancel()
         st.watches[i].done = true
         if st.watches[i].sink_cap is .Imported { import_id } {
             let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-            st.watches[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+            st.watches[i].sink_cap = capnp.RpcCapHandle.None
         }
         let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
         return true
@@ -1985,24 +1984,24 @@ priv fn dispatch_sub_or_watch_handle(
 }
 
 priv fn dispatch_attachment_call(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     export_id: u32,
     answer_id: u32,
     interface_id: u64,
     method_id: u16,
     params: Vec<u8>,
-    send_results_to: acidcat.capnp.RpcSendResultsTo,
+    send_results_to: capnp.RpcSendResultsTo,
 ) -> bool needs { std.sys.Random } {
     for i in 0..st.writers.len() {
         if st.writers[i].export_id != export_id { continue }
         if interface_id != CAPNP_IFACE_ATTACHMENT_WRITER {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown AttachmentWriter interface."))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown AttachmentWriter interface."))?; true } catch { err => { let _ = err; false } }
             return true
         }
         if method_id == CAPNP_ATTACHMENT_WRITER_WRITE {
             let chunk_res: Result<Vec<u8>, str> = try {
-                let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+                let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
                 let root = m.read_root_struct()?
                 .Ok(root.get_data(mut m, 0u16)?)
             } catch {
@@ -2021,7 +2020,7 @@ priv fn dispatch_attachment_call(
                     let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
                 },
                 .Err(msg) => {
-                    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                 },
             }
             return true
@@ -2068,7 +2067,7 @@ priv fn dispatch_attachment_call(
                     .None => .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
                 }
             }
-            let mb = acidcat.capnp.MessageBuilder.new()
+            let mb = capnp.MessageBuilder.new()
             let enc: Result<Vec<u8>, str> = try {
                 let root = mb.init_root_struct(0u16, 1u16)?
                 let mr = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
@@ -2090,22 +2089,22 @@ priv fn dispatch_attachment_call(
             }
             match enc {
                 .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-                .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
             }
             return true
         }
-        let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown AttachmentWriter method."))?; true } catch { err => { let _ = err; false } }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown AttachmentWriter method."))?; true } catch { err => { let _ = err; false } }
         return true
     }
 
     for i in 0..st.readers.len() {
         if st.readers[i].export_id != export_id { continue }
         if interface_id != CAPNP_IFACE_ATTACHMENT {
-            let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown Attachment interface."))?; true } catch { err => { let _ = err; false } }
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Attachment interface."))?; true } catch { err => { let _ = err; false } }
             return true
         }
         if method_id == CAPNP_ATTACHMENT_META {
-            let mb = acidcat.capnp.MessageBuilder.new()
+            let mb = capnp.MessageBuilder.new()
             let enc: Result<Vec<u8>, str> = try {
                 let root = mb.init_root_struct(0u16, 1u16)?
                 let msb = root.init_struct(mut mb, 0u16, 1u16, 5u16)?
@@ -2116,13 +2115,13 @@ priv fn dispatch_attachment_call(
             }
             match enc {
                 .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-                .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
             }
             return true
         }
         if method_id == CAPNP_ATTACHMENT_READ {
             let max_req: u64 = try {
-                let m = acidcat.capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+                let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
                 let root = m.read_root_struct()?
                 root.get_u32(m, 0u64)?.to_u64()
             } catch {
@@ -2152,7 +2151,7 @@ priv fn dispatch_attachment_call(
             }
             st.readers[i].offset = end
             let is_done = end >= total
-            let mb = acidcat.capnp.MessageBuilder.new()
+            let mb = capnp.MessageBuilder.new()
             let enc: Result<Vec<u8>, str> = try {
                 let root = mb.init_root_struct(1u16, 1u16)?
                 root.set_data(mut mb, 0u16, st.readers[i].data.view_of()[start..end])?
@@ -2163,18 +2162,18 @@ priv fn dispatch_attachment_call(
             }
             match enc {
                 .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
-                .Err(msg) => { let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
             }
             return true
         }
-        let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown Attachment method."))?; true } catch { err => { let _ = err; false } }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Attachment method."))?; true } catch { err => { let _ = err; false } }
         return true
     }
     false
 }
 
 priv fn handle_rpc_events(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
     sub_ch: std.sync.Channel<ServerWorkJob>,
 ) needs { AppBackend, CapnpAuthenticator, std.sys.Clock, std.sys.Random } {
@@ -2193,7 +2192,7 @@ priv fn handle_rpc_events(
                 } else if dispatch_attachment_call(mut ep, mut st, export_id, answer_id, interface_id, method_id, params, send_results_to) {
                     ()
                 } else {
-                    let _ = try { ep.return_exception(answer_id, acidcat.capnp.RpcException.unimplemented("Unknown capability export."))?; true } catch { err => { let _ = err; false } }
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown capability export."))?; true } catch { err => { let _ = err; false } }
                 }
             },
             .AnswerCanceled { answer_id } => {
@@ -2240,7 +2239,7 @@ priv fn handle_rpc_events(
                         st.subs[i].done = true
                         if st.subs[i].sink_cap is .Imported { import_id } {
                             let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-                            st.subs[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+                            st.subs[i].sink_cap = capnp.RpcCapHandle.None
                         }
                     }
                 }
@@ -2250,7 +2249,7 @@ priv fn handle_rpc_events(
                         st.watches[i].done = true
                         if st.watches[i].sink_cap is .Imported { import_id } {
                             let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-                            st.watches[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+                            st.watches[i].sink_cap = capnp.RpcCapHandle.None
                         }
                     }
                 }
@@ -2274,7 +2273,7 @@ priv fn handle_rpc_events(
                             st.subs[i].done = true
                             if st.subs[i].sink_cap is .Imported { import_id } {
                                 let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-                                st.subs[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+                                st.subs[i].sink_cap = capnp.RpcCapHandle.None
                             }
                         }
                     }
@@ -2284,7 +2283,7 @@ priv fn handle_rpc_events(
                             st.watches[i].done = true
                             if st.watches[i].sink_cap is .Imported { import_id } {
                                 let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-                                st.watches[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+                                st.watches[i].sink_cap = capnp.RpcCapHandle.None
                             }
                         }
                     }
@@ -2298,7 +2297,7 @@ priv fn handle_rpc_events(
                             st.subs[i].done = true
                             if st.subs[i].sink_cap is .Imported { import_id } {
                                 let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-                                st.subs[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+                                st.subs[i].sink_cap = capnp.RpcCapHandle.None
                             }
                         }
                     }
@@ -2309,7 +2308,7 @@ priv fn handle_rpc_events(
                             st.watches[i].done = true
                             if st.watches[i].sink_cap is .Imported { import_id } {
                                 let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
-                                st.watches[i].sink_cap = acidcat.capnp.RpcCapHandle.None
+                                st.watches[i].sink_cap = capnp.RpcCapHandle.None
                             }
                         }
                     }
@@ -2321,7 +2320,7 @@ priv fn handle_rpc_events(
 }
 
 priv fn poll_active_work(
-    mut ep: acidcat.capnp.RpcEndpoint,
+    mut ep: capnp.RpcEndpoint,
     mut st: CapnpConnState,
 ) -> bool needs { AppBackend, std.sys.Clock } {
     let any_progress = false
@@ -2348,7 +2347,7 @@ priv fn poll_active_work(
                     },
                     .Err(msg) => {
                         for w in answers {
-                            let _ = try { ep.return_exception(w.answer_id, acidcat.capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                            let _ = try { ep.return_exception(w.answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
                         }
                     },
                 }
@@ -2496,8 +2495,8 @@ priv fn poll_active_work(
                         let enc_res: Result<Vec<u8>, str> = match st.subs[i].typed_method {
                             .Some(tm) => match st.options.bindings {
                                 .Some(b) => {
-                                    let mb = acidcat.capnp.MessageBuilder.new()
-                                    let r_res: Result<acidcat.capnp.StructBuilder, str> = try {
+                                    let mb = capnp.MessageBuilder.new()
+                                    let r_res: Result<capnp.StructBuilder, str> = try {
                                         .Ok(mb.init_root_struct(0u16, 1u16)?)
                                     } catch {
                                         err => .Err(err.message()),
@@ -2513,7 +2512,7 @@ priv fn poll_active_work(
                                 .None => .Err("Missing bindings."),
                             },
                             .None => {
-                                let mb = acidcat.capnp.MessageBuilder.new()
+                                let mb = capnp.MessageBuilder.new()
                                 try {
                                     let root = mb.init_root_struct(0u16, 1u16)?
                                     let occ_sb = root.init_struct(mut mb, 0u16, 1u16, 5u16)?
@@ -2667,7 +2666,7 @@ priv fn poll_active_work(
                     if st.watches[i].pending_updates.get_view(j) is .Some(v) { rest.push(v.to_owned()) }
                 }
                 st.watches[i].pending_updates = rest
-                let mb = acidcat.capnp.MessageBuilder.new()
+                let mb = capnp.MessageBuilder.new()
                 let enc: Result<Vec<u8>, str> = try {
                     let root = mb.init_root_struct(0u16, 1u16)?
                     let up_sb = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
@@ -2749,7 +2748,7 @@ pub fn serve_capnp_conn(
     }
 
     let wire = CapnpWireCodec.new(options.framing, options.websocket, initial_ws, options.limits.max_message_bytes, true)
-    let ep = acidcat.capnp.RpcEndpoint.new(options.limits)
+    let ep = capnp.RpcEndpoint.new(options.limits)
     let st = CapnpConnState {
         app: app.clone(),
         options: options.clone(),
@@ -2799,7 +2798,7 @@ pub fn serve_capnp_conn(
         }
 
         if auth_deadline_ms > 0u64 && !st.gate_authed && monotonic_now_ms() >= auth_deadline_ms {
-            ep.send_abort(acidcat.capnp.RpcException.failed("Authentication timed out."))
+            ep.send_abort(capnp.RpcException.failed("Authentication timed out."))
             for frame in ep.take_outgoing() {
                 let _ = wire.send_frame(mut conn, frame.view_of())
             }
@@ -2821,7 +2820,7 @@ pub fn serve_capnp_conn(
             },
             .Error { .. } => {
                 if !wire.websocket {
-                    ep.send_abort(acidcat.capnp.RpcException.failed("Cap'n Proto framing error."))
+                    ep.send_abort(capnp.RpcException.failed("Cap'n Proto framing error."))
                     for frame in ep.take_outgoing() {
                         let _ = wire.send_frame(mut conn, frame.view_of())
                     }
