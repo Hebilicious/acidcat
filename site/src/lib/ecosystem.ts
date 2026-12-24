@@ -217,8 +217,8 @@ export const cores: readonly Core[] = [
     readme: "packages/core-blood/README.md",
     example: "examples/aircon/core-blood",
     guide: "/docs/guides/serve-with-core-blood/",
-    note: "Blood (pre-alpha on 0.0.20). It serves the Blood, MCP, HTTP, Cap'n Proto and CLI surfaces.",
-    requires: ["Blood 0.0.20 (pre-alpha)."],
+    note: "Blood (pre-alpha on 0.0.21). It serves the Blood, MCP, HTTP, Cap'n Proto and CLI surfaces.",
+    requires: ["Blood 0.0.21 (pre-alpha)."],
     install: [
       {
         kind: "code",

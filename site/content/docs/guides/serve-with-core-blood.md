@@ -8,8 +8,8 @@ sidebar:
 
 `acidcat.core` (`packages/core-blood`) is the core for Blood. It serves capabilities and events through the Blood, MCP, HTTP, Cap'n Proto and CLI surfaces, and passes every `acid-cat conform` check for these surfaces. Build the catalog with `acidcat.catalog` or generate declarations from a catalog file with `acid-cat generate blood`.
 
-::: caution Pre-alpha on Blood 0.0.20
-`acidcat.core` targets Blood `0.0.20`, which is pre-alpha. `std.crypto` and the Blood `tls` / `tls.io` packages have not had an independent security audit, so terminate production TLS at a vetted proxy or load balancer. Blood `0.0.20` also does not catch runtime traps inside a handler; report handler defects explicitly with `HandlerOutcome.Defect`.
+::: caution Pre-alpha on Blood 0.0.21
+`acidcat.core` targets Blood `0.0.21`, which is pre-alpha. `std.crypto` and the Blood `tls` / `tls.io` packages have not had an independent security audit, so terminate production TLS at a vetted proxy or load balancer. Blood `0.0.21` also does not catch runtime traps inside a handler; report handler defects explicitly with `HandlerOutcome.Defect`.
 :::
 
 ```blood title="package.blood"
@@ -129,7 +129,7 @@ pub fn main() -> u8 {
 
 ## Application options and linear handles
 
-`App.from_catalog(cat, opts)` and `App.from_json(json, opts)` compile every schema once with `acidcat.jsonschema`. `AppBuildOptions` configures:
+`App.from_catalog(cat, opts)` and `App.from_json(json, opts)` compile every schema once with [`jsonschema`](https://github.com/Hebilicious/jsonschema-blood). `AppBuildOptions` configures:
 
 | Field | Use |
 | --- | --- |

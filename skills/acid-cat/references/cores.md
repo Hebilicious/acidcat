@@ -274,12 +274,12 @@ aircon, err := acidcat.NewApp[*Unit]().
 
 ## core-blood
 
-The Blood package `acidcat.core` (`packages/core-blood`, pre-alpha on Blood `0.0.20`). Build the catalog with `acidcat.catalog` or generate declarations and JSON codecs with `acid-cat generate blood <catalog> --out acidcatgen/catalog.blood --namespace <ns>`, compile it with `App.from_catalog(cat, AppBuildOptions { finish_after_cancel, capability_order })`, and implement handlers in an `AppBackend` shareable service layer.
+The Blood package `acidcat.core` (`packages/core-blood`, pre-alpha on Blood `0.0.21`). Build the catalog with `acidcat.catalog` or generate declarations and JSON codecs with `acid-cat generate blood <catalog> --out acidcatgen/catalog.blood --namespace <ns>`, compile it with `App.from_catalog(cat, AppBuildOptions { finish_after_cancel, capability_order })`, and implement handlers in an `AppBackend` shareable service layer.
 
-- `AppBackend.invoke` returns `HandlerOutcome.value(val)`, `HandlerOutcome.negative_value(report)`, `HandlerOutcome.failure(err)`, `HandlerOutcome.call_failure(cf)` or `HandlerOutcome.defect(message)`. Blood `0.0.20` does not catch runtime traps, so handlers report defects explicitly.
+- `AppBackend.invoke` returns `HandlerOutcome.value(val)`, `HandlerOutcome.negative_value(report)`, `HandlerOutcome.failure(err)`, `HandlerOutcome.call_failure(cf)` or `HandlerOutcome.defect(message)`. Blood `0.0.21` does not catch runtime traps, so handlers report defects explicitly.
 - `Session`, `CancelToken`, `CallCancel`, `AvailabilityWatch`, `StateWatch`, `Occurrences`, `OccurrenceEmitter`, `OpenedSubscription`, `SubscriptionRunner`, `AttachmentStore` and `SessionAttachments` are `linear struct` handles: clone handles with `.share()` and free each handle with `.release()`.
 - Surfaces: `run_cli_process` / `run_cli_process_formatted`, `HttpRoute.surface` + `serve_http_until_cancelled`, `McpSurface.new` + `HttpRoute.mcp`, `run_mcp_stdio` / `run_mcp_stdio_until_cancelled`, `serve_capnp_until_cancelled`, `serve_tls_alpn_until_cancelled`, `CapnpClient.dial`, and `HttpClient.new(url)` (with `.with_unix_socket(path)` and `.with_capnp_bindings(bindings)`). No WebMCP surface. Blood code in the same process uses the [Blood surface](https://github.com/Hebilicious/acidcat/blob/main/spec/surfaces/blood.md).
-- Production TLS caveat: `std.crypto` and `tls` / `tls.io` on Blood `0.0.20` are unaudited; terminate production TLS at a vetted proxy or load balancer.
+- Production TLS caveat: `std.crypto` and `tls` / `tls.io` on Blood `0.0.21` are unaudited; terminate production TLS at a vetted proxy or load balancer.
 
 ## Forward to a provider
 

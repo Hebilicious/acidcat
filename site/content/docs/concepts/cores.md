@@ -33,7 +33,7 @@ Each TypeScript core serves the CLI, MCP, HTTP, Cap'n Proto, WebMCP and TypeScri
 - Use `@acid-cat/core-effect` if your application is written in Effect.
 - Use `acid-cat-core` for a Rust service.
 - Use `github.com/Hebilicious/acidcat/packages/core-go` for a Go service.
-- Use `acidcat.core` (`packages/core-blood`) for a Blood service (pre-alpha on Blood `0.0.20`).
+- Use `acidcat.core` (`packages/core-blood`) for a Blood service (pre-alpha on Blood `0.0.21`).
 
 The same air conditioner exists on each core in [`examples/aircon`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/README.md), so you can compare them.
 

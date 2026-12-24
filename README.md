@@ -216,10 +216,8 @@ AcidCat is a specification first. The packages here are one implementation of it
 | [`@acid-cat/core-effect`](packages/core-effect) | ⚡ Core in Effect, with Effect Schema |
 | [`acid-cat-core`](packages/core-rust) | 🦀 Core in Rust, on Tokio or `wasm32-unknown-unknown` (`default-features = false`). No WebMCP |
 | [`core-go`](packages/core-go) | 🐹 Core in Go. No WebMCP |
-| [`acidcat.core`](packages/core-blood) | 🩸 Core in Blood (pre-alpha on Blood `0.0.20`). No WebMCP |
+| [`acidcat.core`](packages/core-blood) | 🩸 Core in Blood (pre-alpha on Blood `0.0.21`). No WebMCP |
 | [`acidcat.catalog`](packages/catalog/blood) | 🩸 Catalog library for Blood |
-| [`acidcat.jsonschema`](packages/jsonschema-blood) | 🩸 JSON Schema 2020-12 validator for Blood |
-| [`acidcat.capnp`](packages/capnp-blood) | 🩸 Cap'n Proto wire format, Zstandard framing and Level 1 RPC runtime for Blood |
 | [Catalog libraries](packages/catalog) | ✍️ Write a catalog in TypeScript, Python, Go, Rust, Blood or Pkl |
 
 You do not need these packages: any program that follows the [specification](spec/README.md) and passes `acid-cat conform` is an implementation. [packages/README.md](packages/README.md) lists every package and compares the cores.
