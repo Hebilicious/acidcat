@@ -19,7 +19,7 @@ pub struct HttpClient {
     pub unix_socket: Option<str>,
     pub client_id: u64,
     pub capnp_bindings: Option<CapnpBindings>,
-    pub capnp_limits: acidcat.capnp.Limits,
+    pub capnp_limits: capnp.Limits,
 }
 
 pub fn HttpClient.new(base: str) -> Result<HttpClient, str> {
@@ -38,7 +38,7 @@ pub fn HttpClient.new(base: str) -> Result<HttpClient, str> {
         unix_socket: .None,
         client_id: 0u64,
         capnp_bindings: .None,
-        capnp_limits: acidcat.capnp.Limits.default(),
+        capnp_limits: capnp.Limits.default(),
     })
 }
 

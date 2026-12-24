@@ -160,7 +160,7 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
     let allowed_origins: Vec<str> = []
     let webhook_ca_path: Option<str> = .None
     let capnp_bindings_path: Option<str> = .None
-    let capnp_limits = acidcat.capnp.Limits.default()
+    let capnp_limits = capnp.Limits.default()
     let i: u64 = 1u64
     while i < args.len() {
         let arg = match args.get_view(i) { .Some(v) => v.to_owned(), .None => "" }
@@ -182,14 +182,14 @@ priv fn run_serve_cmd(app: acidcat.core.App, args: Vec<str>, stop_mode: bool) ->
         } else if arg == "--capnp-max-bytes" && i + 1u64 < args.len() {
             let raw = match args.get_view(i + 1u64) { .Some(v) => v.to_owned(), .None => "" }
             match parse_u64_flag(raw) {
-                .Ok(n) => { capnp_limits = acidcat.capnp.Limits { max_message_bytes: n, ..capnp_limits } },
+                .Ok(n) => { capnp_limits = capnp.Limits { max_message_bytes: n, ..capnp_limits } },
                 .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
             }
             i = i + 2u64
         } else if arg == "--capnp-traversal-words" && i + 1u64 < args.len() {
             let raw = match args.get_view(i + 1u64) { .Some(v) => v.to_owned(), .None => "" }
             match parse_u64_flag(raw) {
-                .Ok(n) => { capnp_limits = acidcat.capnp.Limits { traversal_limit_words: n, ..capnp_limits } },
+                .Ok(n) => { capnp_limits = capnp.Limits { traversal_limit_words: n, ..capnp_limits } },
                 .Err(e) => { std.sys.Stdio.eprintln(e); return 2u8 },
             }
             i = i + 2u64
