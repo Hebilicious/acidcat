@@ -5,7 +5,7 @@ import Mark from "./Mark.vue";
 
 const repository = "https://github.com/Hebilicious/acidcat";
 const links = [
-  { href: "/docs/", label: "Docs", icon: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" /><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" /><path d="M9 8h7M9 12h5" />' },
+  { href: "/docs/", label: "Docs", icon: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v15H6.5A2.5 2.5 0 0 0 4 19.5z" /><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" /><path d="M9 7h7M9 11h5" />' },
   { href: "/examples/", label: "Examples", icon: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16" />' },
   { href: "/spec/", label: "Spec", icon: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9 13h6M9 17h4" />' },
   { href: "/packages/", label: "Packages", icon: '<path d="M12 2.5 3.5 7v10l8.5 4.5 8.5-4.5V7z" /><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10" />' },
@@ -110,6 +110,7 @@ const external = (href: string) => href.startsWith("http");
     stroke-linecap: round;
     stroke-linejoin: round;
     opacity: 0.75;
+    transform: translateY(-0.08em);
   }
   .site-links a:hover .site-icon,
   .site-links a[aria-current="page"] .site-icon {
@@ -127,6 +128,7 @@ const external = (href: string) => href.startsWith("http");
     .site-icon {
       width: 1.35em;
       height: 1.35em;
+      transform: none;
     }
     .site-links {
       gap: var(--spacing_fluid-space-s);
