@@ -1,0 +1,45 @@
+namespace acidcat.core
+
+priv const SIGNAL_POLL_NS: u64 = 20_000_000u64
+
+pub fn monitor_sigint(
+    move watcher: std.sys.SignalWatcher,
+    cancel: CancelToken,
+    done: CancelToken,
+    grace_ms: u64,
+) -> std.sys.SignalWatcher needs { std.sys.Signals, std.sys.Clock, std.sys.Process } {
+    let grace_ns = grace_ms * 1_000_000u64
+    let interrupted = false
+    let first_ns: u64 = 0u64
+    loop {
+        if done.is_cancelled() {
+            return watcher
+        }
+        let sig_opt: Option<std.sys.Signal> = try {
+            std.sys.Signals.wait(watcher, .Some(SIGNAL_POLL_NS))?
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        if done.is_cancelled() {
+            return watcher
+        }
+        if sig_opt is .Some(std.sys.Signal.Int) {
+            if !interrupted {
+                interrupted = true
+                first_ns = std.sys.Clock.now()
+                cancel.cancel()
+            } else {
+                std.sys.Process.exit(EXIT_CANCELLED.to_u8())
+            }
+        }
+        if interrupted {
+            let now = std.sys.Clock.now()
+            if now >= first_ns && (now - first_ns) >= grace_ns {
+                if !done.is_cancelled() {
+                    std.sys.Process.exit(EXIT_CANCELLED.to_u8())
+                }
+                return watcher
+            }
+        }
+    }
+}

@@ -1,0 +1,984 @@
+namespace acidcat.core
+
+@derive(std.Eq, Copy)
+pub enum McpPrincipalMode {
+    None,
+    BearerToken,
+    FromRequestContext,
+}
+
+pub struct McpHttpOptions {
+    pub name: str,
+    pub version: str,
+    pub instructions: str = "",
+    pub text_only: bool = false,
+    pub target: str = "mcp",
+    pub route_id: u64 = 0u64,
+    pub backend_id: u64 = 0u64,
+    pub allowed_origins: Vec<str> = [],
+    pub cors: CorsOptions = CorsOptions {},
+    pub maximum_bytes: u64 = DEFAULT_HTTP_MAX_BYTES,
+    pub heartbeat_ms: u64 = KEEPALIVE_MS,
+    pub buffer_limit: u64 = DEFAULT_BUFFER_LIMIT,
+    pub handshake: bool = true,
+    pub poll: McpPollOptions = McpPollOptions {},
+    pub principal_mode: McpPrincipalMode = McpPrincipalMode.None,
+    pub webhooks: Option<McpWebhookOptions> = .None,
+    pub oauth: Option<McpOAuthOptions> = .None,
+    pub server_card: McpServerCardOptions = McpServerCardOptions {},
+    pub attachment_max_read_bytes: u64 = MCP_ATTACHMENT_MAX_READ_BYTES,
+}
+
+priv fn normalize_mcp_http_options(opts: McpHttpOptions) -> McpHttpOptions {
+    McpHttpOptions {
+        name: opts.name.clone(),
+        version: opts.version.clone(),
+        instructions: opts.instructions.clone(),
+        text_only: opts.text_only,
+        target: if opts.target.len() == 0u64 { "mcp" } else { opts.target.clone() },
+        route_id: opts.route_id,
+        backend_id: opts.backend_id,
+        allowed_origins: opts.allowed_origins.clone(),
+        cors: opts.cors.clone(),
+        maximum_bytes: if opts.maximum_bytes == 0u64 { DEFAULT_HTTP_MAX_BYTES } else { opts.maximum_bytes },
+        heartbeat_ms: if opts.heartbeat_ms == 0u64 { KEEPALIVE_MS } else { opts.heartbeat_ms },
+        buffer_limit: if opts.buffer_limit == 0u64 { DEFAULT_BUFFER_LIMIT } else { opts.buffer_limit },
+        handshake: opts.handshake,
+        poll: normalize_mcp_poll_options(opts.poll),
+        principal_mode: opts.principal_mode,
+        webhooks: opts.webhooks.clone(),
+        oauth: opts.oauth.clone(),
+        server_card: opts.server_card.clone(),
+        attachment_max_read_bytes: if opts.attachment_max_read_bytes == 0u64 { MCP_ATTACHMENT_MAX_READ_BYTES } else { opts.attachment_max_read_bytes },
+    }
+}
+
+pub linear struct McpSurface {
+    pub app: App,
+    pub options: McpHttpOptions,
+    pub instructions: str,
+    pub skills: Vec<ServedSkill>,
+    pub leases: McpPollLeases,
+    pub webhooks: Option<McpWebhooks>,
+    pub oauth: Option<McpOAuthDiscovery>,
+    pub card: Option<McpCard>,
+    pub store: Option<AttachmentStore>,
+}
+
+pub fn McpSurface.new(
+    app: App,
+    raw_options: McpHttpOptions,
+    provided_skills: Vec<Skill>,
+    move store: Option<AttachmentStore>,
+) -> Result<McpSurface, str> needs { std.sys.TlsRoots } {
+    let opts = normalize_mcp_http_options(raw_options)
+    let skills = match resolve_target_skills(app, opts.target, provided_skills) {
+        .Ok(s) => s,
+        .Err(e) => {
+            if move store is .Some(st) { st.release() }
+            return .Err(e)
+        },
+    }
+    let instructions = if opts.instructions.len() > 0u64 {
+        opts.instructions.clone()
+    } else {
+        app.description()
+    }
+
+    let publishes_wh = match opts.webhooks {
+        .Some(wh_opts) => wh_opts.signing_keys.len() > 0u64 || wh_opts.egress_ip_ranges.len() > 0u64,
+        .None => false,
+    }
+    if opts.server_card.disabled && publishes_wh {
+        if move store is .Some(st) { st.release() }
+        return .Err("webhook signing keys and egress ranges need a Server Card, because a receiver gets them only from the card: turn the Server Card on, or remove the signing keys and the egress ranges")
+    }
+
+    let (webhooks, wh_info): (Option<McpWebhooks>, Option<std.json.Value>) = match opts.webhooks {
+        .Some(wh_opts) => match McpWebhooks.new(wh_opts) {
+            .Ok(wh) => {
+                let info = wh.card_info()
+                (.Some(move wh), info)
+            },
+            .Err(e) => {
+                if move store is .Some(st) { st.release() }
+                return .Err(e)
+            },
+        },
+        .None => (.None, .None),
+    }
+
+    let card_opts = opts.server_card.clone()
+    let oauth: Option<McpOAuthDiscovery> = match opts.oauth {
+        .Some(oa) => match McpOAuthDiscovery.new(oa, app.target_catalog(opts.target)) {
+            .Ok(disc) => {
+                if !card_opts.disabled {
+                    if card_opts.url.len() > 0u64 && card_opts.url != oa.resource {
+                        if move webhooks is .Some(wh) { wh.release() }
+                        if move store is .Some(st) { st.release() }
+                        return .Err("the Server Card URL must match the OAuth resource")
+                    }
+                    card_opts.url = oa.resource.clone()
+                }
+                .Some(disc)
+            },
+            .Err(e) => {
+                if move webhooks is .Some(wh) { wh.release() }
+                if move store is .Some(st) { st.release() }
+                return .Err(e)
+            },
+        },
+        .None => .None,
+    }
+
+    let card: Option<McpCard> = if card_opts.disabled {
+        .None
+    } else {
+        match McpCard.new(card_opts, McpCardServerInfo {
+            name: opts.name.clone(),
+            version: opts.version.clone(),
+            descriptions: [app.description(), opts.instructions.clone(), opts.name.clone()],
+            handshake: opts.handshake,
+        }, wh_info) {
+            .Ok(c) => .Some(c),
+            .Err(e) => {
+                if move webhooks is .Some(wh) { wh.release() }
+                if move store is .Some(st) { st.release() }
+                return .Err(e)
+            },
+        }
+    }
+
+    let leases = McpPollLeases.new(opts.poll)
+    .Ok(McpSurface {
+        app: app.clone(),
+        options: opts,
+        instructions,
+        skills,
+        leases,
+        webhooks,
+        oauth,
+        card,
+        store,
+    })
+}
+
+pub fn McpSurface.share(s: McpSurface) -> McpSurface {
+    let wh_shared: Option<McpWebhooks> = match s.webhooks {
+        .Some(wh) => .Some(wh.share()),
+        .None => .None,
+    }
+    let st_shared: Option<AttachmentStore> = match s.store {
+        .Some(st) => .Some(st.share()),
+        .None => .None,
+    }
+    McpSurface {
+        app: s.app.clone(),
+        options: s.options.clone(),
+        instructions: s.instructions.clone(),
+        skills: s.skills.clone(),
+        leases: s.leases.share(),
+        webhooks: wh_shared,
+        oauth: s.oauth.clone(),
+        card: s.card.clone(),
+        store: st_shared,
+    }
+}
+
+pub fn McpSurface.tick_leases(s: McpSurface) -> Vec<(u64, u64)> needs { std.sys.Clock } {
+    s.leases.tick()
+}
+
+pub fn McpSurface.close(s: McpSurface) -> Vec<(u64, u64)> {
+    let closed = s.leases.close()
+    if s.webhooks is .Some(wh) {
+        wh.close()
+    }
+    closed
+}
+
+pub fn McpSurface.release(move s: McpSurface) {
+    let McpSurface { app, options, instructions, skills, leases, webhooks, oauth, card, store } = move s
+    let _ = app
+    let _ = options
+    let _ = instructions
+    let _ = skills
+    let _ = oauth
+    let _ = card
+    leases.release()
+    if move webhooks is .Some(wh) { wh.release() }
+    if move store is .Some(st) { st.release() }
+}
+
+priv fn mcp_surface_open_session(
+    surf: McpSurface,
+    backend_id: u64,
+    owner: str,
+) -> Session needs { std.sys.Random } {
+    let final_owner = if owner.len() == 0u64 { "default" } else { owner.clone() }
+    let opts = SessionOptions {
+        backend_id,
+        buffer_limit: surf.options.buffer_limit,
+        attachment_owner: .Some(final_owner),
+        release_attachments_on_close: false,
+    }
+    match surf.store {
+        .Some(st) => Session.open_with_store(surf.app, surf.options.target, st.share(), opts),
+        .None => Session.open(surf.app, surf.options.target, opts),
+    }
+}
+
+priv fn mcp_write_rpc(
+    mut conn: ConnStream,
+    status: u16,
+    mut resp_headers: Vec<HttpHeader>,
+    body: std.json.Value,
+    keep_alive: bool,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    headers_set(mut resp_headers, "Content-Type", "application/json")
+    let raw = json_encode_compact(body)
+    let bytes = std.bytes.of_str(raw)
+    write_http_response(mut conn, WriteResponseOptions {
+        status,
+        headers: resp_headers.clone(),
+        keep_alive,
+    }, bytes.view_of()) && keep_alive
+}
+
+priv fn mcp_write_rpc_decorated(
+    mut conn: ConnStream,
+    status: u16,
+    mut resp_headers: Vec<HttpHeader>,
+    body: std.json.Value,
+    req: HttpRequestHead,
+    context_id: u64,
+    options: McpHttpOptions,
+    keep_alive: bool,
+) -> bool needs { HttpRequestContext, std.sys.Net, std.sys.Poll } {
+    headers_set(mut resp_headers, "Content-Type", "application/json")
+    decorate_response_headers(mut resp_headers, options.route_id, req, status, context_id, options.allowed_origins, options.cors)
+    mcp_write_rpc(mut conn, status, mut resp_headers, body, keep_alive)
+}
+
+priv fn mcp_write_rejected(
+    mut conn: ConnStream,
+    rej: HttpRejection,
+    mut resp_headers: Vec<HttpHeader>,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    headers_set(mut resp_headers, "Cache-Control", "no-store")
+    if rej == HttpRejection.Method {
+        headers_set(mut resp_headers, "Allow", "POST")
+    }
+    let code_opt = mcp_rejection_rpc_code(rej.as_str())
+    let .Some(code) = code_opt else {
+        let _ = write_http_response(mut conn, WriteResponseOptions {
+            status: rej.status(),
+            headers: resp_headers.clone(),
+            keep_alive: false,
+        }, [])
+        return false
+    }
+    let msg = if rej == HttpRejection.TooLarge {
+        "The request body is too large."
+    } else {
+        "The request body is not UTF-8 JSON."
+    }
+    let _ = mcp_write_rpc(mut conn, rej.status(), mut resp_headers, mcp_rpc_err_response(json_null(), RpcError.new(code, msg)), false)
+    false
+}
+
+priv fn mcp_wrap_complete(
+    result: std.json.Value,
+    meta: std.json.Value,
+    is_list: bool,
+) -> std.json.Value {
+    let base = json_obj_merge(json_object([
+        ("_meta", meta.clone()),
+        ("resultType", json_str("complete")),
+    ]), result)
+    if is_list {
+        let with_ttl = json_obj_set(base, "ttlMs", json_int(0i64))
+        return json_obj_set(with_ttl, "cacheScope", json_str("private"))
+    }
+    base
+}
+
+priv fn mcp_serve_oauth(
+    mut conn: ConnStream,
+    disc: McpOAuthDiscovery,
+    req: HttpRequestHead,
+    keep_alive: bool,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let hdrs: Vec<HttpHeader> = [
+        HttpHeader.new("Access-Control-Allow-Origin", "*"),
+        HttpHeader.new("Access-Control-Allow-Methods", "GET"),
+        HttpHeader.new("Access-Control-Allow-Headers", "Content-Type"),
+    ]
+    if req.method == "GET" {
+        return mcp_write_rpc(mut conn, 200u16, mut hdrs, disc.metadata, keep_alive)
+    }
+    if req.method == "OPTIONS" {
+        return write_http_response(mut conn, WriteResponseOptions {
+            status: 204u16,
+            headers: hdrs,
+            keep_alive,
+        }, []) && keep_alive
+    }
+    let _ = write_http_response(mut conn, WriteResponseOptions {
+        status: 405u16,
+        headers: hdrs,
+        keep_alive: false,
+    }, [])
+    false
+}
+
+priv fn mcp_serve_card(
+    mut conn: ConnStream,
+    card: McpCard,
+    req: HttpRequestHead,
+    keep_alive: bool,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    if req.method == "GET" {
+        let body = card.render_body(req)
+        let etag = mcp_card_etag(body)
+        let hdrs = mcp_card_cors_headers_list()
+        headers_set(mut hdrs, "ETag", etag)
+        if mcp_if_none_match_matches(req.headers, etag) {
+            return write_http_response(mut conn, WriteResponseOptions {
+                status: 304u16,
+                headers: hdrs,
+                keep_alive,
+            }, []) && keep_alive
+        }
+        headers_set(mut hdrs, "Content-Type", MCP_SERVER_CARD_MEDIA_TYPE)
+        let bytes = std.bytes.of_str(body)
+        return write_http_response(mut conn, WriteResponseOptions {
+            status: 200u16,
+            headers: hdrs,
+            keep_alive,
+        }, bytes.view_of()) && keep_alive
+    }
+    if req.method == "OPTIONS" {
+        let hdrs = mcp_card_cors_headers_list()
+        return write_http_response(mut conn, WriteResponseOptions {
+            status: 204u16,
+            headers: hdrs,
+            keep_alive,
+        }, []) && keep_alive
+    }
+    let hdrs: Vec<HttpHeader> = [HttpHeader.new("Allow", "GET, OPTIONS")]
+    let _ = write_http_response(mut conn, WriteResponseOptions {
+        status: 405u16,
+        headers: hdrs,
+        keep_alive: false,
+    }, [])
+    false
+}
+
+priv fn mcp_handle_handshake(
+    mut conn: ConnStream,
+    surf: McpSurface,
+    req: HttpRequestHead,
+    msg: McpRpcMessage,
+    backend_id: u64,
+    context_id: u64,
+    owner: str,
+    mut resp_headers: Vec<HttpHeader>,
+    keep_alive: bool,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) -> bool needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if !msg.has_id {
+        decorate_response_headers(mut resp_headers, surf.options.route_id, req, 202u16, context_id, surf.options.allowed_origins, surf.options.cors)
+        return write_http_response(mut conn, WriteResponseOptions {
+            status: 202u16,
+            headers: resp_headers.clone(),
+            keep_alive,
+        }, []) && keep_alive
+    }
+
+    let session = mcp_surface_open_session(surf, backend_id, owner)
+    let cont = if msg.method == "initialize" {
+        let offered = json_get_str(msg.params, "protocolVersion") ?? ""
+        let hs_vers = mcp_handshake_versions()
+        let version = if hs_vers.contains(offered) {
+            offered
+        } else {
+            match hs_vers.get_view(0u64) { .Some(v) => v.to_owned(), .None => "2025-11-25" }
+        }
+        let entries: Vec<(str, std.json.Value)> = [
+            ("protocolVersion", json_str(version)),
+            ("capabilities", json_object([("tools", json_object([("listChanged", json_bool(false))]))])),
+            ("serverInfo", json_object([
+                ("name", json_str(surf.options.name)),
+                ("version", json_str(surf.options.version)),
+            ])),
+        ]
+        if surf.instructions.len() > 0u64 {
+            entries.push(("instructions", json_str(surf.instructions)))
+        }
+        mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(msg.id, json_object(move entries)), req, context_id, surf.options, keep_alive)
+    } else if msg.method == "ping" {
+        mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(msg.id, json_object([])), req, context_id, surf.options, keep_alive)
+    } else if msg.method == "tools/list" {
+        let tools = mcp_list_tools(session, surf.options.text_only)
+        mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(msg.id, json_object([("tools", tools)])), req, context_id, surf.options, keep_alive)
+    } else if msg.method == "tools/call" {
+        match mcp_resolve_tool_call(session, msg.params, surf.options.text_only) {
+            .Err(rpc_err) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(msg.id, rpc_err), req, context_id, surf.options, keep_alive),
+            .Ok(target) => {
+                let req_cancel = CancelToken.new()
+                let outcome = invoke_monitoring_disconnect(mut conn, session, req_cancel, target.id, target.input, sub_ch)
+                let cancelled = req_cancel.is_cancelled()
+                req_cancel.release()
+                if cancelled {
+                    false
+                } else {
+                    let res = mcp_tool_result(outcome, target.has_output_schema)
+                    mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(msg.id, res), req, context_id, surf.options, keep_alive)
+                }
+            },
+        }
+    } else if msg.method == "resources/list" && surf.store is .Some(_) {
+        mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(msg.id, json_object([("resources", json_array([]))])), req, context_id, surf.options, keep_alive)
+    } else if msg.method == "resources/read" && surf.store is .Some(st) {
+        let handled: Option<bool> = match json_get_str(msg.params, "uri") {
+            .Some(uri) => if mcp_is_attachment_uri(uri) {
+                match mcp_read_attachment_resource(uri, st, owner, surf.options.attachment_max_read_bytes) {
+                    .Ok(res) => .Some(mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(msg.id, res), req, context_id, surf.options, keep_alive)),
+                    .Err(e) => .Some(mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(msg.id, e), req, context_id, surf.options, keep_alive)),
+                }
+            } else {
+                .None
+            },
+            .None => .None,
+        }
+        match handled {
+            .Some(c) => c,
+            .None => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(msg.id, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")), req, context_id, surf.options, keep_alive),
+        }
+    } else {
+        mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(msg.id, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")), req, context_id, surf.options, keep_alive)
+    }
+
+    session.close()
+    session.release()
+    cont
+}
+
+priv fn mcp_stream_events_sse(
+    mut conn: ConnStream,
+    req: HttpRequestHead,
+    session: Session,
+    move occ: Occurrences,
+    sub_id: std.json.Value,
+    result_meta: std.json.Value,
+    heartbeat_ms: u64,
+    context_id: u64,
+    options: McpHttpOptions,
+    mut resp_headers: Vec<HttpHeader>,
+    server_closing: CancelToken,
+    req_cancel: CancelToken,
+) needs { HttpRequestContext, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    headers_set(mut resp_headers, "Content-Type", SSE_MEDIA_TYPE)
+    headers_set(mut resp_headers, "Cache-Control", "no-store")
+    decorate_response_headers(mut resp_headers, options.route_id, req, 200u16, context_id, options.allowed_origins, options.cors)
+    if !write_sse_response_head(mut conn, resp_headers) {
+        occ.cancel()
+        occ.release()
+        return
+    }
+
+    let first_msg = sse_message("", "", json_encode_compact(mcp_active_notification(sub_id, false, heartbeat_ms, .None)))
+    if !write_http_chunk_str(mut conn, first_msg) {
+        occ.cancel()
+        occ.release()
+        return
+    }
+
+    let hb_ns = heartbeat_ms * 1_000_000u64
+    let last_sent_ns = std.sys.Clock.now()
+    let last_cursor: Option<str> = .None
+    let closed_for_stop = false
+
+    loop {
+        if !closed_for_stop && server_closing.is_cancelled() {
+            closed_for_stop = true
+            session.close()
+        }
+        match occ.next_timeout(req_cancel, 20_000_000u64) {
+            .Ready { item } => match item {
+                .Value { occurrence } => {
+                    if occurrence.cursor is .Some(c) {
+                        if c.len() > 0u64 {
+                            last_cursor = .Some(c.clone())
+                        }
+                    }
+                    if occurrence.truncated {
+                        let act = sse_message("", "", json_encode_compact(mcp_active_notification(sub_id, true, heartbeat_ms, occurrence.cursor)))
+                        if !write_http_chunk_str(mut conn, act) { break }
+                    }
+                    let ev = sse_message("", "", json_encode_compact(mcp_event_notification(sub_id, occurrence)))
+                    if !write_http_chunk_str(mut conn, ev) { break }
+                    last_sent_ns = std.sys.Clock.now()
+                },
+                .Done => {
+                    if !req_cancel.is_cancelled() {
+                        let comp = sse_message("", "", json_encode_compact(mcp_stream_complete_result(sub_id, result_meta)))
+                        let _ = write_http_chunk_str(mut conn, comp)
+                        let _ = write_http_chunk_eof(mut conn)
+                    }
+                    break
+                },
+                .Error { failure } => {
+                    let term = sse_message("", "", json_encode_compact(mcp_terminated_notification(sub_id, failure.message)))
+                    let _ = write_http_chunk_str(mut conn, term)
+                    let comp = sse_message("", "", json_encode_compact(mcp_stream_complete_result(sub_id, result_meta)))
+                    let _ = write_http_chunk_str(mut conn, comp)
+                    let _ = write_http_chunk_eof(mut conn)
+                    break
+                },
+            },
+            .TimedOut => {
+                if conn.is_disconnected() {
+                    req_cancel.cancel()
+                    break
+                }
+                let now = std.sys.Clock.now()
+                if now - last_sent_ns >= hb_ns {
+                    let hb = sse_message("", "", json_encode_compact(mcp_heartbeat_notification(sub_id, last_cursor)))
+                    if !write_http_chunk_str(mut conn, hb) { break }
+                    last_sent_ns = now
+                }
+            },
+        }
+    }
+
+    occ.cancel()
+    occ.release()
+}
+
+pub fn handle_mcp_http_request(
+    mut conn: ConnStream,
+    mut read_buf: std.bytes.Bytes,
+    req: HttpRequestHead,
+    keep_alive: bool,
+    move surf: McpSurface,
+    server_closing: CancelToken,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    pump_ch: std.sync.Channel<WebhookPumpJob>,
+) -> bool needs { AppBackend, HttpRequestContext, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if surf.oauth is .Some(disc) {
+        if disc.matches(req.raw_path) {
+            let cont = mcp_serve_oauth(mut conn, disc, req, keep_alive)
+            surf.release()
+            return cont
+        }
+    }
+
+    if mcp_is_card_request(req.raw_path) {
+        if surf.card is .Some(card) {
+            let cont = mcp_serve_card(mut conn, card, req, keep_alive)
+            surf.release()
+            return cont
+        }
+        if req.method == "GET" {
+            let cont = write_http_response(mut conn, WriteResponseOptions {
+                status: 404u16,
+                headers: [],
+                keep_alive,
+            }, []) && keep_alive
+            surf.release()
+            return cont
+        }
+    }
+
+    let pre = handle_cors_preflight(
+        req.method,
+        req.headers,
+        surf.options.allowed_origins,
+        MCP_CORS_ALLOW_METHODS,
+        MCP_CORS_DEFAULT_ALLOW_HEADERS,
+        surf.options.cors,
+    )
+    if pre.handled {
+        let cont = write_http_response(mut conn, WriteResponseOptions {
+            status: pre.status,
+            headers: pre.headers,
+            keep_alive,
+        }, []) && keep_alive
+        surf.release()
+        return cont
+    }
+
+    let resp_headers: Vec<HttpHeader> = []
+    apply_cors_headers(mut resp_headers, req.headers, surf.options.allowed_origins, surf.options.cors)
+
+    let rules = HttpScreenRules {
+        methods: ["POST"],
+        allowed_origins: surf.options.allowed_origins.clone(),
+        maximum_bytes: surf.options.maximum_bytes,
+    }
+    let rej = screen_request_head(req.method, req.headers, rules, ["application/json"])
+    if rej != HttpRejection.None {
+        let cont = mcp_write_rejected(mut conn, rej, mut resp_headers)
+        surf.release()
+        return cont
+    }
+
+    let raw_bytes = match read_http_request_body(mut conn, mut read_buf, req.headers, surf.options.maximum_bytes, server_closing) {
+        .Body { bytes } => bytes,
+        .TooLarge => {
+            let cont = mcp_write_rejected(mut conn, HttpRejection.TooLarge, mut resp_headers)
+            surf.release()
+            return cont
+        },
+        .BadRequest | .Error => {
+            let cont = mcp_write_rejected(mut conn, HttpRejection.NotUtf8, mut resp_headers)
+            surf.release()
+            return cont
+        },
+    }
+    let text_opt: Option<str> = try {
+        .Some(std.text.from_utf8_slice(raw_bytes.view_of())?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(body_text) = text_opt else {
+        let cont = mcp_write_rejected(mut conn, HttpRejection.NotUtf8, mut resp_headers)
+        surf.release()
+        return cont
+    }
+    let .Some(body_json) = json_parse(body_text) else {
+        let cont = mcp_write_rejected(mut conn, HttpRejection.NotUtf8, mut resp_headers)
+        surf.release()
+        return cont
+    }
+
+    let (backend_id, context_id, ctx_owner) = match HttpRequestContext.open(surf.options.route_id, req) {
+        .Refused { refusal } => {
+            let final_ref = match surf.oauth {
+                .Some(disc) => disc.decorate_refusal(req.headers, refusal),
+                .None => refusal,
+            }
+            apply_refusal_headers(mut resp_headers, final_ref)
+            headers_set(mut resp_headers, "Content-Type", "application/json")
+            let msg_body = json_encode_compact(json_object([("message", json_str(final_ref.message))]))
+            let msg_bytes = std.bytes.of_str(msg_body)
+            let _ = write_http_response(mut conn, WriteResponseOptions {
+                status: final_ref.status,
+                headers: resp_headers.clone(),
+                keep_alive: false,
+            }, msg_bytes.view_of())
+            surf.release()
+            return false
+        },
+        .Allowed { backend_id: bid, context_id: cid, attachment_owner } => {
+            let eff_bid = if bid == 0u64 { surf.options.backend_id } else { bid }
+            (eff_bid, cid, attachment_owner)
+        },
+    }
+
+    let (principal, owner): (Option<str>, str) = match surf.options.principal_mode {
+        .BearerToken => {
+            let auth = headers_get(req.headers, "Authorization") ?? ""
+            if auth.starts_with("Bearer ") && auth.len() > 7u64 {
+                let tok = auth[7..auth.len()].clone()
+                (.Some(tok.clone()), tok)
+            } else {
+                (.None, "default")
+            }
+        },
+        .FromRequestContext => match ctx_owner {
+            .Some(o) => if o.len() > 0u64 { (.Some(o.clone()), o) } else { (.None, "default") },
+            .None => (.None, "default"),
+        },
+        .None => match ctx_owner {
+            .Some(o) => if o.len() > 0u64 { (.None, o) } else { (.None, "default") },
+            .None => (.None, "default"),
+        },
+    }
+
+    let msg = mcp_read_rpc_message(body_json)
+    let ver_hdr = headers_get(req.headers, "MCP-Protocol-Version") ?? ""
+    let is_handshake = if ver_hdr.len() == 0u64 {
+        let mv_str = match msg.meta_version {
+            .Str { value } => value,
+            .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => "",
+        }
+        mv_str != MCP_PROTOCOL_VERSION
+    } else {
+        mcp_handshake_versions().contains(ver_hdr)
+    }
+
+    if surf.options.handshake && is_handshake {
+        let cont = mcp_handle_handshake(mut conn, surf, req, msg, backend_id, context_id, owner, mut resp_headers, keep_alive, sub_ch)
+        HttpRequestContext.close(surf.options.route_id, context_id)
+        surf.release()
+        return cont
+    }
+
+    let id_val = if msg.has_id { msg.id.clone() } else { json_null() }
+    if ver_hdr.len() == 0u64 {
+        let cont = mcp_write_rpc_decorated(mut conn, 400u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_HEADER_MISMATCH, "MCP-Protocol-Version header is required")), req, context_id, surf.options, keep_alive)
+        HttpRequestContext.close(surf.options.route_id, context_id)
+        surf.release()
+        return cont
+    }
+    if ver_hdr != MCP_PROTOCOL_VERSION {
+        let err = RpcError.new(MCP_CODE_UNSUPPORTED_VERSION, "Unsupported protocol version ${ver_hdr}")
+            .with_data(json_object([("supported", json_strings([MCP_PROTOCOL_VERSION]))]))
+        let cont = mcp_write_rpc_decorated(mut conn, 400u16, mut resp_headers, mcp_rpc_err_response(id_val, err), req, context_id, surf.options, keep_alive)
+        HttpRequestContext.close(surf.options.route_id, context_id)
+        surf.release()
+        return cont
+    }
+    if !msg.has_id {
+        headers_set(mut resp_headers, "Content-Type", "application/json")
+        decorate_response_headers(mut resp_headers, surf.options.route_id, req, 200u16, context_id, surf.options.allowed_origins, surf.options.cors)
+        let cont = write_http_response(mut conn, WriteResponseOptions {
+            status: 200u16,
+            headers: resp_headers.clone(),
+            keep_alive,
+        }, []) && keep_alive
+        HttpRequestContext.close(surf.options.route_id, context_id)
+        surf.release()
+        return cont
+    }
+    if !msg.has_meta_ver {
+        let cont = mcp_write_rpc_decorated(mut conn, 400u16, mut resp_headers, mcp_rpc_err_response(id_val, mcp_invalid_params_error("Required request metadata is missing")), req, context_id, surf.options, keep_alive)
+        HttpRequestContext.close(surf.options.route_id, context_id)
+        surf.release()
+        return cont
+    }
+    let meta_ver_ok = match msg.meta_version {
+        .Str { value } => value == ver_hdr,
+        .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => false,
+    }
+    if !meta_ver_ok {
+        let cont = mcp_write_rpc_decorated(mut conn, 400u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_HEADER_MISMATCH, "MCP-Protocol-Version header does not match request metadata")), req, context_id, surf.options, keep_alive)
+        HttpRequestContext.close(surf.options.route_id, context_id)
+        surf.release()
+        return cont
+    }
+
+    let session = mcp_surface_open_session(surf, backend_id, owner)
+    let schema_opt = mcp_input_schema_for(session, msg.method, msg.params)
+    if mcp_header_mismatch(req.headers, msg.method, msg.params, schema_opt) is .Some(reason) {
+        let cont = mcp_write_rpc_decorated(mut conn, 400u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_HEADER_MISMATCH, reason)), req, context_id, surf.options, keep_alive)
+        session.close()
+        session.release()
+        HttpRequestContext.close(surf.options.route_id, context_id)
+        surf.release()
+        return cont
+    }
+
+    let meta = mcp_server_info_meta(surf.options.name, surf.options.version)
+    let events = mcp_serves_events(session)
+    let has_att = surf.store is .Some(_)
+    let transferred = false
+
+    let cont = if msg.method == "server/discover" {
+        let entries: Vec<(str, std.json.Value)> = [
+            ("supportedVersions", json_strings([MCP_PROTOCOL_VERSION])),
+            ("capabilities", mcp_server_capabilities(session, surf.skills, McpCapabilityFlags { list_changed: false, attachments: has_att })),
+        ]
+        if surf.instructions.len() > 0u64 {
+            entries.push(("instructions", json_str(surf.instructions)))
+        }
+        let body = mcp_rpc_ok_response(id_val, mcp_wrap_complete(json_object(move entries), meta, true))
+        mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, body, req, context_id, surf.options, keep_alive)
+    } else if msg.method == "tools/list" {
+        let tools = mcp_list_tools(session, surf.options.text_only)
+        let body = mcp_rpc_ok_response(id_val, mcp_wrap_complete(json_object([("tools", tools)]), meta, true))
+        mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, body, req, context_id, surf.options, keep_alive)
+    } else if msg.method == "tools/call" {
+        match mcp_resolve_tool_call(session, msg.params, surf.options.text_only) {
+            .Err(rpc_err) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, rpc_err), req, context_id, surf.options, keep_alive),
+            .Ok(target) => {
+                let req_cancel = CancelToken.new()
+                let outcome = invoke_monitoring_disconnect(mut conn, session, req_cancel, target.id, target.input, sub_ch)
+                let cancelled = req_cancel.is_cancelled()
+                req_cancel.release()
+                if cancelled {
+                    false
+                } else {
+                    let res = mcp_tool_result(outcome, target.has_output_schema)
+                    let body = mcp_rpc_ok_response(id_val, mcp_wrap_complete(res, meta, false))
+                    mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, body, req, context_id, surf.options, keep_alive)
+                }
+            },
+        }
+    } else if msg.method == "events/list" {
+        if !events {
+            mcp_write_rpc_decorated(mut conn, 404u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")), req, context_id, surf.options, keep_alive)
+        } else {
+            let ev_list = mcp_list_events(session, McpEventDeliveryFlags {
+                poll: !surf.leases.is_disabled(),
+                webhook: surf.webhooks is .Some(_),
+            })
+            let body = mcp_rpc_ok_response(id_val, mcp_wrap_complete(json_object([("events", ev_list)]), meta, true))
+            mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, body, req, context_id, surf.options, keep_alive)
+        }
+    } else if msg.method == "events/stream" {
+        if !events || id_val is .Null {
+            mcp_write_rpc_decorated(mut conn, 404u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")), req, context_id, surf.options, keep_alive)
+        } else {
+            let start_res: Result<(OpenedSubscription, u64), RpcError> = match mcp_parse_subscription_params(msg.params) {
+                .Err(e) => .Err(e),
+                .Ok(sp) => match mcp_heartbeat_grant(msg.params, surf.options.heartbeat_ms) {
+                    .Err(e) => .Err(e),
+                    .Ok(hb_ms) => {
+                        let start_cancel = CancelToken.new()
+                        let opened = session.subscribe(start_cancel, sp.name, sp.input, SubscribeOptions {
+                            cursor: sp.cursor,
+                            max_age_ms: sp.max_age.subscribe_option(),
+                        })
+                        start_cancel.release()
+                        match move opened {
+                            .Ok(o) => .Ok((o, hb_ms)),
+                            .Err(cf) => .Err(mcp_subscribe_error(cf)),
+                        }
+                    },
+                },
+            }
+            match move start_res {
+                .Err(rpc_err) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, rpc_err), req, context_id, surf.options, keep_alive),
+                .Ok((opened, hb_ms)) => {
+                    let (occ, runner_opt) = opened.into_parts()
+                    if move runner_opt is .Some(runner) {
+                        match sub_ch.try_send(ServerWorkJob.Sub { session: session.share(), runner }) {
+                            .Ok(_) => {},
+                            .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+                        }
+                    }
+                    let req_cancel = CancelToken.new()
+                    mcp_stream_events_sse(mut conn, req, session, move occ, id_val, meta, hb_ms, context_id, surf.options, mut resp_headers, server_closing, req_cancel)
+                    req_cancel.release()
+                    false
+                },
+            }
+        }
+    } else if msg.method == "events/poll" {
+        if !events {
+            mcp_write_rpc_decorated(mut conn, 404u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")), req, context_id, surf.options, keep_alive)
+        } else {
+            let st_for_poll: Option<AttachmentStore> = match surf.store {
+                .Some(st) => .Some(st.share()),
+                .None => .None,
+            }
+            let req_cancel = CancelToken.new()
+            let poll_res = surf.leases.poll(
+                principal,
+                msg.params,
+                PollOpenInfo {
+                    app: surf.app.clone(),
+                    target: surf.options.target.clone(),
+                    backend_id,
+                    buffer_limit: surf.options.buffer_limit,
+                    attachment_owner: owner.clone(),
+                    route_id: surf.options.route_id,
+                    context_id,
+                    has_context: true,
+                },
+                move st_for_poll,
+                req_cancel,
+                sub_ch,
+            )
+            req_cancel.release()
+            for pair in poll_res.closed_contexts {
+                HttpRequestContext.close(pair.0, pair.1)
+            }
+            transferred = poll_res.context_transferred
+            match poll_res.outcome {
+                .Ok(res) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(id_val, mcp_wrap_complete(res, meta, false)), req, context_id, surf.options, keep_alive),
+                .Err(e) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, e), req, context_id, surf.options, keep_alive),
+            }
+        }
+    } else if msg.method == "events/subscribe" || msg.method == "events/unsubscribe" {
+        if !events {
+            mcp_write_rpc_decorated(mut conn, 404u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")), req, context_id, surf.options, keep_alive)
+        } else {
+            match surf.webhooks {
+                .None => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, mcp_unsupported_delivery_error("webhook")), req, context_id, surf.options, keep_alive),
+                .Some(wh) => match principal {
+                    .None => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_EVENT_ERR_FORBIDDEN, "Forbidden")), req, context_id, surf.options, keep_alive),
+                    .Some(pr) => if msg.method == "events/subscribe" {
+                        let st_for_wh: Option<AttachmentStore> = match surf.store {
+                            .Some(st) => .Some(st.share()),
+                            .None => .None,
+                        }
+                        let req_cancel = CancelToken.new()
+                        let sub_res = wh.subscribe(
+                            pr,
+                            msg.params,
+                            PollOpenInfo {
+                                app: surf.app.clone(),
+                                target: surf.options.target.clone(),
+                                backend_id,
+                                buffer_limit: surf.options.buffer_limit,
+                                attachment_owner: owner.clone(),
+                                route_id: surf.options.route_id,
+                                context_id,
+                                has_context: true,
+                            },
+                            move st_for_wh,
+                            req_cancel,
+                            sub_ch,
+                            pump_ch,
+                        )
+                        req_cancel.release()
+                        transferred = sub_res.context_transferred
+                        match sub_res.outcome {
+                            .Ok(res) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(id_val, mcp_wrap_complete(res, meta, false)), req, context_id, surf.options, keep_alive),
+                            .Err(e) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, e), req, context_id, surf.options, keep_alive),
+                        }
+                    } else {
+                        match wh.unsubscribe(pr, msg.params) {
+                            .Ok(res) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(id_val, mcp_wrap_complete(res, meta, false)), req, context_id, surf.options, keep_alive),
+                            .Err(e) => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, e), req, context_id, surf.options, keep_alive),
+                        }
+                    },
+                },
+            }
+        }
+    } else {
+        let handled_att: Option<bool> = if msg.method == "resources/read" {
+            match surf.store {
+                .Some(st) => match json_get_str(msg.params, "uri") {
+                    .Some(uri) => if mcp_is_attachment_uri(uri) {
+                        match mcp_read_attachment_resource(uri, st, owner, surf.options.attachment_max_read_bytes) {
+                            .Ok(res) => .Some(mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(id_val, mcp_wrap_complete(res, meta, true)), req, context_id, surf.options, keep_alive)),
+                            .Err(e) => .Some(mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, e), req, context_id, surf.options, keep_alive)),
+                        }
+                    } else {
+                        .None
+                    },
+                    .None => .None,
+                },
+                .None => .None,
+            }
+        } else {
+            .None
+        }
+        match handled_att {
+            .Some(c) => c,
+            .None => match mcp_answer_skill(surf.skills, msg.method, msg.params) {
+                .Ok { result } => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(id_val, mcp_wrap_complete(result, meta, true)), req, context_id, surf.options, keep_alive),
+                .Err { error } => mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_err_response(id_val, error), req, context_id, surf.options, keep_alive),
+                .NotHandled => if msg.method == "resources/list" && has_att {
+                    mcp_write_rpc_decorated(mut conn, 200u16, mut resp_headers, mcp_rpc_ok_response(id_val, mcp_wrap_complete(json_object([("resources", json_array([]))]), meta, true)), req, context_id, surf.options, keep_alive)
+                } else {
+                    mcp_write_rpc_decorated(mut conn, 404u16, mut resp_headers, mcp_rpc_err_response(id_val, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")), req, context_id, surf.options, keep_alive)
+                },
+            },
+        }
+    }
+
+    session.close()
+    session.release()
+    if !transferred {
+        HttpRequestContext.close(surf.options.route_id, context_id)
+    }
+    surf.release()
+    cont
+}

@@ -1,0 +1,856 @@
+namespace acidcat.core
+
+priv const STDIO_REQ_WORKERS: u64 = 8u64
+priv const STDIO_SUB_WORKERS: u64 = 8u64
+
+pub struct McpStdioOptions {
+    pub name: str,
+    pub version: str,
+    pub instructions: str = "",
+    pub text_only: bool = false,
+    pub target: str = "mcp",
+    pub backend_id: u64 = 0u64,
+    pub heartbeat_ms: u64 = KEEPALIVE_MS,
+    pub buffer_limit: u64 = DEFAULT_BUFFER_LIMIT,
+    pub poll: McpPollOptions = McpPollOptions {},
+    pub attachment_max_read_bytes: u64 = MCP_ATTACHMENT_MAX_READ_BYTES,
+}
+
+priv fn normalize_mcp_stdio_options(opts: McpStdioOptions) -> McpStdioOptions {
+    McpStdioOptions {
+        name: opts.name.clone(),
+        version: opts.version.clone(),
+        instructions: opts.instructions.clone(),
+        text_only: opts.text_only,
+        target: if opts.target.len() == 0u64 { "mcp" } else { opts.target.clone() },
+        backend_id: opts.backend_id,
+        heartbeat_ms: if opts.heartbeat_ms == 0u64 { KEEPALIVE_MS } else { opts.heartbeat_ms },
+        buffer_limit: if opts.buffer_limit == 0u64 { DEFAULT_BUFFER_LIMIT } else { opts.buffer_limit },
+        poll: normalize_mcp_poll_options(opts.poll),
+        attachment_max_read_bytes: if opts.attachment_max_read_bytes == 0u64 { MCP_ATTACHMENT_MAX_READ_BYTES } else { opts.attachment_max_read_bytes },
+    }
+}
+
+priv linear struct ActiveCancelEntry {
+    key: str,
+    cancel: CancelToken,
+}
+
+priv fn drop_active_cancel_entry(move e: ActiveCancelEntry) {
+    let ActiveCancelEntry { key, cancel } = move e
+    let _ = key
+    cancel.cancel()
+    cancel.release()
+}
+
+priv linear struct StdioStateInner {
+    calls: Vec<ActiveCancelEntry>,
+    streams: Vec<ActiveCancelEntry>,
+    listens: Map<str, std.json.Value>,
+    listed_key: str,
+    initialized: bool,
+}
+
+priv fn drop_stdio_state_inner(move inner: StdioStateInner) {
+    let StdioStateInner { calls, streams, listens, listed_key, initialized } = move inner
+    let _ = listens
+    let _ = listed_key
+    let _ = initialized
+    std.Vec.drain_with<ActiveCancelEntry>(move calls) { move e => drop_active_cancel_entry(move e) }
+    std.Vec.drain_with<ActiveCancelEntry>(move streams) { move e => drop_active_cancel_entry(move e) }
+}
+
+priv linear struct StdioShared {
+    app: App,
+    options: McpStdioOptions,
+    instructions: str,
+    skills: Vec<ServedSkill>,
+    session: Session,
+    leases: McpPollLeases,
+    store: Option<AttachmentStore>,
+    state: std.sync.Shared<std.sync.Mutex<StdioStateInner>>,
+}
+
+priv fn StdioShared.share(s: StdioShared) -> StdioShared {
+    let st: Option<AttachmentStore> = match s.store {
+        .Some(a) => .Some(a.share()),
+        .None => .None,
+    }
+    StdioShared {
+        app: s.app.clone(),
+        options: s.options.clone(),
+        instructions: s.instructions.clone(),
+        skills: s.skills.clone(),
+        session: s.session.share(),
+        leases: s.leases.share(),
+        store: st,
+        state: s.state.share(),
+    }
+}
+
+priv fn StdioShared.release(move s: StdioShared) {
+    let StdioShared { app, options, instructions, skills, session, leases, store, state } = move s
+    let _ = app
+    let _ = options
+    let _ = instructions
+    let _ = skills
+    session.release()
+    leases.release()
+    if move store is .Some(a) { a.release() }
+    std.sync.Shared.release_mutex_with<StdioStateInner>(move state) { move inner =>
+        drop_stdio_state_inner(move inner)
+    }
+}
+
+priv linear struct StdioReqJob {
+    shared: StdioShared,
+    msg: McpRpcMessage,
+    cancel: CancelToken,
+    id_key: str,
+}
+
+priv fn drop_stdio_req_job(move j: StdioReqJob) {
+    let StdioReqJob { shared, msg, cancel, id_key } = move j
+    let _ = msg
+    let _ = id_key
+    cancel.cancel()
+    cancel.release()
+    shared.release()
+}
+
+priv fn stdio_send_json(out_ch: std.sync.Channel<str>, msg: std.json.Value) {
+    let line = "${json_encode_compact(msg)}\n"
+    let _ = out_ch.send(line)
+}
+
+priv fn stdio_available_ids_key(session: Session) -> str needs { AppBackend } {
+    let ids: Vec<str> = []
+    for id in session.capability_ids() {
+        if session.availability(id) is .Some(avail) {
+            if avail.available {
+                ids.push(id.clone())
+            }
+        }
+    }
+    std.text.join(ids, "\n")
+}
+
+priv fn stdio_announce_if_changed(shared: StdioShared, out_ch: std.sync.Channel<str>) needs { AppBackend } {
+    let next_key = stdio_available_ids_key(shared.session)
+    let (changed, initialized, listen_ids) = std.sync.Shared.with_mutex<StdioStateInner, (bool, bool, Vec<std.json.Value>)>(shared.state) { mut inner =>
+        if inner.listed_key == next_key {
+            (false, false, [])
+        } else {
+            inner.listed_key = next_key.clone()
+            let ids: Vec<std.json.Value> = []
+            for k in inner.listens.keys_view() {
+                if inner.listens.get_view(k) is .Some(v) {
+                    ids.push(v.to_owned())
+                }
+            }
+            (true, inner.initialized, ids)
+        }
+    }
+    if !changed { return }
+    if initialized {
+        stdio_send_json(out_ch, json_object([
+            ("jsonrpc", json_str("2.0")),
+            ("method", json_str("notifications/tools/list_changed")),
+            ("params", json_object([])),
+        ]))
+    }
+    for id in listen_ids {
+        stdio_send_json(out_ch, json_object([
+            ("jsonrpc", json_str("2.0")),
+            ("method", json_str("notifications/tools/list_changed")),
+            ("params", json_object([
+                ("_meta", json_object([(MCP_SUBSCRIPTION_ID, id.clone())])),
+            ])),
+        ]))
+    }
+}
+
+priv fn stdio_register_cancel(state: std.sync.Shared<std.sync.Mutex<StdioStateInner>>, is_stream: bool, key: str, move cancel: CancelToken) {
+    std.sync.Shared.with_mutex<StdioStateInner, ()>(state) { mut inner =>
+        if is_stream {
+            inner.streams.push_linear(ActiveCancelEntry { key: key.clone(), cancel })
+        } else {
+            inner.calls.push_linear(ActiveCancelEntry { key: key.clone(), cancel })
+        }
+    }
+}
+
+priv fn stdio_remove_cancel(state: std.sync.Shared<std.sync.Mutex<StdioStateInner>>, is_stream: bool, key: str) {
+    let removed = std.sync.Shared.with_mutex<StdioStateInner, Option<ActiveCancelEntry>>(state) { mut inner =>
+        let found: Option<ActiveCancelEntry> = .None
+        if is_stream {
+            let old = std.mem.replace<Vec<ActiveCancelEntry>>(mut inner.streams, Vec.new_linear<ActiveCancelEntry>())
+            std.Vec.drain_with<ActiveCancelEntry>(move old) { move e =>
+                if e.key == key && found is .None {
+                    let prev = std.mem.replace<Option<ActiveCancelEntry>>(mut found, .Some(e))
+                    if move prev is .Some(p) { drop_active_cancel_entry(move p) }
+                } else {
+                    inner.streams.push_linear(move e)
+                }
+            }
+        } else {
+            let old = std.mem.replace<Vec<ActiveCancelEntry>>(mut inner.calls, Vec.new_linear<ActiveCancelEntry>())
+            std.Vec.drain_with<ActiveCancelEntry>(move old) { move e =>
+                if e.key == key && found is .None {
+                    let prev = std.mem.replace<Option<ActiveCancelEntry>>(mut found, .Some(e))
+                    if move prev is .Some(p) { drop_active_cancel_entry(move p) }
+                } else {
+                    inner.calls.push_linear(move e)
+                }
+            }
+        }
+        found
+    }
+    if move removed is .Some(e) {
+        let ActiveCancelEntry { key: k, cancel } = move e
+        let _ = k
+        cancel.release()
+    }
+}
+
+priv fn stdio_handle_notification(state: std.sync.Shared<std.sync.Mutex<StdioStateInner>>, method: str, params: std.json.Value) {
+    if method != "notifications/cancelled" { return }
+    let .Some(req_id) = json_get(params, "requestId") else { return }
+    let valid_id = match req_id {
+        .Str { .. } | .Number { .. } => true,
+        .Null | .Bool { .. } | .List { .. } | .Object { .. } => false,
+    }
+    if !valid_id { return }
+    let key = json_encode_compact(req_id)
+    let to_cancel = std.sync.Shared.with_mutex<StdioStateInner, Vec<CancelToken>>(state) { mut inner =>
+        let toks = Vec.new_linear<CancelToken>()
+        for i in 0..inner.calls.len() {
+            if inner.calls[i].key == key {
+                toks.push_linear(inner.calls[i].cancel.share())
+            }
+        }
+        for i in 0..inner.streams.len() {
+            if inner.streams[i].key == key {
+                toks.push_linear(inner.streams[i].cancel.share())
+            }
+        }
+        let _ = inner.listens.remove(key)
+        toks
+    }
+    std.Vec.drain_with<CancelToken>(move to_cancel) { move t =>
+        t.cancel()
+        t.release()
+    }
+}
+
+priv fn stdio_handle_request(
+    shared: StdioShared,
+    msg: McpRpcMessage,
+    req_cancel: CancelToken,
+    out_ch: std.sync.Channel<str>,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) needs { AppBackend, std.sys.Clock, std.sys.Random } {
+    let supported: Vec<str> = [MCP_PROTOCOL_VERSION]
+    for v in mcp_handshake_versions() {
+        supported.push(v.clone())
+    }
+
+    if msg.method == "initialize" {
+        let offered = json_get_str(msg.params, "protocolVersion") ?? ""
+        let hs_vers = mcp_handshake_versions()
+        let version = if hs_vers.contains(offered) {
+            offered
+        } else {
+            match hs_vers.get_view(0u64) { .Some(v) => v.to_owned(), .None => "2025-11-25" }
+        }
+        let entries: Vec<(str, std.json.Value)> = [
+            ("protocolVersion", json_str(version)),
+            ("capabilities", json_object([("tools", json_object([("listChanged", json_bool(true))]))])),
+            ("serverInfo", json_object([
+                ("name", json_str(shared.options.name)),
+                ("version", json_str(shared.options.version)),
+            ])),
+        ]
+        if shared.instructions.len() > 0u64 {
+            entries.push(("instructions", json_str(shared.instructions)))
+        }
+        stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, json_object(move entries)))
+        std.sync.Shared.with_mutex<StdioStateInner, ()>(shared.state) { mut inner =>
+            inner.initialized = true
+        }
+        return
+    }
+    if msg.method == "ping" {
+        stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, json_object([])))
+        return
+    }
+
+    let modern = msg.has_meta_ver
+    if modern {
+        let ok_ver = match msg.meta_version {
+            .Str { value } => value == MCP_PROTOCOL_VERSION,
+            .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => false,
+        }
+        if !ok_ver {
+            let raw_mv = json_encode_compact(msg.meta_version)
+            let err = RpcError.new(MCP_CODE_UNSUPPORTED_VERSION, "Unsupported protocol version ${raw_mv}")
+                .with_data(json_object([("supported", json_strings(supported))]))
+            stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, err))
+            return
+        }
+    }
+
+    let meta = mcp_server_info_meta(shared.options.name, shared.options.version)
+    let has_att = shared.store is .Some(_)
+
+    if msg.method == "server/discover" {
+        let entries: Vec<(str, std.json.Value)> = [
+            ("supportedVersions", json_strings(supported)),
+            ("capabilities", mcp_server_capabilities(shared.session, shared.skills, McpCapabilityFlags { list_changed: true, attachments: has_att })),
+        ]
+        if shared.instructions.len() > 0u64 {
+            entries.push(("instructions", json_str(shared.instructions)))
+        }
+        let body = if modern { mcp_wrap_complete(json_object(move entries), meta, true) } else { json_object(move entries) }
+        stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, body))
+        return
+    }
+
+    if msg.method == "subscriptions/listen" {
+        let want_tools = match json_get(msg.params, "notifications") {
+            .Some(n) => json_get_bool(n, "toolsListChanged") ?? false,
+            .None => false,
+        }
+        let tools_active = want_tools && !(msg.id is .Null)
+        let ack_notifs = if tools_active {
+            json_object([("toolsListChanged", json_bool(true))])
+        } else {
+            json_object([])
+        }
+        stdio_send_json(out_ch, json_object([
+            ("jsonrpc", json_str("2.0")),
+            ("method", json_str("notifications/subscriptions/acknowledged")),
+            ("params", json_object([
+                ("_meta", json_object([(MCP_SUBSCRIPTION_ID, msg.id.clone())])),
+                ("notifications", ack_notifs),
+            ])),
+        ]))
+        if tools_active {
+            let id_k = json_encode_compact(msg.id)
+            std.sync.Shared.with_mutex<StdioStateInner, ()>(shared.state) { mut inner =>
+                inner.listens.insert(id_k, msg.id.clone())
+            }
+        }
+        return
+    }
+
+    if msg.method == "tools/list" {
+        let tools = mcp_list_tools(shared.session, shared.options.text_only)
+        let res = json_object([("tools", tools)])
+        let body = if modern { mcp_wrap_complete(res, meta, true) } else { res }
+        stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, body))
+        return
+    }
+
+    if msg.method == "tools/call" {
+        match mcp_resolve_tool_call(shared.session, msg.params, shared.options.text_only) {
+            .Err(rpc_err) => if !req_cancel.is_cancelled() {
+                stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, rpc_err))
+            },
+            .Ok(target) => {
+                let outcome = shared.session.invoke(req_cancel, target.id, target.input)
+                if !req_cancel.is_cancelled() {
+                    let res = mcp_tool_result(outcome, target.has_output_schema)
+                    let body = if modern { mcp_wrap_complete(res, meta, false) } else { res }
+                    stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, body))
+                }
+            },
+        }
+        return
+    }
+
+    if modern && mcp_serves_events(shared.session) {
+        if msg.method == "events/list" {
+            let ev_list = mcp_list_events(shared.session, McpEventDeliveryFlags {
+                poll: !shared.leases.is_disabled(),
+                webhook: false,
+            })
+            let body = mcp_wrap_complete(json_object([("events", ev_list)]), meta, true)
+            stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, body))
+            return
+        }
+        if msg.method == "events/poll" {
+            let att_owner = {
+                let sa = shared.session.attachments()
+                let o = sa.owner()
+                sa.release()
+                o
+            }
+            let st_for_poll: Option<AttachmentStore> = match shared.store {
+                .Some(st) => .Some(st.share()),
+                .None => .None,
+            }
+            let poll_res = shared.leases.poll(
+                .None,
+                msg.params,
+                PollOpenInfo {
+                    app: shared.app.clone(),
+                    target: shared.options.target.clone(),
+                    backend_id: shared.options.backend_id,
+                    buffer_limit: shared.options.buffer_limit,
+                    attachment_owner: att_owner,
+                    route_id: 0u64,
+                    context_id: 0u64,
+                    has_context: false,
+                },
+                move st_for_poll,
+                req_cancel,
+                sub_ch,
+            )
+            match poll_res.outcome {
+                .Ok(res) => stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, mcp_wrap_complete(res, meta, false))),
+                .Err(e) => stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, e)),
+            }
+            return
+        }
+        if msg.method == "events/subscribe" || msg.method == "events/unsubscribe" {
+            stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, mcp_unsupported_delivery_error("webhook")))
+            return
+        }
+        if msg.method == "events/stream" && !(msg.id is .Null) {
+            if req_cancel.is_cancelled() { return }
+            let sp = match mcp_parse_subscription_params(msg.params) {
+                .Ok(r) => r,
+                .Err(e) => {
+                    stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, e))
+                    return
+                },
+            }
+            let hb_ms = match mcp_heartbeat_grant(msg.params, shared.options.heartbeat_ms) {
+                .Ok(ms) => ms,
+                .Err(e) => {
+                    stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, e))
+                    return
+                },
+            }
+            let opened = match shared.session.subscribe(req_cancel, sp.name, sp.input, SubscribeOptions {
+                cursor: sp.cursor,
+                max_age_ms: sp.max_age.subscribe_option(),
+            }) {
+                .Ok(o) => o,
+                .Err(cf) => {
+                    stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, mcp_subscribe_error(cf)))
+                    return
+                },
+            }
+            let (occ, runner_opt) = opened.into_parts()
+            if move runner_opt is .Some(runner) {
+                match sub_ch.try_send(ServerWorkJob.Sub { session: shared.session.share(), runner }) {
+                    .Ok(_) => {},
+                    .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+                }
+            }
+            if !req_cancel.is_cancelled() {
+                stdio_send_json(out_ch, mcp_active_notification(msg.id, false, hb_ms, .None))
+            }
+            let hb_ns = hb_ms * 1_000_000u64
+            let last_sent_ns = std.sys.Clock.now()
+            let last_cursor: Option<str> = .None
+            loop {
+                if req_cancel.is_cancelled() { break }
+                match occ.next_timeout(req_cancel, 20_000_000u64) {
+                    .Ready { item } => match item {
+                        .Value { occurrence } => {
+                            if req_cancel.is_cancelled() { break }
+                            if occurrence.cursor is .Some(c) {
+                                if c.len() > 0u64 { last_cursor = .Some(c.clone()) }
+                            }
+                            if occurrence.truncated {
+                                stdio_send_json(out_ch, mcp_active_notification(msg.id, true, hb_ms, occurrence.cursor))
+                            }
+                            stdio_send_json(out_ch, mcp_event_notification(msg.id, occurrence))
+                            last_sent_ns = std.sys.Clock.now()
+                        },
+                        .Done => {
+                            if !req_cancel.is_cancelled() {
+                                stdio_send_json(out_ch, mcp_stream_complete_result(msg.id, meta))
+                            }
+                            break
+                        },
+                        .Error { failure } => {
+                            if !req_cancel.is_cancelled() {
+                                stdio_send_json(out_ch, mcp_terminated_notification(msg.id, failure.message))
+                                stdio_send_json(out_ch, mcp_stream_complete_result(msg.id, meta))
+                            }
+                            break
+                        },
+                    },
+                    .TimedOut => {
+                        if req_cancel.is_cancelled() { break }
+                        let now = std.sys.Clock.now()
+                        if now - last_sent_ns >= hb_ns {
+                            stdio_send_json(out_ch, mcp_heartbeat_notification(msg.id, last_cursor))
+                            last_sent_ns = now
+                        }
+                    },
+                }
+            }
+            occ.cancel()
+            occ.release()
+            return
+        }
+    }
+
+    if msg.method == "resources/read" {
+        if shared.store is .Some(st) {
+            if json_get_str(msg.params, "uri") is .Some(uri) {
+                if mcp_is_attachment_uri(uri) {
+                    let att_owner = {
+                        let sa = shared.session.attachments()
+                        let o = sa.owner()
+                        sa.release()
+                        o
+                    }
+                    match mcp_read_attachment_resource(uri, st, att_owner, shared.options.attachment_max_read_bytes) {
+                        .Ok(res) => {
+                            let body = if modern { mcp_wrap_complete(res, meta, true) } else { res }
+                            stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, body))
+                        },
+                        .Err(e) => stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, e)),
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    if modern {
+        match mcp_answer_skill(shared.skills, msg.method, msg.params) {
+            .Ok { result } => {
+                stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, mcp_wrap_complete(result, meta, true)))
+                return
+            },
+            .Err { error } => {
+                stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, error))
+                return
+            },
+            .NotHandled => {},
+        }
+    }
+
+    if msg.method == "resources/list" && has_att {
+        let res = json_object([("resources", json_array([]))])
+        let body = if modern { mcp_wrap_complete(res, meta, true) } else { res }
+        stdio_send_json(out_ch, mcp_rpc_ok_response(msg.id, body))
+        return
+    }
+
+    stdio_send_json(out_ch, mcp_rpc_err_response(msg.id, RpcError.new(MCP_CODE_METHOD_NOT_FOUND, "Method not found: ${msg.method}")))
+}
+
+priv fn run_stdio_req_worker(
+    req_ch: std.sync.Channel<StdioReqJob>,
+    out_ch: std.sync.Channel<str>,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) needs { AppBackend, std.sys.Clock, std.sys.Random } {
+    loop {
+        let job_opt: Option<StdioReqJob> = try {
+            .Some(req_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        let StdioReqJob { shared, msg, cancel, id_key } = move job
+        let method = msg.method.clone()
+        stdio_handle_request(shared, msg, cancel, out_ch, sub_ch)
+        if id_key.len() > 0u64 {
+            if method == "tools/call" {
+                stdio_remove_cancel(shared.state, false, id_key)
+            } else if method == "events/stream" {
+                stdio_remove_cancel(shared.state, true, id_key)
+            }
+        }
+        cancel.cancel()
+        cancel.release()
+        shared.release()
+    }
+}
+
+priv fn stdio_write_all_stdout(data: [u8]) -> bool needs { std.sys.Stdio } {
+    let total = data.len
+    if total == 0u64 { return true }
+    let wrote_ok = try {
+        std.sys.Stdio.write_out(data)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    wrote_ok
+}
+
+pub fn run_mcp_stdio(
+    app: App,
+    raw_options: McpStdioOptions,
+    provided_skills: Vec<Skill>,
+    move store_opt: Option<AttachmentStore>,
+) -> Result<(), str> needs { AppBackend, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let opts = normalize_mcp_stdio_options(raw_options)
+    let skills = match resolve_target_skills(app, opts.target, provided_skills) {
+        .Ok(s) => s,
+        .Err(e) => {
+            if move store_opt is .Some(st) { st.release() }
+            return .Err(e)
+        },
+    }
+    let instructions = if opts.instructions.len() > 0u64 {
+        opts.instructions.clone()
+    } else {
+        app.description()
+    }
+    let sess_opts = SessionOptions {
+        backend_id: opts.backend_id,
+        buffer_limit: opts.buffer_limit,
+        release_attachments_on_close: true,
+    }
+    let (session, kept_store): (Session, Option<AttachmentStore>) = match move store_opt {
+        .Some(st) => {
+            let shared_st = st.share()
+            let s = Session.open_with_store(app, opts.target, move st, sess_opts)
+            (s, .Some(shared_st))
+        },
+        .None => (Session.open(app, opts.target, sess_opts), .None),
+    }
+
+    let leases = McpPollLeases.new(opts.poll)
+    let listed_key = stdio_available_ids_key(session)
+    let state = std.sync.Shared.new_mutex<StdioStateInner>(StdioStateInner {
+        calls: Vec.new_linear<ActiveCancelEntry>(),
+        streams: Vec.new_linear<ActiveCancelEntry>(),
+        listens: Map.new(),
+        listed_key,
+        initialized: false,
+    })
+
+    let out_ch: std.sync.Channel<str> = std.sync.Channel.new(128u64)
+    let sub_ch: std.sync.Channel<ServerWorkJob> = std.sync.Channel.new(128u64)
+    let req_ch: std.sync.Channel<StdioReqJob> = std.sync.Channel.new(128u64)
+
+    let shared = StdioShared {
+        app: app.clone(),
+        options: opts,
+        instructions,
+        skills,
+        session,
+        leases,
+        store: kept_store,
+        state,
+    }
+
+    let stop = CancelToken.new()
+    let announcer_ch: std.sync.Channel<StdioShared> = std.sync.Channel.new(1u64)
+    let reaper_ch: std.sync.Channel<StdioShared> = std.sync.Channel.new(1u64)
+    let reaper_stop_ch: std.sync.Channel<CancelToken> = std.sync.Channel.new(1u64)
+    match announcer_ch.try_send(shared.share()) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+    }
+    match reaper_ch.try_send(shared.share()) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+    }
+    match reaper_stop_ch.try_send(stop.share()) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+    }
+
+    scope {
+        let writer_task = fork {
+            loop {
+                let line_opt: Option<str> = try { .Some(out_ch.recv()?) } catch {
+                    std.sync.ChannelClosed { .. } => .None,
+                }
+                let .Some(line) = line_opt else { break }
+                let bytes = std.bytes.of_str(line)
+                if !stdio_write_all_stdout(bytes.view_of()) {
+                    break
+                }
+            }
+        }
+
+        let announcer_task = fork {
+            if announcer_ch.try_recv() is .Ok(sh) {
+                let watcher = sh.session.watch_availability()
+                let dummy_cancel = CancelToken.new()
+                while watcher.changed(dummy_cancel) {
+                    stdio_announce_if_changed(sh, out_ch)
+                }
+                dummy_cancel.release()
+                watcher.release()
+                sh.release()
+            }
+        }
+
+        let reaper_task = fork {
+            if reaper_ch.try_recv() is .Ok(sh) {
+                if reaper_stop_ch.try_recv() is .Ok(st_tok) {
+                    while !st_tok.is_cancelled() {
+                        let _ = sh.leases.tick()
+                        let _ = st_tok.wait_timeout(20_000_000u64)
+                    }
+                    st_tok.release()
+                }
+                sh.release()
+            }
+        }
+
+        let sub_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..STDIO_SUB_WORKERS {
+            let t = fork {
+                run_sub_runner_worker_pub(sub_ch)
+            }
+            sub_tasks.push_linear(move t)
+        }
+
+        let req_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..STDIO_REQ_WORKERS {
+            let t = fork {
+                run_stdio_req_worker(req_ch, out_ch, sub_ch)
+            }
+            req_tasks.push_linear(move t)
+        }
+
+        let read_buf = std.bytes.Bytes.with_capacity(4096u64)
+        let pending_line = std.bytes.Bytes.with_capacity(4096u64)
+        loop {
+            read_buf.clear()
+            let n = try {
+                std.sys.Stdio.read_in(mut read_buf)?
+            } catch {
+                std.sys.IoError { .. } => 0u64,
+            }
+            if n == 0u64 {
+                if pending_line.len() > 0u64 {
+                    let line_str = try { pending_line.to_str()? } catch { std.Malformed { .. } => "\u{FFFD}" }
+                    stdio_dispatch_line(shared, req_ch, out_ch, line_str)
+                    pending_line.clear()
+                }
+                break
+            }
+            let chunk = read_buf.view_of()
+            for i in 0..chunk.len {
+                let b = chunk[i]
+                if b == 10u8 {
+                    let line_str = try { pending_line.to_str()? } catch { std.Malformed { .. } => "\u{FFFD}" }
+                    pending_line.clear()
+                    stdio_dispatch_line(shared, req_ch, out_ch, line_str)
+                } else {
+                    pending_line.push_byte(b)
+                }
+            }
+        }
+
+        stop.cancel()
+        let _ = shared.leases.close()
+        let to_cancel = std.sync.Shared.with_mutex<StdioStateInner, Vec<CancelToken>>(shared.state) { mut inner =>
+            inner.listens = Map.new()
+            let toks = Vec.new_linear<CancelToken>()
+            for i in 0..inner.calls.len() {
+                toks.push_linear(inner.calls[i].cancel.share())
+            }
+            for i in 0..inner.streams.len() {
+                toks.push_linear(inner.streams[i].cancel.share())
+            }
+            toks
+        }
+        std.Vec.drain_with<CancelToken>(move to_cancel) { move t =>
+            t.cancel()
+            t.release()
+        }
+        shared.session.close()
+
+        req_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move req_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+        sub_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move sub_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+        std.tasks.Task.join_ok<()>(move announcer_task)
+        std.tasks.Task.join_ok<()>(move reaper_task)
+        out_ch.close()
+        std.tasks.Task.join_ok<()>(move writer_task)
+    }
+
+    std.sync.Channel.close_drain<StdioShared>(move announcer_ch) { move s => s.release() }
+    std.sync.Channel.close_drain<StdioShared>(move reaper_ch) { move s => s.release() }
+    std.sync.Channel.close_drain<CancelToken>(move reaper_stop_ch) { move t => t.release() }
+    std.sync.Channel.close_drain<StdioReqJob>(move req_ch) { move j => drop_stdio_req_job(move j) }
+    std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+    out_ch.release()
+    stop.release()
+    shared.release()
+    .Ok(())
+}
+
+priv fn stdio_dispatch_line(
+    shared: StdioShared,
+    req_ch: std.sync.Channel<StdioReqJob>,
+    out_ch: std.sync.Channel<str>,
+    line: str,
+) {
+    let trimmed = line.trim()
+    if trimmed.len() == 0u64 {
+        return
+    }
+    let .Some(body) = json_parse(trimmed) else {
+        stdio_send_json(out_ch, mcp_rpc_err_response(json_null(), RpcError.new(MCP_CODE_PARSE_ERROR, "The line is not JSON.")))
+        return
+    }
+    if !body.is_object() {
+        let msg = if body is .List { .. } {
+            "JSON-RPC batches are not supported."
+        } else {
+            "A message must be a JSON object."
+        }
+        stdio_send_json(out_ch, mcp_rpc_err_response(json_null(), RpcError.new(MCP_CODE_INVALID_REQUEST, msg)))
+        return
+    }
+    let msg = mcp_read_rpc_message(body)
+    if !msg.has_method {
+        if !msg.has_id {
+            stdio_send_json(out_ch, mcp_rpc_err_response(json_null(), RpcError.new(MCP_CODE_INVALID_REQUEST, "A message must have a method.")))
+        }
+        return
+    }
+    if !msg.has_id {
+        stdio_handle_notification(shared.state, msg.method, msg.params)
+        return
+    }
+
+    let req_cancel = CancelToken.new()
+    let id_key = if !(msg.id is .Null) {
+        let k = json_encode_compact(msg.id)
+        if msg.method == "tools/call" {
+            stdio_register_cancel(shared.state, false, k, req_cancel.share())
+            k
+        } else if msg.method == "events/stream" {
+            stdio_register_cancel(shared.state, true, k, req_cancel.share())
+            k
+        } else {
+            ""
+        }
+    } else {
+        ""
+    }
+    let job = StdioReqJob {
+        shared: shared.share(),
+        msg,
+        cancel: req_cancel,
+        id_key,
+    }
+    match req_ch.send(move job) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => drop_stdio_req_job(move item),
+    }
+}

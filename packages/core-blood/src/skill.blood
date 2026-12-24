@@ -1,0 +1,531 @@
+namespace acidcat.core
+
+pub struct Skill {
+    pub name: str,
+    pub files: Map<str, Vec<u8>>,
+    pub frontmatter: Option<std.json.Value>,
+}
+
+pub fn Skill.new(name: str) -> Skill {
+    Skill {
+        name: name.clone(),
+        files: Map.new(),
+        frontmatter: .None,
+    }
+}
+
+pub fn Skill.define(name: str, frontmatter: std.json.Value) -> Skill {
+    Skill {
+        name: name.clone(),
+        files: Map.new(),
+        frontmatter: .Some(frontmatter.clone()),
+    }
+}
+
+pub fn Skill.with_file(s: Skill, path: str, data: Vec<u8>) -> Skill {
+    let next_files = s.files.clone()
+    next_files.insert(path.clone(), data.clone())
+    Skill {
+        name: s.name.clone(),
+        files: next_files,
+        frontmatter: s.frontmatter.clone(),
+    }
+}
+
+pub fn Skill.with_frontmatter(s: Skill, frontmatter: std.json.Value) -> Skill {
+    Skill {
+        name: s.name.clone(),
+        files: s.files.clone(),
+        frontmatter: .Some(frontmatter.clone()),
+    }
+}
+
+priv struct SkillDirWork {
+    dir: str,
+    prefix: str,
+}
+
+pub fn Skill.from_dir(name: str, directory: str) -> Result<Skill, str> needs { std.sys.Fs } {
+    let skill = Skill.new(name)
+    let pending: Vec<SkillDirWork> = [SkillDirWork { dir: directory.clone(), prefix: "" }]
+    while pending.len() > 0u64 {
+        let cur_opt: Option<SkillDirWork> = try { .Some(pending.pop()?) } catch { std.NotFound { .. } => .None }
+        let .Some(cur) = cur_opt else { break }
+        let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+            .Ok(std.sys.Fs.list(cur.dir)?)
+        } catch {
+            err => .Err(std.text.show(err)),
+        }
+        let entries = match entries_res {
+            .Ok(e) => e,
+            .Err(msg) => return .Err(msg),
+        }
+        for entry in entries {
+            let entry_name = entry.name.clone()
+            let rel = "${cur.prefix}${entry_name}"
+            let full = std.path.join(cur.dir, entry_name)
+            match entry.kind {
+                .Symlink | .Other => {},
+                .Dir => {
+                    pending.push(SkillDirWork { dir: full, prefix: "${rel}/" })
+                },
+                .File => {
+                    let data_res: Result<Vec<u8>, str> = try {
+                        .Ok(std.sys.Fs.read(full)?)
+                    } catch {
+                        err => .Err(std.text.show(err)),
+                    }
+                    let data = match data_res {
+                        .Ok(b) => b,
+                        .Err(msg) => return .Err(msg),
+                    }
+                    skill = skill.with_file(rel, data)
+                },
+            }
+        }
+    }
+    .Ok(skill)
+}
+
+pub struct SkillFile {
+    pub path: str,
+    pub uri: str,
+    pub size: u64,
+    pub digest: str,
+    pub mime_type: str,
+    pub is_text: bool,
+    pub text: str,
+    pub blob: Vec<u8>,
+}
+
+pub fn SkillFile.content_member(f: SkillFile) -> (str, str) {
+    if f.is_text {
+        return ("text", f.text.clone())
+    }
+    ("blob", std.enc.base64_str(f.blob.view_of(), std.enc.Base64.Standard))
+}
+
+pub struct ServedSkill {
+    pub name: str,
+    pub uri: str,
+    pub frontmatter: std.json.Value,
+    pub files: Vec<SkillFile>,
+}
+
+pub fn ServedSkill.description(s: ServedSkill) -> str {
+    json_get_str(s.frontmatter, "description") ?? ""
+}
+
+pub fn is_skill_name(name: str) -> bool {
+    if name.len() == 0u64 || name.len() > MCP_SKILL_NAME_MAX_LENGTH {
+        return false
+    }
+    let prev_hyphen = true
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b == 45u8 {
+            if prev_hyphen || i + 1u64 == name.len() {
+                return false
+            }
+            prev_hyphen = true
+        } else if (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) {
+            prev_hyphen = false
+        } else {
+            return false
+        }
+    }
+    !prev_hyphen
+}
+
+pub fn skill_uri(name: str, path: str) -> str {
+    "${MCP_SKILL_SCHEME}://${name}/${path}"
+}
+
+priv fn skill_path_problem(path: str) -> Option<str> {
+    for seg in path.split("/") {
+        if seg.len() == 0u64 || seg == "." || seg == ".." || seg.contains("\\") {
+            let raw_path = json_encode_compact(json_str(path))
+            let raw_seg = json_encode_compact(json_str(seg))
+            return .Some(fill_template(SKILL_MSG_BAD_PATH, [("path", raw_path), ("segment", raw_seg)]))
+        }
+    }
+    .None
+}
+
+priv fn skill_media_type(path: str, is_utf8: bool) -> str {
+    if path.ends_with(".md") {
+        return MCP_SKILL_MARKDOWN_MEDIA_TYPE
+    }
+    if is_utf8 {
+        return MCP_SKILL_TEXT_MEDIA_TYPE
+    }
+    MCP_SKILL_BINARY_MEDIA_TYPE
+}
+
+priv fn extract_frontmatter_text(text: str) -> Option<str> {
+    let rest = if text.starts_with("---\n") {
+        text[4..text.len()].clone()
+    } else if text.starts_with("---\r\n") {
+        text[5..text.len()].clone()
+    } else {
+        return .None
+    }
+    let offset: u64 = 0u64
+    while offset < rest.len() {
+        let nl_opt: Option<u64> = try { .Some(rest.find_from("\n", offset)?) } catch { std.NotFound { .. } => .None }
+        let (line, next) = match nl_opt {
+            .Some(nl) => (rest[offset..nl].clone(), nl + 1u64),
+            .None => (rest[offset..rest.len()].clone(), rest.len()),
+        }
+        let bare = if line.ends_with("\r") {
+            line[0..(line.len() - 1u64)].clone()
+        } else {
+            line
+        }
+        if bare == "---" {
+            return .Some(rest[0..offset].clone())
+        }
+        offset = next
+    }
+    .None
+}
+
+priv fn yaml_tag_str(doc: yaml.Doc, id: yaml.NodeId) -> str {
+    let tag_opt: Option<str> = match doc.tag(id) {
+        .Some(tb) => try { .Some(std.text.from_utf8_slice(tb)?) } catch { std.Malformed { .. } => .None },
+        .None => .None,
+    }
+    tag_opt ?? ""
+}
+
+priv fn is_yaml_non_finite_literal(s: str) -> bool {
+    s == ".inf" || s == ".Inf" || s == ".INF"
+        || s == "+.inf" || s == "+.Inf" || s == "+.INF"
+        || s == "-.inf" || s == "-.Inf" || s == "-.INF"
+        || s == ".nan" || s == ".NaN" || s == ".NAN"
+}
+
+priv fn yaml_scalar_to_json(doc: yaml.Doc, id: yaml.NodeId) -> Option<std.json.Value> {
+    let .Some(text) = doc.as_str(id) else { return .None }
+    let style = doc.scalar_style(id)
+    let tag = yaml_tag_str(doc, id)
+
+    if style != yaml.ScalarStyle.Plain
+        && tag != "tag:yaml.org,2002:null"
+        && tag != "tag:yaml.org,2002:bool"
+        && tag != "tag:yaml.org,2002:int"
+        && tag != "tag:yaml.org,2002:float"
+    {
+        return .Some(json_str(text))
+    }
+
+    if tag == "tag:yaml.org,2002:str" {
+        return .Some(json_str(text))
+    }
+    if tag == "tag:yaml.org,2002:null" {
+        return .Some(json_null())
+    }
+    if tag == "tag:yaml.org,2002:bool" {
+        return match doc.as_bool(id) {
+            .Some(b) => .Some(json_bool(b)),
+            .None => .Some(json_str(text)),
+        }
+    }
+    if tag == "tag:yaml.org,2002:int" {
+        return match doc.as_i64(id) {
+            .Some(n) => .Some(json_int(n)),
+            .None => .None,
+        }
+    }
+    if tag == "tag:yaml.org,2002:float" {
+        if is_yaml_non_finite_literal(text) {
+            return .None
+        }
+        return match doc.as_f64(id) {
+            .Some(f) => if std.f64.is_finite(f) { .Some(json_float(f)) } else { .None },
+            .None => .None,
+        }
+    }
+    if tag.len() > 0u64 {
+        return .Some(json_str(text))
+    }
+
+    if is_yaml_non_finite_literal(text) {
+        return .None
+    }
+    if doc.is_null(id) {
+        return .Some(json_null())
+    }
+    if doc.as_bool(id) is .Some(b) {
+        return .Some(json_bool(b))
+    }
+    if doc.as_i64(id) is .Some(n) {
+        return .Some(json_int(n))
+    }
+    if doc.as_f64(id) is .Some(f) {
+        if !std.f64.is_finite(f) {
+            return .None
+        }
+        return .Some(json_float(f))
+    }
+    .Some(json_str(text))
+}
+
+priv fn yaml_node_to_json(doc: yaml.Doc, id: yaml.NodeId, depth: u64) -> Option<std.json.Value> {
+    if depth > 64u64 { return .None }
+    match doc.kind(id) {
+        .Doc => match doc.first_child(id) {
+            .Some(child) => yaml_node_to_json(doc, child, depth + 1u64),
+            .None => .None,
+        },
+        .Alias => .None,
+        .Scalar => yaml_scalar_to_json(doc, id),
+        .Seq => {
+            let items: Vec<std.json.Value> = []
+            let cur = doc.first_child(id)
+            while cur is .Some(cid) {
+                let .Some(val) = yaml_node_to_json(doc, cid, depth + 1u64) else { return .None }
+                items.push(move val)
+                cur = doc.next_sibling(cid)
+            }
+            .Some(json_array(move items))
+        },
+        .Map => {
+            let m: Map<str, std.json.Value> = Map.new()
+            let cur = doc.first_child(id)
+            while cur is .Some(kid) {
+                let .Some(vid) = doc.next_sibling(kid) else { return .None }
+                let .Some(kval) = yaml_node_to_json(doc, kid, depth + 1u64) else { return .None }
+                let key_str = match kval {
+                    .Str { value } => value,
+                    .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => return .None,
+                }
+                let .Some(vval) = yaml_node_to_json(doc, vid, depth + 1u64) else { return .None }
+                m.insert(key_str, move vval)
+                cur = doc.next_sibling(vid)
+            }
+            .Some(json_map_to_obj(m))
+        },
+    }
+}
+
+priv fn validate_frontmatter(mapping: std.json.Value) -> Result<std.json.Value, str> {
+    if !mapping.is_object() {
+        return .Err(SKILL_MSG_NOT_JSON_MAPPING)
+    }
+    if json_get_str(mapping, "name") is .None {
+        return .Err(SKILL_MSG_NO_NAME_OR_DESCRIPTION)
+    }
+    if json_get_str(mapping, "description") is .None {
+        return .Err(SKILL_MSG_NO_NAME_OR_DESCRIPTION)
+    }
+    .Ok(mapping.clone())
+}
+
+priv fn parse_frontmatter(text_opt: Option<str>) -> Result<std.json.Value, str> {
+    let .Some(text) = text_opt else {
+        return .Err(SKILL_MSG_NO_FRONTMATTER)
+    }
+    let .Some(yaml_text) = extract_frontmatter_text(text) else {
+        return .Err(SKILL_MSG_NO_FRONTMATTER)
+    }
+    let doc_res: Result<yaml.Doc, str> = try {
+        .Ok(yaml.parse(yaml_text)?)
+    } catch {
+        err => .Err(std.text.show(err)),
+    }
+    let doc = match doc_res {
+        .Ok(d) => d,
+        .Err(err_msg) => return .Err(fill_template(SKILL_MSG_BAD_YAML, [("error", err_msg)])),
+    }
+    let .Some(root) = doc.root_id() else {
+        return .Err(SKILL_MSG_NOT_JSON_MAPPING)
+    }
+    let .Some(val) = yaml_node_to_json(doc, root, 0u64) else {
+        return .Err(SKILL_MSG_NOT_JSON_MAPPING)
+    }
+    validate_frontmatter(val)
+}
+
+pub fn build_served_skill(name: str, given: Option<Skill>) -> Result<ServedSkill, str> {
+    let .Some(skill) = given else {
+        return .Err(SKILL_MSG_NO_FILES)
+    }
+    if skill.files.len() == 0u64 {
+        return .Err(SKILL_MSG_NO_FILES)
+    }
+    if skill.files.len() > MCP_SKILL_MAX_FILES {
+        return .Err(fill_template(SKILL_MSG_TOO_MANY_FILES, [
+            ("count", u64_to_str(skill.files.len())),
+            ("most", u64_to_str(MCP_SKILL_MAX_FILES)),
+        ]))
+    }
+    let paths = sorted_map_keys<Vec<u8>>(skill.files)
+    for p in paths {
+        if skill_path_problem(p) is .Some(prob) {
+            return .Err(prob)
+        }
+    }
+    let total_size: u64 = 0u64
+    for p in paths {
+        if skill.files.get_view(p) is .Some(data) {
+            total_size = total_size + data.len()
+        }
+    }
+    if total_size > MCP_SKILL_MAX_BYTES {
+        return .Err(fill_template(SKILL_MSG_TOO_MANY_BYTES, [
+            ("size", u64_to_str(total_size)),
+            ("most", u64_to_str(MCP_SKILL_MAX_BYTES)),
+        ]))
+    }
+    let .Some(skill_md_view) = skill.files.get_view(MCP_SKILL_FILE) else {
+        return .Err(SKILL_MSG_NO_SKILL_FILE)
+    }
+    let skill_md = skill_md_view.to_owned()
+    let fm = match skill.frontmatter {
+        .Some(pre) => match validate_frontmatter(pre) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        },
+        .None => {
+            let text_opt: Option<str> = try {
+                .Some(std.text.from_utf8_slice(skill_md.view_of())?)
+            } catch {
+                std.Malformed { .. } => .None,
+            }
+            match parse_frontmatter(text_opt) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+        },
+    }
+    let fm_name = json_get_str(fm, "name") ?? ""
+    if fm_name != name {
+        let raw_name = match json_get(fm, "name") {
+            .Some(v) => json_encode_compact(v),
+            .None => "null",
+        }
+        return .Err(fill_template(SKILL_MSG_OTHER_NAME, [("name", raw_name)]))
+    }
+
+    let files: Vec<SkillFile> = Vec.with_capacity(paths.len())
+    for p in paths {
+        let .Some(data_view) = skill.files.get_view(p) else { continue }
+        let data = data_view.to_owned()
+        let sum: [u8; 32] = std.crypto.sha256(data.view_of())
+        let digest = "sha256:${hex_encode(sum)}"
+        let text_opt: Option<str> = try {
+            .Some(std.text.from_utf8_slice(data.view_of())?)
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+        let empty_blob: Vec<u8> = []
+        let (is_text, text, blob): (bool, str, Vec<u8>) = match text_opt {
+            .Some(t) => (true, t, empty_blob),
+            .None => (false, "", data.clone()),
+        }
+        files.push(SkillFile {
+            path: p.clone(),
+            uri: skill_uri(name, p),
+            size: data.len(),
+            digest,
+            mime_type: skill_media_type(p, is_text),
+            is_text,
+            text,
+            blob,
+        })
+    }
+
+    .Ok(ServedSkill {
+        name: name.clone(),
+        uri: skill_uri(name, MCP_SKILL_FILE),
+        frontmatter: fm,
+        files,
+    })
+}
+
+pub fn target_skill_names(catalog: std.json.Value, target: str) -> Result<Vec<str>, str> {
+    let .Some(targets_val) = json_get(catalog, "targets") else { return .Ok([]) }
+    let .Some(t_val) = json_get(targets_val, target) else { return .Ok([]) }
+    let .Some(opts_val) = json_get(t_val, "options") else { return .Ok([]) }
+    let .Some(raw_mcp) = json_get(opts_val, "mcp") else { return .Ok([]) }
+    let place = "target ${target}"
+    let max_str = u64_to_str(MCP_SKILL_NAME_MAX_LENGTH)
+    if !raw_mcp.is_object() {
+        return .Err(fill_template(SKILL_MSG_OPTIONS_NOT_OBJECT, [("where", place)]))
+    }
+    let surfaces = match json_get(t_val, "surfaces") {
+        .Some(v) => json_as_string_vec(v) ?? [],
+        .None => [],
+    }
+    if !surfaces.contains("mcp") {
+        return .Err(fill_template(SKILL_MSG_NO_MCP_SURFACE, [("where", place)]))
+    }
+    let .Some(raw_skills) = json_get(raw_mcp, "skills") else { return .Ok([]) }
+    let items: Vec<std.json.Value> = match raw_skills {
+        .List { items: list } => {
+            let v: Vec<std.json.Value> = Vec.with_capacity(list.len())
+            for i in 0..list.len() { v.push(list.get(i).clone()) }
+            v
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => {
+            return .Err(fill_template(SKILL_MSG_SKILLS_NOT_LIST, [("where", place)]))
+        },
+    }
+    let names: Vec<str> = []
+    for item in items {
+        match item {
+            .Str { value } => {
+                if !is_skill_name(value) {
+                    return .Err(fill_template(SKILL_MSG_BAD_NAME, [
+                        ("where", place),
+                        ("name", json_encode_compact(item)),
+                        ("maxLength", max_str),
+                    ]))
+                }
+                if names.contains(value) {
+                    return .Err(fill_template(SKILL_MSG_SKILL_TWICE, [
+                        ("where", place),
+                        ("name", value.clone()),
+                    ]))
+                }
+                names.push(value.clone())
+            },
+            .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => {
+                return .Err(fill_template(SKILL_MSG_BAD_NAME, [
+                    ("where", place),
+                    ("name", json_encode_compact(item)),
+                    ("maxLength", max_str),
+                ]))
+            },
+        }
+    }
+    .Ok(names)
+}
+
+pub fn resolve_target_skills(
+    app: App,
+    target: str,
+    provided: Vec<Skill>,
+) -> Result<Vec<ServedSkill>, str> {
+    let names = match target_skill_names(app.catalog(), target) {
+        .Ok(n) => n,
+        .Err(e) => return .Err(e),
+    }
+    let by_name: Map<str, Skill> = Map.new()
+    for sk in provided {
+        by_name.insert(sk.name.clone(), sk.clone())
+    }
+    let out: Vec<ServedSkill> = Vec.with_capacity(names.len())
+    for name in names {
+        let given: Option<Skill> = match by_name.get_view(name) {
+            .Some(v) => .Some(v.to_owned()),
+            .None => .None,
+        }
+        match build_served_skill(name, given) {
+            .Ok(served) => out.push(served),
+            .Err(prob) => return .Err("skill ${name}: ${prob}"),
+        }
+    }
+    .Ok(out)
+}

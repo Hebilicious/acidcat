@@ -1,0 +1,451 @@
+namespace acidcat.core
+
+@derive(std.Eq, std.Copy)
+pub enum AttachmentErrorKind {
+    TooLarge,
+    Sha256Mismatch,
+    Store,
+}
+
+@derive(std.Eq)
+pub struct AttachmentError {
+    pub kind: AttachmentErrorKind,
+    pub message: str,
+}
+
+pub fn AttachmentError.new(kind: AttachmentErrorKind, message: str) -> AttachmentError {
+    AttachmentError { kind, message: message.clone() }
+}
+
+@derive(std.Eq)
+pub struct AttachmentMeta {
+    pub handle: str,
+    pub name: str,
+    pub media_type: str,
+    pub size: u64,
+    pub etag: str,
+    pub sha256: str,
+}
+
+pub struct Attachment {
+    pub meta: AttachmentMeta,
+    pub data: Vec<u8>,
+}
+
+pub struct AttachmentPutInput {
+    pub name: str = "",
+    pub media_type: str = "",
+    pub data: Vec<u8> = [],
+    pub max_bytes: Option<u64> = .None,
+    pub expected_sha256: Option<str> = .None,
+}
+
+pub struct StorePutOptions {
+    pub owner: str,
+    pub retained: bool = false,
+}
+
+@derive(Copy)
+pub struct DeleteOptions {
+    pub force: bool = false,
+}
+
+priv struct MemoryAttachmentRecord {
+    owner: str,
+    retained: bool,
+    meta: AttachmentMeta,
+    data: Vec<u8>,
+}
+
+priv struct MemoryAttachmentStoreInner {
+    records: Map<str, MemoryAttachmentRecord>,
+}
+
+pub linear struct AttachmentStore {
+    priv state: std.sync.Shared<std.sync.Mutex<MemoryAttachmentStoreInner>>,
+}
+
+pub fn AttachmentStore.new_memory() -> AttachmentStore {
+    let inner = MemoryAttachmentStoreInner { records: Map.new() }
+    AttachmentStore {
+        state: std.sync.Shared.new_mutex<MemoryAttachmentStoreInner>(move inner),
+    }
+}
+
+pub fn AttachmentStore.share(s: AttachmentStore) -> AttachmentStore {
+    AttachmentStore { state: s.state.share() }
+}
+
+pub fn AttachmentStore.put(
+    s: AttachmentStore,
+    opts: StorePutOptions,
+    input: AttachmentPutInput,
+) -> Result<AttachmentMeta, AttachmentError> needs { std.sys.Random } {
+    let size: u64 = input.data.len()
+    if input.max_bytes is .Some(max_b) {
+        if size > max_b {
+            let max_s = u64_to_str(max_b)
+            return .Err(AttachmentError.new(
+                AttachmentErrorKind.TooLarge,
+                "Attachment exceeds maximum size of ${max_s} bytes.",
+            ))
+        }
+    }
+    let expected_lower: Option<str> = match input.expected_sha256 {
+        .Some(raw) => {
+            let trimmed = raw.trim()
+            if trimmed.len() == 0u64 {
+                .None
+            } else if !is_sha256_hex(trimmed) {
+                return .Err(AttachmentError.new(
+                    AttachmentErrorKind.Sha256Mismatch,
+                    "Expected SHA-256 must be 64 hexadecimal digits.",
+                ))
+            } else {
+                .Some(ascii_lower(trimmed))
+            }
+        },
+        .None => .None,
+    }
+
+    let hash_bytes: [u8; 32] = std.crypto.sha256(input.data.view_of())
+    let digest = hex_encode(hash_bytes)
+    if expected_lower is .Some(exp) {
+        if digest != exp {
+            return .Err(AttachmentError.new(
+                AttachmentErrorKind.Sha256Mismatch,
+                "Attachment SHA-256 digest does not match X-Attachment-SHA256.",
+            ))
+        }
+    }
+
+    let handle = new_uuid_v4()
+    let safe_name = sanitize_attachment_name(input.name)
+    let media = normalize_attachment_media_type(input.media_type)
+    let etag = "\"${digest}\""
+    let meta = AttachmentMeta {
+        handle: handle.clone(),
+        name: safe_name,
+        media_type: media,
+        size,
+        etag,
+        sha256: digest,
+    }
+    let rec = MemoryAttachmentRecord {
+        owner: opts.owner.clone(),
+        retained: opts.retained,
+        meta: meta.clone(),
+        data: input.data.clone(),
+    }
+    std.sync.Shared.with_mutex<MemoryAttachmentStoreInner, ()>(s.state) { mut inner =>
+        inner.records.insert(handle.clone(), rec.clone())
+    }
+    .Ok(meta)
+}
+
+pub fn AttachmentStore.get(s: AttachmentStore, handle: str, owner: str) -> Option<Attachment> {
+    if !is_attachment_handle(handle) {
+        return .None
+    }
+    std.sync.Shared.with_mutex<MemoryAttachmentStoreInner, Option<Attachment>>(s.state) { mut inner =>
+        match inner.records.get_view(handle) {
+            .Some(rec) => if rec.owner == owner {
+                .Some(Attachment {
+                    meta: rec.meta.clone(),
+                    data: rec.data.clone(),
+                })
+            } else {
+                .None
+            },
+            .None => .None,
+        }
+    }
+}
+
+pub fn AttachmentStore.head(s: AttachmentStore, handle: str, owner: str) -> Option<AttachmentMeta> {
+    if !is_attachment_handle(handle) {
+        return .None
+    }
+    std.sync.Shared.with_mutex<MemoryAttachmentStoreInner, Option<AttachmentMeta>>(s.state) { mut inner =>
+        match inner.records.get_view(handle) {
+            .Some(rec) => if rec.owner == owner {
+                .Some(rec.meta.clone())
+            } else {
+                .None
+            },
+            .None => .None,
+        }
+    }
+}
+
+pub fn AttachmentStore.keep(s: AttachmentStore, handle: str, owner: str) -> bool {
+    if !is_attachment_handle(handle) {
+        return false
+    }
+    std.sync.Shared.with_mutex<MemoryAttachmentStoreInner, bool>(s.state) { mut inner =>
+        let found: Option<MemoryAttachmentRecord> = match inner.records.get_view(handle) {
+            .Some(rec) => if rec.owner == owner {
+                .Some(MemoryAttachmentRecord {
+                    owner: rec.owner.clone(),
+                    retained: true,
+                    meta: rec.meta.clone(),
+                    data: rec.data.clone(),
+                })
+            } else {
+                .None
+            },
+            .None => .None,
+        }
+        match move found {
+            .Some(updated) => {
+                inner.records.insert(handle.clone(), move updated)
+                true
+            },
+            .None => false,
+        }
+    }
+}
+
+pub fn AttachmentStore.delete(s: AttachmentStore, handle: str, owner: str, opts: DeleteOptions) {
+    if !is_attachment_handle(handle) {
+        return
+    }
+    std.sync.Shared.with_mutex<MemoryAttachmentStoreInner, ()>(s.state) { mut inner =>
+        let should_delete = match inner.records.get_view(handle) {
+            .Some(rec) => rec.owner == owner && (opts.force || !rec.retained),
+            .None => false,
+        }
+        if should_delete {
+            let _ = inner.records.remove(handle)
+        }
+    }
+}
+
+pub fn AttachmentStore.release(move s: AttachmentStore) {
+    let AttachmentStore { state } = move s
+    std.sync.Shared.release_mutex<MemoryAttachmentStoreInner>(move state)
+}
+
+priv struct AttachmentRegistryState {
+    owner: str,
+    release_on_close: bool,
+    unretained: Set<str>,
+}
+
+pub linear struct SessionAttachments {
+    priv store: AttachmentStore,
+    priv reg: std.sync.Shared<std.sync.Mutex<AttachmentRegistryState>>,
+}
+
+pub fn SessionAttachments.new(
+    move store: AttachmentStore,
+    owner: str,
+    release_on_close: bool,
+) -> SessionAttachments {
+    let state = AttachmentRegistryState {
+        owner: owner.clone(),
+        release_on_close,
+        unretained: Set.new(),
+    }
+    SessionAttachments {
+        store,
+        reg: std.sync.Shared.new_mutex<AttachmentRegistryState>(move state),
+    }
+}
+
+pub fn SessionAttachments.share(a: SessionAttachments) -> SessionAttachments {
+    SessionAttachments {
+        store: a.store.share(),
+        reg: a.reg.share(),
+    }
+}
+
+pub fn SessionAttachments.owner(a: SessionAttachments) -> str {
+    std.sync.Shared.with_mutex<AttachmentRegistryState, str>(a.reg) { mut st =>
+        st.owner.clone()
+    }
+}
+
+pub fn SessionAttachments.put(
+    a: SessionAttachments,
+    input: AttachmentPutInput,
+) -> Result<AttachmentMeta, AttachmentError> needs { std.sys.Random } {
+    let owner = a.owner()
+    let meta = match a.store.put(StorePutOptions { owner, retained: false }, input) {
+        .Ok(m) => m,
+        .Err(e) => return .Err(e),
+    }
+    std.sync.Shared.with_mutex<AttachmentRegistryState, ()>(a.reg) { mut st =>
+        if st.release_on_close {
+            let _ = st.unretained.insert(meta.handle.clone())
+        }
+    }
+    .Ok(meta)
+}
+
+pub fn SessionAttachments.put_retained(
+    a: SessionAttachments,
+    input: AttachmentPutInput,
+) -> Result<AttachmentMeta, AttachmentError> needs { std.sys.Random } {
+    let owner = a.owner()
+    a.store.put(StorePutOptions { owner, retained: true }, input)
+}
+
+pub fn SessionAttachments.get(a: SessionAttachments, handle: str) -> Option<Attachment> {
+    let owner = a.owner()
+    a.store.get(handle, owner)
+}
+
+pub fn SessionAttachments.head(a: SessionAttachments, handle: str) -> Option<AttachmentMeta> {
+    let owner = a.owner()
+    a.store.head(handle, owner)
+}
+
+pub fn SessionAttachments.keep(a: SessionAttachments, handle: str) -> bool {
+    let owner = a.owner()
+    let kept = a.store.keep(handle, owner)
+    if kept {
+        std.sync.Shared.with_mutex<AttachmentRegistryState, ()>(a.reg) { mut st =>
+            let _ = st.unretained.remove(handle)
+        }
+    }
+    kept
+}
+
+pub fn SessionAttachments.release_handle(a: SessionAttachments, handle: str, opts: DeleteOptions) {
+    let owner = a.owner()
+    a.store.delete(handle, owner, opts)
+    std.sync.Shared.with_mutex<AttachmentRegistryState, ()>(a.reg) { mut st =>
+        let _ = st.unretained.remove(handle)
+    }
+}
+
+pub fn SessionAttachments.close_session(a: SessionAttachments) {
+    let (owner, handles) = std.sync.Shared.with_mutex<AttachmentRegistryState, (str, Vec<str>)>(a.reg) { mut st =>
+        if !st.release_on_close {
+            (st.owner.clone(), [])
+        } else {
+            let out: Vec<str> = Vec.with_capacity(st.unretained.len())
+            for h in st.unretained.items_view() {
+                out.push(h.clone())
+            }
+            st.unretained = Set.new()
+            (st.owner.clone(), out)
+        }
+    }
+    for h in handles {
+        a.store.delete(h, owner, DeleteOptions { force: false })
+    }
+}
+
+pub fn SessionAttachments.release(move a: SessionAttachments) {
+    let SessionAttachments { store, reg } = move a
+    store.release()
+    std.sync.Shared.release_mutex<AttachmentRegistryState>(move reg)
+}
+
+pub fn is_attachment_handle(handle: str) -> bool {
+    let count: u64 = 0u64
+    for _ in handle.chars() {
+        count = count + 1u64
+    }
+    count >= ATTACHMENT_HANDLE_MIN_LENGTH && count <= ATTACHMENT_HANDLE_MAX_LENGTH
+}
+
+pub fn is_attachment_schema(schema: std.json.Value) -> bool {
+    let is_str = match json_get_str(schema, "type") {
+        .Some(t) => t == "string",
+        .None => false,
+    }
+    let is_fmt = match json_get_str(schema, "format") {
+        .Some(f) => f == ATTACHMENT_FORMAT,
+        .None => false,
+    }
+    is_str && is_fmt
+}
+
+pub fn is_sha256_hex(value: str) -> bool {
+    if value.len() != 64u64 { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8)
+            || (b >= 97u8 && b <= 102u8)
+            || (b >= 65u8 && b <= 70u8)
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn sanitize_attachment_name(raw: str) -> str {
+    if raw.len() == 0u64 {
+        return ATTACHMENT_DEFAULT_NAME
+    }
+    let out = ""
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let dec = std.text.decode_char(raw, i)
+        let ch = dec.c
+        let next_i = i + dec.len
+        let bad = ch <= 0x1fu32 || ch == 0x7fu32 || ch == 47u32 || ch == 92u32 || ch == 34u32 || ch == 39u32
+        if bad {
+            out.push("_")
+        } else {
+            out.push(raw[i..next_i])
+        }
+        i = next_i
+    }
+    let trimmed = out.trim()
+    if trimmed.len() == 0u64 || trimmed == "." || trimmed == ".." {
+        return ATTACHMENT_DEFAULT_NAME
+    }
+    trimmed
+}
+
+pub fn normalize_attachment_media_type(raw: str) -> str {
+    if raw.len() == 0u64 {
+        return ATTACHMENT_DEFAULT_MEDIA_TYPE
+    }
+    let sep_pos: Option<u64> = try { .Some(raw.find(";")?) } catch { std.NotFound { .. } => .None }
+    let base = match sep_pos {
+        .Some(pos) => raw[0..pos].clone(),
+        .None => raw.clone(),
+    }
+    let clean = ascii_lower(base.trim())
+    if clean.len() == 0u64 {
+        return ATTACHMENT_DEFAULT_MEDIA_TYPE
+    }
+    clean
+}
+
+pub fn is_text_attachment_media_type(media_type: str) -> bool {
+    let base = normalize_attachment_media_type(media_type)
+    base.starts_with("text/") || base == "application/json" || base.ends_with("+json")
+}
+
+pub fn media_type_for_extension(name: str) -> str {
+    let last_dot: Option<u64> = .None
+    for i in 0..name.len() {
+        if name.byte(i) == 46u8 {
+            last_dot = .Some(i)
+        }
+    }
+    let .Some(idx) = last_dot else { return ATTACHMENT_DEFAULT_MEDIA_TYPE }
+    if idx + 1u64 >= name.len() { return ATTACHMENT_DEFAULT_MEDIA_TYPE }
+    let ext = ascii_lower(name[(idx + 1u64)..name.len()].clone())
+    if ext == "txt" || ext == "log" { return "text/plain" }
+    if ext == "md" { return "text/markdown" }
+    if ext == "json" { return "application/json" }
+    if ext == "csv" { return "text/csv" }
+    if ext == "xml" { return "application/xml" }
+    if ext == "html" || ext == "htm" { return "text/html" }
+    if ext == "png" { return "image/png" }
+    if ext == "jpg" || ext == "jpeg" { return "image/jpeg" }
+    if ext == "webp" { return "image/webp" }
+    if ext == "gif" { return "image/gif" }
+    if ext == "svg" { return "image/svg+xml" }
+    if ext == "pdf" { return "application/pdf" }
+    if ext == "fits" || ext == "fit" || ext == "fts" { return "application/fits" }
+    if ext == "gz" { return "application/gzip" }
+    if ext == "zip" { return "application/zip" }
+    ATTACHMENT_DEFAULT_MEDIA_TYPE
+}

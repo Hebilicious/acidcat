@@ -1,0 +1,778 @@
+namespace acidcat.core
+
+@derive(std.Eq, std.Copy)
+pub enum FlagCase {
+    Exact,
+    Kebab,
+    Any,
+}
+
+pub fn parse_flag_case(raw: Option<std.json.Value>) -> Option<FlagCase> {
+    let .Some(val) = raw else { return .Some(FlagCase.Exact) }
+    if val is .Null { return .Some(FlagCase.Exact) }
+    match val.as_str_view() {
+        .Some("exact") => .Some(FlagCase.Exact),
+        .Some("kebab") => .Some(FlagCase.Kebab),
+        .Some("any") => .Some(FlagCase.Any),
+        .Some(_) | .None => .None,
+    }
+}
+
+pub fn flag_case_of(catalog: std.json.Value, target: str) -> FlagCase {
+    let cli_opts = target_cli_options(catalog, target)
+    match parse_flag_case(json_get(cli_opts, "flagCase")) {
+        .Some(fc) => fc,
+        .None => FlagCase.Exact,
+    }
+}
+
+pub fn target_cli_options(catalog: std.json.Value, target: str) -> std.json.Value {
+    let .Some(targets) = json_get(catalog, "targets") else { return json_object([]) }
+    let .Some(declared) = json_get(targets, target) else { return json_object([]) }
+    let .Some(opts) = json_get(declared, "options") else { return json_object([]) }
+    match json_get(opts, "cli") {
+        .Some(c) => if c.is_object() { c } else { json_object([]) },
+        .None => json_object([]),
+    }
+}
+
+pub fn target_has_cli_surface(declared: std.json.Value) -> bool {
+    match json_get(declared, "surfaces") {
+        .Some(s) => match json_as_string_vec(s) {
+            .Some(list) => list.contains("cli"),
+            .None => false,
+        },
+        .None => false,
+    }
+}
+
+pub fn kebab_to_camel(kebab: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(kebab.len())
+    let upper_next = false
+    for i in 0..kebab.len() {
+        let b = kebab.byte(i)
+        if b == 45u8 {
+            upper_next = true
+            continue
+        }
+        if upper_next {
+            if b >= 97u8 && b <= 122u8 {
+                out.push_byte(b - 32u8)
+            } else {
+                out.push_byte(b)
+            }
+            upper_next = false
+        } else {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => kebab.clone(),
+    }
+}
+
+pub fn cli_flag_name(property: str, fc: FlagCase) -> str {
+    if fc == FlagCase.Exact {
+        return property.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(property.len() + 8u64)
+    for i in 0..property.len() {
+        let b = property.byte(i)
+        if b == 95u8 {
+            out.push_byte(45u8)
+            continue
+        }
+        let is_upper = b >= 65u8 && b <= 90u8
+        if is_upper && i > 0u64 {
+            let prev = property.byte(i - 1u64)
+            let prev_lower_or_digit = (prev >= 97u8 && prev <= 122u8) || (prev >= 48u8 && prev <= 57u8)
+            let prev_upper = prev >= 65u8 && prev <= 90u8
+            let next_lower = i + 1u64 < property.len()
+                && property.byte(i + 1u64) >= 97u8
+                && property.byte(i + 1u64) <= 122u8
+            if prev_lower_or_digit || (prev_upper && next_lower) {
+                out.push_byte(45u8)
+            }
+        }
+        if is_upper {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => property.clone(),
+    }
+}
+
+pub fn cli_flag_spellings(property: str, fc: FlagCase) -> Vec<str> {
+    if fc == FlagCase.Exact {
+        return [property.clone()]
+    }
+    let canonical = cli_flag_name(property, fc)
+    if fc == FlagCase.Kebab {
+        return [canonical]
+    }
+    let spellings: Vec<str> = [canonical.clone()]
+    let candidates: Vec<str> = [
+        kebab_to_camel(canonical),
+        canonical.replace("-", "_"),
+        property.clone(),
+    ]
+    for cand in candidates {
+        if !spellings.contains(cand) {
+            spellings.push(cand.clone())
+        }
+    }
+    spellings
+}
+
+pub struct CliFlagSet {
+    pub primary: str,
+}
+
+pub struct CliFlagConfig {
+    pub flag_case: FlagCase,
+    pub flag_sets: Map<str, CliFlagSet>,
+}
+
+pub fn CliFlagConfig.without_flag_sets(c: CliFlagConfig) -> CliFlagConfig {
+    CliFlagConfig { flag_case: c.flag_case, flag_sets: Map.new() }
+}
+
+pub struct CliFlagSetChild {
+    pub property: str,
+    pub flag_name: str,
+    pub required: bool,
+    pub declared: std.json.Value,
+    pub resolved: std.json.Value,
+}
+
+pub struct ResolvedCliFlagSet {
+    pub property: str,
+    pub label: str,
+    pub required: bool,
+    pub children: Vec<CliFlagSetChild>,
+}
+
+pub fn required_set_of(schema: std.json.Value) -> Set<str> {
+    let out: Set<str> = Set.new()
+    if json_get(schema, "required") is .Some(req) {
+        if json_as_string_vec(req) is .Some(list) {
+            for s in list {
+                let _ = out.insert(s.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn is_exact_flag_name(name: str) -> bool {
+    if name.len() == 0u64 || name.starts_with("-") {
+        return false
+    }
+    for c: u32 in name.chars() {
+        let ws = c == 32u32
+            || (c >= 9u32 && c <= 13u32)
+            || c == 0x85u32
+            || c == 0xa0u32
+            || c == 0xfeffu32
+            || (c >= 0x2000u32 && c <= 0x200au32)
+            || c == 0x2028u32
+            || c == 0x2029u32
+            || c == 0x202fu32
+            || c == 0x205fu32
+            || c == 0x3000u32
+        if ws { return false }
+    }
+    true
+}
+
+pub fn is_valid_cli_flag_segment(name: str, fc: FlagCase) -> bool {
+    if fc == FlagCase.Exact {
+        is_exact_flag_name(name)
+    } else {
+        is_word(name)
+    }
+}
+
+pub fn flag_set_child_flag(prefix: str, primary: str, child: str, fc: FlagCase) -> (str, bool) {
+    if primary.len() > 0u64 && child == primary {
+        return (prefix.clone(), true)
+    }
+    let slug = cli_flag_name(child, fc)
+    if !is_valid_cli_flag_segment(slug, fc) {
+        return (slug, false)
+    }
+    ("${prefix}-${slug}", true)
+}
+
+pub struct FlagOrderKey {
+    pub required: bool,
+    pub flag_name: str,
+    pub sort_key: str,
+}
+
+pub fn compare_flag_order(a: FlagOrderKey, b: FlagOrderKey) -> std.Ordering {
+    if a.required != b.required {
+        return if a.required { std.Ordering.Less } else { std.Ordering.Greater }
+    }
+    let c1 = std.text.cmp(a.flag_name, b.flag_name)
+    if c1 != std.Ordering.Equal {
+        return c1
+    }
+    std.text.cmp(a.sort_key, b.sort_key)
+}
+
+pub fn flag_set_prop_set(sets: Vec<ResolvedCliFlagSet>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for fs in sets {
+        let _ = out.insert(fs.property.clone())
+    }
+    out
+}
+
+pub fn flag_sets_of(catalog: std.json.Value, target: str, id: str) -> Map<str, CliFlagSet> {
+    let out: Map<str, CliFlagSet> = Map.new()
+    let .Some(caps) = json_get(catalog, "capabilities") else { return out }
+    if caps.get_view(id) is .None { return out }
+    let cli_opts = target_cli_options(catalog, target)
+    let .Some(raw_all) = json_get(cli_opts, "flagSets") else { return out }
+    if !raw_all.is_object() { return out }
+    let .Some(entry) = json_get(raw_all, id) else { return out }
+    if !entry.is_object() { return out }
+    let em = json_obj_to_map(entry)
+    for prop in sorted_map_keys<std.json.Value>(em) {
+        if em.get_view(prop) is .Some(def_view) {
+            if def_view.is_object() {
+                let primary = json_get_str(def_view.to_owned(), "primary") ?? ""
+                out.insert(prop.clone(), CliFlagSet { primary })
+            }
+        }
+    }
+    out
+}
+
+pub fn alias_flag_sets(catalog: std.json.Value, target: str, alias: AliasEntry) -> Map<str, CliFlagSet> {
+    if alias.kind != AliasKind.Capability {
+        return Map.new()
+    }
+    let sets = flag_sets_of(catalog, target, alias.id)
+    let .Some(fixed) = alias.fixed_input else { return sets }
+    let remaining: Map<str, CliFlagSet> = Map.new()
+    for prop in sorted_map_keys<CliFlagSet>(sets) {
+        if fixed.get_view(prop) is .None {
+            if sets.get_view(prop) is .Some(v) {
+                remaining.insert(prop.clone(), v.to_owned())
+            }
+        }
+    }
+    remaining
+}
+
+pub fn resolve_cli_flag_sets(input: std.json.Value, cfg: CliFlagConfig) -> Vec<ResolvedCliFlagSet> {
+    if cfg.flag_sets.len() == 0u64 {
+        return []
+    }
+    let .Some(props) = json_get(input, "properties") else { return [] }
+    if !props.is_object() { return [] }
+    let defs = defs_map(input)
+    let top_required = required_set_of(input)
+    let sorted_props: Vec<str> = []
+    for prop in cfg.flag_sets.keys_view() {
+        if props.get_view(prop) is .Some(_) {
+            sorted_props.push(prop.clone())
+        }
+    }
+    let fc = cfg.flag_case
+    sorted_props.sort_by { a, b =>
+        let c1 = std.text.cmp(cli_flag_name(a, fc), cli_flag_name(b, fc))
+        if c1 != std.Ordering.Equal { c1 } else { std.text.cmp(a, b) }
+    }
+    let resolved: Vec<ResolvedCliFlagSet> = Vec.with_capacity(sorted_props.len())
+    for prop in sorted_props {
+        let declared_prop = json_get(props, prop) ?? json_object([])
+        let resolved_prop = resolve_schema(declared_prop, defs)
+        if !(json_get_str(resolved_prop, "type") is .Some("object")) { continue }
+        let .Some(child_props) = json_get(resolved_prop, "properties") else { continue }
+        if !child_props.is_object() { continue }
+        let child_required = required_set_of(resolved_prop)
+        let prefix = cli_flag_name(prop, fc)
+        let primary = match cfg.flag_sets.get_view(prop) {
+            .Some(fs) => fs.primary.clone(),
+            .None => "",
+        }
+        if primary.len() > 0u64 && child_props.get_view(primary) is .None {
+            primary = ""
+        }
+        let child_keys = json_obj_sorted_keys(child_props)
+        let children: Vec<CliFlagSetChild> = Vec.with_capacity(child_keys.len())
+        for child in child_keys {
+            let child_declared = json_get(child_props, child) ?? json_object([])
+            let flag_name = if primary.len() > 0u64 && child == primary {
+                prefix.clone()
+            } else {
+                let slug = cli_flag_name(child, fc)
+                "${prefix}-${slug}"
+            }
+            children.push(CliFlagSetChild {
+                property: child.clone(),
+                flag_name,
+                required: child_required.contains(child),
+                declared: child_declared.clone(),
+                resolved: resolve_schema(child_declared, defs),
+            })
+        }
+        children.sort_by { a, b =>
+            compare_flag_order(
+                FlagOrderKey { required: a.required, flag_name: a.flag_name.clone(), sort_key: a.property.clone() },
+                FlagOrderKey { required: b.required, flag_name: b.flag_name.clone(), sort_key: b.property.clone() },
+            )
+        }
+        let title_decl = json_get_str(declared_prop, "title") ?? ""
+        let title_res = json_get_str(resolved_prop, "title") ?? ""
+        let label = if title_decl.len() > 0u64 {
+            title_decl
+        } else if title_res.len() > 0u64 {
+            title_res
+        } else {
+            prefix
+        }
+        resolved.push(ResolvedCliFlagSet {
+            property: prop.clone(),
+            label,
+            required: top_required.contains(prop),
+            children,
+        })
+    }
+    resolved
+}
+
+pub fn input_flag_names(input: std.json.Value, cfg: CliFlagConfig) -> Vec<str> {
+    let .Some(props) = json_get(input, "properties") else { return [] }
+    if !props.is_object() { return [] }
+    let resolved_sets = resolve_cli_flag_sets(input, cfg)
+    let fs_props = flag_set_prop_set(resolved_sets)
+    let names: Vec<str> = []
+    for prop in json_obj_sorted_keys(props) {
+        if !fs_props.contains(prop) {
+            for sp in cli_flag_spellings(prop, cfg.flag_case) {
+                names.push(sp.clone())
+            }
+        }
+    }
+    for fs in resolved_sets {
+        for child in fs.children {
+            for sp in cli_flag_spellings(child.flag_name, cfg.flag_case) {
+                names.push(sp.clone())
+            }
+        }
+    }
+    names
+}
+
+pub fn check_flag_sets(
+    flag_sets: Vec<ResolvedCliFlagSet>,
+    provided_by_fs: Map<str, Set<str>>,
+) -> Option<str> {
+    for fs in flag_sets {
+        let provided: Set<str> = match provided_by_fs.get_view(fs.property) {
+            .Some(s) => s.to_owned(),
+            .None => Set.new(),
+        }
+        if !fs.required && provided.len() == 0u64 {
+            continue
+        }
+        for child in fs.children {
+            if child.required && !provided.contains(child.property) {
+                if fs.required {
+                    return .Some("The flag --${child.flag_name} is required.")
+                }
+                return .Some("The flag --${child.flag_name} is required when setting ${fs.label}.")
+            }
+        }
+    }
+    .None
+}
+
+pub fn reconstruct_flag_sets(
+    flag_sets: Vec<ResolvedCliFlagSet>,
+    values_by_fs: Map<str, Map<str, std.json.Value>>,
+) -> Map<str, std.json.Value> {
+    let result: Map<str, std.json.Value> = Map.new()
+    for fs in flag_sets {
+        match values_by_fs.get_view(fs.property) {
+            .Some(child_vals) => if child_vals.len() > 0u64 {
+                result.insert(fs.property.clone(), json_map_to_obj(child_vals.to_owned()))
+            } else if fs.required {
+                result.insert(fs.property.clone(), json_object([]))
+            },
+            .None => if fs.required {
+                result.insert(fs.property.clone(), json_object([]))
+            },
+        }
+    }
+    result
+}
+
+pub fn is_cli_attachment_schema(declared: std.json.Value, defs: Map<str, std.json.Value>) -> bool {
+    let resolved = resolve_schema(declared, defs)
+    if string_enum_of(resolved) is .Some(_) {
+        return false
+    }
+    let is_str = json_get_str(resolved, "type") is .Some("string")
+    let fmt_decl = match json_get_str(declared, "format") {
+        .Some(f) => f == ATTACHMENT_FORMAT,
+        .None => false,
+    }
+    let fmt_res = match json_get_str(resolved, "format") {
+        .Some(f) => f == ATTACHMENT_FORMAT,
+        .None => false,
+    }
+    is_str && (fmt_decl || fmt_res)
+}
+
+priv fn validate_flag_set_prop(
+    target: str,
+    id: str,
+    prop: str,
+    raw_def: std.json.Value,
+    props: std.json.Value,
+    defs: Map<str, std.json.Value>,
+    fc: FlagCase,
+    mut errs: Vec<str>,
+) -> Option<CliFlagSet> {
+    let at = "target ${target}: flag set ${id}.${prop}"
+    if !raw_def.is_object() {
+        errs.push("${at} must be an object")
+        return .None
+    }
+    let unknown: Vec<str> = []
+    for k in json_obj_sorted_keys(raw_def) {
+        if k != "primary" && !k.starts_with("x-") {
+            unknown.push(k.clone())
+        }
+    }
+    if unknown.len() > 0u64 {
+        let u = std.text.join(unknown, ", ")
+        errs.push("${at} has unknown member ${u}")
+        return .None
+    }
+    let primary = ""
+    if raw_def.get_view("primary") is .Some(pv) {
+        match pv.as_str_view() {
+            .Some(s) => if s.len() == 0u64 {
+                errs.push("${at}: primary must be a non-empty string")
+                return .None
+            } else {
+                primary = s.to_owned()
+            },
+            .None => {
+                errs.push("${at}: primary must be a non-empty string")
+                return .None
+            },
+        }
+    }
+    if props.get_view(prop) is .None {
+        errs.push("${at} is not a top-level input property of ${id} in target ${target}")
+        return .None
+    }
+    let prefix = cli_flag_name(prop, fc)
+    if !is_valid_cli_flag_segment(prefix, fc) {
+        errs.push(fill_template(CLI_MSG_BAD_FLAG_NAME, [
+            ("id", id.clone()),
+            ("property", prop.clone()),
+            ("flag", prefix),
+        ]))
+        return .None
+    }
+    let resolved_prop = resolve_schema(json_get(props, prop) ?? json_object([]), defs)
+    let child_props_opt = json_get(resolved_prop, "properties")
+    let has_nonempty_children = match child_props_opt {
+        .Some(cp) => cp.is_object() && json_obj_sorted_keys(cp).len() > 0u64,
+        .None => false,
+    }
+    if !(json_get_str(resolved_prop, "type") is .Some("object")) || !has_nonempty_children {
+        errs.push("${at} must have type \"object\" and a non-empty properties object")
+        return .None
+    }
+    let child_props = child_props_opt ?? json_object([])
+    if primary.len() > 0u64 {
+        if child_props.get_view(primary) is .None {
+            errs.push("${at}: primary ${primary} is not a property of ${prop}")
+            return .None
+        }
+        if !required_set_of(resolved_prop).contains(primary) {
+            errs.push("${at}: primary ${primary} must be in required")
+            return .None
+        }
+        let primary_schema = resolve_schema(json_get(child_props, primary) ?? json_object([]), defs)
+        if json_get_str(primary_schema, "type") is .Some("boolean") {
+            errs.push("${at}: primary ${primary} must not be a boolean")
+            return .None
+        }
+    }
+    let valid = true
+    for child in json_obj_sorted_keys(child_props) {
+        let child_declared = json_get(child_props, child) ?? json_object([])
+        if child == WHERE_FLAG {
+            if filter_fields_of(child_declared, defs) is .Some(_) {
+                errs.push("${at}: child property ${child} must not be a filter flag")
+                valid = false
+            }
+        }
+        let resolved_child = resolve_schema(child_declared, defs)
+        let is_att_item = match json_get(resolved_child, "items") {
+            .Some(it) => it.is_object() && json_get_str(resolved_child, "type") is .Some("array") && is_cli_attachment_schema(it, defs),
+            .None => false,
+        }
+        if is_cli_attachment_schema(child_declared, defs) || is_att_item {
+            errs.push("${at}: child property ${child} must not be an attachment input")
+            valid = false
+        }
+    }
+    if valid {
+        .Some(CliFlagSet { primary })
+    } else {
+        .None
+    }
+}
+
+pub fn validate_target_flag_sets(
+    catalog: std.json.Value,
+    target: str,
+    capabilities: std.json.Value,
+    types: Map<str, std.json.Value>,
+    fc: FlagCase,
+    mut errs: Vec<str>,
+) -> Map<str, Map<str, CliFlagSet>> {
+    let valid: Map<str, Map<str, CliFlagSet>> = Map.new()
+    let cli_opts = target_cli_options(catalog, target)
+    let .Some(raw_fs) = json_get(cli_opts, "flagSets") else { return valid }
+    let place = "target ${target}"
+    if !raw_fs.is_object() {
+        errs.push("${place}: options.cli.flagSets must be an object")
+        return valid
+    }
+    for id in json_obj_sorted_keys(raw_fs) {
+        let .Some(cap_entry) = json_get(capabilities, id) else {
+            errs.push("${place}: options.cli.flagSets refers to ${id}, which is not a capability in the catalog of the target")
+            continue
+        }
+        let entry_val = json_get(raw_fs, id) ?? json_null()
+        if !entry_val.is_object() || json_obj_sorted_keys(entry_val).len() == 0u64 {
+            errs.push("${place}: options.cli.flagSets.${id} must be a non-empty object")
+            continue
+        }
+        let props = json_object([])
+        let defs: Map<str, std.json.Value> = Map.new()
+        if json_get(cap_entry, "input") is .Some(raw_in) {
+            if raw_in.is_object() {
+                let schema = cli_input_schema(raw_in, types)
+                props = json_get(schema, "properties") ?? json_object([])
+                defs = defs_map(schema)
+            }
+        }
+        let entry_sets: Map<str, CliFlagSet> = Map.new()
+        for prop in json_obj_sorted_keys(entry_val) {
+            let raw_def = json_get(entry_val, prop) ?? json_null()
+            if validate_flag_set_prop(target, id, prop, raw_def, props, defs, fc, mut errs) is .Some(fs) {
+                entry_sets.insert(prop.clone(), fs)
+            }
+        }
+        if entry_sets.len() > 0u64 {
+            valid.insert(id.clone(), entry_sets)
+        }
+    }
+    valid
+}
+
+pub fn resume_flag_words() -> Vec<str> {
+    let out: Vec<str> = []
+    for f in cli_resume_flags() {
+        if f.starts_with("--") {
+            out.push(f[2..f.len()].clone())
+        }
+    }
+    out
+}
+
+pub fn check_cli_flags(catalog: std.json.Value, target: str) -> Vec<str> {
+    let .Some(targets) = json_get(catalog, "targets") else { return [] }
+    let .Some(declared) = json_get(targets, target) else { return [] }
+    if !target_has_cli_surface(declared) { return [] }
+    let cli_opts = target_cli_options(catalog, target)
+    let .Some(fc) = parse_flag_case(json_get(cli_opts, "flagCase")) else {
+        return [fill_template(CLI_MSG_BAD_FLAG_CASE, [("where", "target ${target}")])]
+    }
+    let projected = project_target_catalog(catalog, target)
+    let types = defs_map(projected)
+    let capabilities = json_get(projected, "capabilities") ?? json_object([])
+    let events = json_get(projected, "events") ?? json_object([])
+    let resume_words = resume_flag_words()
+    let prog_flags = cli_program_flags()
+    let errors: Vec<str> = []
+    let valid_fs_by_id = validate_target_flag_sets(catalog, target, capabilities, types, fc, mut errors)
+
+    for id in json_obj_sorted_keys(capabilities) {
+        let entry = json_get(capabilities, id) ?? json_object([])
+        let has_views = entry.get_view("views") is .Some(_)
+        let entry_fs: Map<str, CliFlagSet> = match valid_fs_by_id.get_view(id) {
+            .Some(m) => m.to_owned(),
+            .None => Map.new(),
+        }
+        check_cli_entry_flags(target, id, entry, types, fc, false, has_views, entry_fs, resume_words, prog_flags, mut errors)
+    }
+    for id in json_obj_sorted_keys(events) {
+        let entry = json_get(events, id) ?? json_object([])
+        check_cli_entry_flags(target, id, entry, types, fc, true, false, Map.new(), resume_words, prog_flags, mut errors)
+    }
+    errors
+}
+
+priv fn check_cli_entry_flags(
+    target: str,
+    id: str,
+    entry: std.json.Value,
+    types: Map<str, std.json.Value>,
+    fc: FlagCase,
+    is_event: bool,
+    has_views: bool,
+    entry_flag_sets: Map<str, CliFlagSet>,
+    resume_words: Vec<str>,
+    prog_flags: Vec<str>,
+    mut errors: Vec<str>,
+) {
+    let .Some(raw_in) = json_get(entry, "input") else { return }
+    if !raw_in.is_object() { return }
+    let schema = cli_input_schema(raw_in, types)
+    let props = json_get(schema, "properties") ?? json_object([])
+    let defs = defs_map(schema)
+    let place = "target ${target}"
+    let seen: Map<str, str> = Map.new()
+    let seen_spelling: Map<str, str> = Map.new()
+
+    for prop in json_obj_sorted_keys(props) {
+        if entry_flag_sets.get_view(prop) is .Some(def_view) {
+            let def = def_view.to_owned()
+            let prefix = cli_flag_name(prop, fc)
+            let prop_resolved = resolve_schema(json_get(props, prop) ?? json_object([]), defs)
+            let child_props = json_get(prop_resolved, "properties") ?? json_object([])
+            for child in json_obj_sorted_keys(child_props) {
+                let qualified = "${prop}.${child}"
+                let (flag, ok) = flag_set_child_flag(prefix, def.primary, child, fc)
+                if !ok {
+                    errors.push(fill_template(CLI_MSG_BAD_FLAG_NAME, [
+                        ("id", id.clone()),
+                        ("property", qualified),
+                        ("flag", flag),
+                    ]))
+                    continue
+                }
+                let spellings = cli_flag_spellings(flag, fc)
+                record_cli_flag(id, fc, flag, spellings, qualified, mut seen, mut seen_spelling, mut errors)
+                let hits_reserved = false
+                let hits_view = false
+                for sp in spellings {
+                    if prog_flags.contains("--${sp}") { hits_reserved = true }
+                    if sp == "view" || sp == "json" { hits_view = true }
+                }
+                if hits_reserved {
+                    errors.push("${place}: flag set ${id}.${qualified} gives the CLI flag --${flag}, which is a reserved flag")
+                }
+                if has_views && hits_view {
+                    errors.push("${place}: flag set ${id}.${qualified} gives the CLI flag --${flag}, which collides with output view flags")
+                }
+            }
+            continue
+        }
+        if fc == FlagCase.Exact {
+            record_cli_flag(id, fc, prop, [prop.clone()], prop, mut seen, mut seen_spelling, mut errors)
+            if is_event && resume_words.contains(prop) {
+                errors.push(fill_template(CLI_MSG_RESUME_PROPERTY, [
+                    ("id", id.clone()),
+                    ("flag", prop.clone()),
+                ]))
+            }
+            continue
+        }
+        let flag = cli_flag_name(prop, fc)
+        if !is_word(flag) {
+            errors.push(fill_template(CLI_MSG_BAD_FLAG_NAME, [
+                ("id", id.clone()),
+                ("property", prop.clone()),
+                ("flag", flag),
+            ]))
+            continue
+        }
+        let spellings = cli_flag_spellings(prop, fc)
+        record_cli_flag(id, fc, flag, spellings, prop, mut seen, mut seen_spelling, mut errors)
+        let hits_reserved = false
+        let hits_resume = false
+        for sp in spellings {
+            if prog_flags.contains("--${sp}") { hits_reserved = true }
+            if resume_words.contains(sp) { hits_resume = true }
+        }
+        if hits_reserved {
+            errors.push("target ${target}: the input property ${prop} of ${id} gives the CLI flag --${flag}, which is a reserved flag")
+        }
+        if is_event && hits_resume {
+            errors.push(fill_template(CLI_MSG_RESUME_PROPERTY, [
+                ("id", id.clone()),
+                ("flag", prop.clone()),
+            ]))
+        }
+    }
+}
+
+priv fn record_cli_flag(
+    id: str,
+    fc: FlagCase,
+    flag: str,
+    spellings: Vec<str>,
+    qualified: str,
+    mut seen: Map<str, str>,
+    mut seen_spelling: Map<str, str>,
+    mut errors: Vec<str>,
+) {
+    let prev: Option<str> = match seen.get_view(flag) {
+        .Some(p) => .Some(p.to_owned()),
+        .None => .None,
+    }
+    match prev {
+        .Some(p) => {
+            errors.push(fill_template(CLI_MSG_DUPLICATE_FLAG_NAME, [
+                ("id", id.clone()),
+                ("first", p.clone()),
+                ("second", qualified.clone()),
+                ("flag", flag.clone()),
+            ]))
+        },
+        .None => {
+            seen.insert(flag.clone(), qualified.clone())
+        },
+    }
+    if fc == FlagCase.Any {
+        for sp in spellings {
+            match seen_spelling.get_view(sp) {
+                .Some(other) => {
+                    let same_as_prev = match prev {
+                        .Some(p) => other == p,
+                        .None => false,
+                    }
+                    if !same_as_prev {
+                        errors.push(fill_template(CLI_MSG_DUPLICATE_FLAG_NAME, [
+                            ("id", id.clone()),
+                            ("first", other.to_owned()),
+                            ("second", qualified.clone()),
+                            ("flag", sp.clone()),
+                        ]))
+                    }
+                },
+                .None => {
+                    seen_spelling.insert(sp.clone(), qualified.clone())
+                },
+            }
+        }
+    }
+}

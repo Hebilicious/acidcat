@@ -1,0 +1,1442 @@
+namespace acidcat.core
+
+pub struct CapnpField {
+    pub name: str,
+    pub key: str,
+    pub field_type: str,
+    pub offset: u32,
+    pub arm: Option<u16>,
+    pub presence: Option<u64>,
+    pub optional: bool,
+    pub nullable: bool,
+    pub extra: bool,
+}
+
+pub struct CapnpLayout {
+    pub words: u16,
+    pub pointers: u16,
+    pub tag: Option<u16>,
+    pub mode: str,
+    pub fields: Vec<CapnpField>,
+}
+
+pub fn CapnpLayout.declares_key(l: CapnpLayout, key: str) -> bool {
+    for f in l.fields {
+        if !f.extra && f.key == key {
+            return true
+        }
+    }
+    false
+}
+
+pub struct CapnpCapabilityBinding {
+    pub id: str,
+    pub input: str,
+    pub result: str,
+}
+
+pub struct CapnpBoundMethod {
+    pub name: str,
+    pub id: str,
+    pub kind: str,
+    pub input: str,
+    pub result: str,
+    pub iface_id: u64,
+    pub ordinal: u16,
+    pub compact_occurrence: bool,
+}
+
+pub fn CapnpBoundMethod.input_ptr_count(m: CapnpBoundMethod) -> u16 {
+    if m.input.len() == 0u64 { 0u16 } else { 1u16 }
+}
+
+pub struct CapnpBindings {
+    pub target: str,
+    pub has_rpc: bool,
+    pub service_id: u64,
+    pub handle_id: u64,
+    pub methods: Vec<CapnpBoundMethod>,
+    pub caps: Map<str, CapnpCapabilityBinding>,
+    pub types: Map<str, CapnpLayout>,
+    pub enums: Map<str, Vec<str>>,
+}
+
+priv fn parse_u64_id(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if s.len() == 0u64 { return .None }
+    if s.starts_with("0x") || s.starts_with("0X") {
+        let hex = s[2..s.len()].clone()
+        if hex.len() == 0u64 || hex.len() > 16u64 { return .None }
+        let acc: u64 = 0u64
+        for i in 0..hex.len() {
+            let b = hex.byte(i)
+            let d: u64 = if b >= 48u8 && b <= 57u8 {
+                (b - 48u8).to_u64()
+            } else if b >= 97u8 && b <= 102u8 {
+                (b - 87u8).to_u64()
+            } else if b >= 65u8 && b <= 70u8 {
+                (b - 55u8).to_u64()
+            } else {
+                return .None
+            }
+            acc = (acc << 4u64) | d
+        }
+        return .Some(acc)
+    }
+    try {
+        .Some(std.num.parse_u64(s)?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+}
+
+priv fn parse_binding_field(raw: std.json.Value) -> Result<CapnpField, str> {
+    if !raw.is_object() { return .Err("binding field must be an object") }
+    let .Some(name) = json_get_str(raw, "name") else { return .Err("missing field name") }
+    let .Some(key) = json_get_str(raw, "key") else { return .Err("missing field key") }
+    let .Some(field_type) = json_get_str(raw, "type") else { return .Err("missing field type") }
+    let .Some(off_raw) = json_get(raw, "offset") else { return .Err("missing field offset") }
+    let .Some(off_u64) = json_as_u64(off_raw) else { return .Err("invalid field offset") }
+    let arm: Option<u16> = match json_get(raw, "arm") {
+        .Some(v) => match json_as_u64(v) {
+            .Some(n) => if n <= 65535u64 { .Some(n.to_u16()) } else { return .Err("arm out of range") },
+            .None => return .Err("invalid field arm"),
+        },
+        .None => .None,
+    }
+    let presence: Option<u64> = match json_get(raw, "presence") {
+        .Some(v) => match json_as_u64(v) {
+            .Some(n) => .Some(n),
+            .None => return .Err("invalid field presence"),
+        },
+        .None => .None,
+    }
+    let optional = json_get_bool(raw, "optional") ?? false
+    let nullable = json_get_bool(raw, "nullable") ?? false
+    let extra = json_get_bool(raw, "extra") ?? false
+    .Ok(CapnpField {
+        name,
+        key,
+        field_type,
+        offset: off_u64.to_u32(),
+        arm,
+        presence,
+        optional,
+        nullable,
+        extra,
+    })
+}
+
+priv fn parse_binding_layout(raw: std.json.Value) -> Result<CapnpLayout, str> {
+    if !raw.is_object() { return .Err("binding layout must be an object") }
+    let .Some(w_raw) = json_get(raw, "words") else { return .Err("missing layout words") }
+    let .Some(words_u64) = json_as_u64(w_raw) else { return .Err("invalid layout words") }
+    let .Some(p_raw) = json_get(raw, "pointers") else { return .Err("missing layout pointers") }
+    let .Some(ptrs_u64) = json_as_u64(p_raw) else { return .Err("invalid layout pointers") }
+    let tag: Option<u16> = match json_get(raw, "tag") {
+        .Some(v) => match json_as_u64(v) {
+            .Some(n) => if n <= 65535u64 { .Some(n.to_u16()) } else { return .Err("tag out of range") },
+            .None => return .Err("invalid layout tag"),
+        },
+        .None => .None,
+    }
+    let mode = json_get_str(raw, "mode") ?? ""
+    let fields: Vec<CapnpField> = []
+    if json_get(raw, "fields") is .Some(f_val) {
+        if f_val is .List { items } {
+            for i in 0..items.len() {
+                match parse_binding_field(items.get(i).clone()) {
+                    .Ok(f) => fields.push(f),
+                    .Err(e) => return .Err(e),
+                }
+            }
+        } else {
+            return .Err("layout fields must be a list")
+        }
+    }
+    .Ok(CapnpLayout {
+        words: words_u64.to_u16(),
+        pointers: ptrs_u64.to_u16(),
+        tag,
+        mode,
+        fields,
+    })
+}
+
+pub fn CapnpBindings.parse(json_text: str, target: str) -> Result<CapnpBindings, str> {
+    let .Some(root) = json_parse(json_text) else {
+        return .Err("Invalid JSON in Cap'n Proto bindings.")
+    }
+    if !root.is_object() {
+        return .Err("Cap'n Proto bindings root must be a JSON object.")
+    }
+
+    let types: Map<str, CapnpLayout> = Map.new()
+    if json_get(root, "types") is .Some(t_val) {
+        if !t_val.is_object() { return .Err("bindings types must be an object") }
+        let tm = json_obj_to_map(t_val)
+        for name in sorted_map_keys<std.json.Value>(tm) {
+            if tm.get_view(name) is .Some(lv) {
+                match parse_binding_layout(lv.to_owned()) {
+                    .Ok(layout) => types.insert(name.clone(), layout),
+                    .Err(e) => return .Err("${name}: ${e}"),
+                }
+            }
+        }
+    } else {
+        return .Err("bindings missing types")
+    }
+
+    let enums: Map<str, Vec<str>> = Map.new()
+    if json_get(root, "enums") is .Some(e_val) {
+        if !e_val.is_object() { return .Err("bindings enums must be an object") }
+        let em = json_obj_to_map(e_val)
+        for name in sorted_map_keys<std.json.Value>(em) {
+            if em.get_view(name) is .Some(ev) {
+                let .Some(variants) = json_as_string_vec(ev.to_owned()) else {
+                    return .Err("enum ${name} variants must be strings")
+                }
+                enums.insert(name.clone(), variants)
+            }
+        }
+    }
+
+    let caps: Map<str, CapnpCapabilityBinding> = Map.new()
+    let methods: Vec<CapnpBoundMethod> = []
+
+    if json_get(root, "services") is .Some(svcs_val) {
+        if svcs_val.is_object() {
+            if json_get(svcs_val, target) is .Some(svc_val) {
+                let .Some(svc_id_str) = json_get_str(svc_val, "id") else {
+                    return .Err("service missing id")
+                }
+                let .Some(service_id) = parse_u64_id(svc_id_str) else {
+                    return .Err("invalid service id: ${svc_id_str}")
+                }
+                let .Some(handle_str) = json_get_str(root, "handle") else {
+                    return .Err("bindings missing handle id")
+                }
+                let .Some(handle_id) = parse_u64_id(handle_str) else {
+                    return .Err("invalid handle id: ${handle_str}")
+                }
+                let .Some(m_val) = json_get(svc_val, "methods") else {
+                    return .Err("service missing methods")
+                }
+                if m_val is .List { items } {
+                    for i in 0..items.len() {
+                        let m = items.get(i).clone()
+                        let name = json_get_str(m, "name") ?? ""
+                        let .Some(id) = json_get_str(m, "id") else { return .Err("method missing id") }
+                        let .Some(kind) = json_get_str(m, "kind") else { return .Err("method missing kind") }
+                        let input = json_get_str(m, "input") ?? ""
+                        let .Some(result) = json_get_str(m, "result") else { return .Err("method missing result") }
+                        let .Some(ord_raw) = json_get(m, "ordinal") else { return .Err("method missing ordinal") }
+                        let .Some(ord_u64) = json_as_u64(ord_raw) else { return .Err("invalid method ordinal") }
+                        let iface_id: u64 = if kind == "state" || kind == "invoke" {
+                            0u64
+                        } else {
+                            let .Some(if_str) = json_get_str(m, "iface") else {
+                                return .Err("method ${id} missing iface")
+                            }
+                            let .Some(parsed_if) = parse_u64_id(if_str) else {
+                                return .Err("method ${id} invalid iface ${if_str}")
+                            }
+                            parsed_if
+                        }
+                        let .Some(res_layout) = types.get_view(result) else {
+                            return .Err("missing layout for ${result}")
+                        }
+                        let compact = if kind == "event" || kind == "batch" {
+                            let has_ts_ms = false
+                            for f in res_layout.fields {
+                                if f.name == "timestampMs" {
+                                    has_ts_ms = true
+                                }
+                            }
+                            has_ts_ms
+                        } else {
+                            false
+                        }
+                        if kind == "invoke" {
+                            caps.insert(id.clone(), CapnpCapabilityBinding {
+                                id: id.clone(),
+                                input: input.clone(),
+                                result: result.clone(),
+                            })
+                        } else if kind == "call" {
+                            if !caps.contains(id) {
+                                caps.insert(id.clone(), CapnpCapabilityBinding {
+                                    id: id.clone(),
+                                    input: input.clone(),
+                                    result: result.clone(),
+                                })
+                            }
+                        }
+                        methods.push(CapnpBoundMethod {
+                            name,
+                            id,
+                            kind,
+                            input,
+                            result,
+                            iface_id,
+                            ordinal: ord_u64.to_u16(),
+                            compact_occurrence: compact,
+                        })
+                    }
+                } else {
+                    return .Err("service methods must be a list")
+                }
+                return .Ok(CapnpBindings {
+                    target: target.clone(),
+                    has_rpc: true,
+                    service_id,
+                    handle_id,
+                    methods,
+                    caps,
+                    types,
+                    enums,
+                })
+            }
+        }
+    }
+
+    if json_get(root, "capabilities") is .Some(caps_root) {
+        if caps_root.is_object() {
+            if json_get(caps_root, target) is .Some(cap_list) {
+                if cap_list is .List { items } {
+                    for i in 0..items.len() {
+                        let entry = items.get(i).clone()
+                        let .Some(id) = json_get_str(entry, "id") else { return .Err("capability entry missing id") }
+                        let input = json_get_str(entry, "input") ?? ""
+                        let .Some(result) = json_get_str(entry, "result") else { return .Err("capability entry missing result") }
+                        if !types.contains(result) {
+                            return .Err("missing layout for ${result}")
+                        }
+                        caps.insert(id.clone(), CapnpCapabilityBinding { id, input, result })
+                    }
+                    return .Ok(CapnpBindings {
+                        target: target.clone(),
+                        has_rpc: false,
+                        service_id: 0u64,
+                        handle_id: 0u64,
+                        methods: [],
+                        caps,
+                        types,
+                        enums,
+                    })
+                }
+            }
+        }
+    }
+
+    .Err("No Cap'n Proto bindings for target ${target}.")
+}
+
+pub fn CapnpBindings.has_capability(b: CapnpBindings, id: str) -> bool {
+    b.caps.contains(id)
+}
+
+pub fn CapnpBindings.capability_binding(b: CapnpBindings, id: str) -> Option<CapnpCapabilityBinding> {
+    match b.caps.get_view(id) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+}
+
+pub fn CapnpBindings.method_by_ordinal(b: CapnpBindings, ordinal: u16) -> Option<CapnpBoundMethod> {
+    for m in b.methods {
+        if m.ordinal == ordinal {
+            return .Some(m.clone())
+        }
+    }
+    .None
+}
+
+pub fn CapnpBindings.find_method(b: CapnpBindings, kind: str, id: str) -> Option<CapnpBoundMethod> {
+    for m in b.methods {
+        if m.kind == kind && m.id == id {
+            return .Some(m.clone())
+        }
+    }
+    .None
+}
+
+pub fn CapnpBindings.cancellable_invokes(b: CapnpBindings, app: App, backend_id: u64) -> Vec<str> needs { AppBackend } {
+    let out: Vec<str> = []
+    for m in b.methods {
+        if m.kind == "invoke" {
+            let fwd = AppBackend.is_forwarded(backend_id, m.id)
+            if app.can_drop_result(b.target, m.id, fwd) {
+                out.push(m.id.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn list_element_type(t: str) -> Option<str> {
+    if t.starts_with("List(") && t.ends_with(")") && t.len() > 6u64 {
+        return .Some(t[5..(t.len() - 1u64)].clone())
+    }
+    .None
+}
+
+priv fn enum_ordinal(variants: Vec<str>, name: str) -> Option<u16> {
+    let i: u64 = 0u64
+    for v in variants {
+        if v == name {
+            return .Some(i.to_u16())
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn json_entries_array(obj: std.json.Value) -> Option<std.json.Value> {
+    if !obj.is_object() { return .None }
+    let m = json_obj_to_map(obj)
+    let items: Vec<std.json.Value> = Vec.with_capacity(m.len())
+    for k in sorted_map_keys<std.json.Value>(m) {
+        if m.get_view(k) is .Some(v) {
+            items.push(json_object([
+                ("key", json_str(k)),
+                ("value", v.to_owned()),
+            ]))
+        }
+    }
+    .Some(json_array(move items))
+}
+
+priv fn object_from_entries(arr: std.json.Value) -> Result<std.json.Value, str> {
+    let .List { items } = arr else {
+        return .Err("expected entries array")
+    }
+    let m: Map<str, std.json.Value> = Map.new()
+    for i in 0..items.len() {
+        let entry = items.get(i).clone()
+        if !entry.is_object() { return .Err("expected entry object") }
+        let .Some(k) = json_get_str(entry, "key") else { return .Err("invalid map key") }
+        if m.contains(k) { return .Err("duplicate map key") }
+        let val = json_get(entry, "value") ?? json_null()
+        m.insert(k, val)
+    }
+    .Ok(json_map_to_obj(m))
+}
+
+priv fn json_arm_name(v: std.json.Value) -> str {
+    match v {
+        .Null => "isNull",
+        .Bool { .. } => "boolean",
+        .Number { .. } => "number",
+        .Str { .. } => "text",
+        .List { .. } => "array",
+        .Object { .. } => "object",
+    }
+}
+
+priv fn write_bound_list_at(
+    b: CapnpBindings,
+    mut mb: capnp.MessageBuilder,
+    ptr_loc: capnp.PointerLoc,
+    elem_type: str,
+    val: std.json.Value,
+) -> Result<(), str> {
+    let list_val = if elem_type == "AcidCatJsonEntry" && val.is_object() {
+        match json_entries_array(val) {
+            .Some(arr) => arr,
+            .None => return .Err("expected object for AcidCatJsonEntry list"),
+        }
+    } else {
+        val
+    }
+    let .List { items } = list_val else {
+        return .Err("expected array for List(${elem_type})")
+    }
+    let count = items.len().to_u32()
+
+    if elem_type == "Bool" {
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_BIT, count)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        for i in 0u32..count {
+            let item = items.get(i.to_u64()).clone()
+            let .Bool { value } = item else { return .Err("expected bool in List(Bool)") }
+            let set_res: Result<(), str> = try { lb.set_bool(mut mb, i, value)?; .Ok(()) } catch {
+                err => .Err(err.message()),
+            }
+            if set_res is .Err(e) { return .Err(e) }
+        }
+        return .Ok(())
+    }
+
+    if elem_type == "Text" {
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_POINTER, count)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        for i in 0u32..count {
+            let item = items.get(i.to_u64()).clone()
+            let .Str { value } = item else { return .Err("expected string in List(Text)") }
+            let set_res: Result<(), str> = try { lb.set_text(mut mb, i, value)?; .Ok(()) } catch {
+                err => .Err(err.message()),
+            }
+            if set_res is .Err(e) { return .Err(e) }
+        }
+        return .Ok(())
+    }
+
+    if elem_type == "Int64" {
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_EIGHT_BYTES, count)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        for i in 0u32..count {
+            let item = items.get(i.to_u64()).clone()
+            let .Some(n) = json_as_i64(item) else { return .Err("expected integer in List(Int64)") }
+            let set_res: Result<(), str> = try { lb.set_u64(mut mb, i, n.cast_unsigned())?; .Ok(()) } catch {
+                err => .Err(err.message()),
+            }
+            if set_res is .Err(e) { return .Err(e) }
+        }
+        return .Ok(())
+    }
+
+    if elem_type == "Float64" {
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_EIGHT_BYTES, count)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        for i in 0u32..count {
+            let item = items.get(i.to_u64()).clone()
+            let .Some(f) = json_as_f64(item) else { return .Err("expected number in List(Float64)") }
+            let set_res: Result<(), str> = try { lb.set_u64(mut mb, i, std.f64.to_bits(f))?; .Ok(()) } catch {
+                err => .Err(err.message()),
+            }
+            if set_res is .Err(e) { return .Err(e) }
+        }
+        return .Ok(())
+    }
+
+    if b.enums.get_view(elem_type) is .Some(variants) {
+        let vars = variants.to_owned()
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_TWO_BYTES, count)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        for i in 0u32..count {
+            let item = items.get(i.to_u64()).clone()
+            let .Str { value } = item else { return .Err("expected enum string") }
+            let .Some(ord) = enum_ordinal(vars, value) else { return .Err("invalid enum variant ${value}") }
+            let set_res: Result<(), str> = try { lb.set_u16(mut mb, i, ord)?; .Ok(()) } catch {
+                err => .Err(err.message()),
+            }
+            if set_res is .Err(e) { return .Err(e) }
+        }
+        return .Ok(())
+    }
+
+    if list_element_type(elem_type) is .Some(inner_elem) {
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_list_at(ptr_loc, capnp.ELEM_POINTER, count)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        for i in 0u32..count {
+            let item = items.get(i.to_u64()).clone()
+            let child_loc = capnp.PointerLoc {
+                segment_id: lb.segment_id,
+                byte_offset: lb.byte_offset + i.to_u64() * 8u64,
+            }
+            match write_bound_list_at(b, mut mb, child_loc, inner_elem, item) {
+                .Ok(_) => {},
+                .Err(e) => return .Err(e),
+            }
+        }
+        return .Ok(())
+    }
+
+    if b.types.get_view(elem_type) is .Some(lv) {
+        let layout = lv.to_owned()
+        let lb_res: Result<capnp.ListBuilder, str> = try {
+            .Ok(mb.init_composite_list_at(ptr_loc, count, layout.words, layout.pointers)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lb = match lb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        for i in 0u32..count {
+            let elem_sb_res: Result<capnp.StructBuilder, str> = try {
+                .Ok(lb.get_struct(i)?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            let elem_sb = match elem_sb_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+            let item = items.get(i.to_u64()).clone()
+            match b.write_struct(mut mb, elem_sb, layout, item) {
+                .Ok(_) => {},
+                .Err(e) => return .Err(e),
+            }
+        }
+        return .Ok(())
+    }
+
+    .Err("unsupported list element type: ${elem_type}")
+}
+
+pub fn CapnpBindings.write_field(
+    b: CapnpBindings,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    field_type: str,
+    offset: u32,
+    val: std.json.Value,
+) -> Result<(), str> {
+    if field_type == "Void" {
+        if val is .Null { return .Ok(()) }
+        return .Err("expected null for Void")
+    }
+    if field_type == "Bool" {
+        let .Bool { value } = val else { return .Err("expected bool") }
+        return try { sb.set_bool(mut mb, offset.to_u64(), value)?; .Ok(()) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if field_type == "Text" {
+        let .Str { value } = val else { return .Err("expected string") }
+        return try { sb.set_text(mut mb, offset.to_u16(), value)?; .Ok(()) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if field_type == "Int64" {
+        let .Some(n) = json_as_i64(val) else { return .Err("expected integer for Int64") }
+        return try { sb.set_i64(mut mb, offset.to_u64() * 8u64, n)?; .Ok(()) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if field_type == "Float64" {
+        let .Some(f) = json_as_f64(val) else { return .Err("expected finite number for Float64") }
+        return try { sb.set_f64(mut mb, offset.to_u64() * 8u64, f)?; .Ok(()) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if b.enums.get_view(field_type) is .Some(variants) {
+        let .Str { value } = val else { return .Err("expected string for enum ${field_type}") }
+        let .Some(ord) = enum_ordinal(variants.to_owned(), value) else {
+            return .Err("unknown enum value ${value} for ${field_type}")
+        }
+        return try { sb.set_u16(mut mb, offset.to_u64() * 2u64, ord)?; .Ok(()) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if list_element_type(field_type) is .Some(elem_type) {
+        let loc_res: Result<capnp.PointerLoc, str> = try {
+            .Ok(sb.ptr_loc(offset.to_u16())?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let loc = match loc_res { .Ok(l) => l, .Err(e) => return .Err(e) }
+        return write_bound_list_at(b, mut mb, loc, elem_type, val)
+    }
+    if b.types.get_view(field_type) is .Some(lv) {
+        let child_layout = lv.to_owned()
+        let child_sb_res: Result<capnp.StructBuilder, str> = try {
+            .Ok(sb.init_struct(mut mb, offset.to_u16(), child_layout.words, child_layout.pointers)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let child_sb = match child_sb_res { .Ok(s) => s, .Err(e) => return .Err(e) }
+        return b.write_struct(mut mb, child_sb, child_layout, val)
+    }
+    .Err("unsupported field type ${field_type}")
+}
+
+priv fn value_matches_union_field(b: CapnpBindings, f: CapnpField, val: std.json.Value) -> bool {
+    if f.field_type == "Void" { return val is .Null }
+    if f.field_type == "Bool" { return val is .Bool { .. } }
+    if f.field_type == "Int64" { return json_as_i64(val) is .Some(_) }
+    if f.field_type == "Float64" { return json_as_f64(val) is .Some(_) }
+    if f.field_type == "Text" { return val is .Str { .. } }
+    if list_element_type(f.field_type) is .Some(_) { return val is .List { .. } }
+    if b.enums.get_view(f.field_type) is .Some(vars) {
+        if val is .Str { value } {
+            return enum_ordinal(vars.to_owned(), value) is .Some(_)
+        }
+        return false
+    }
+    if b.types.get_view(f.field_type) is .Some(lv) {
+        if !val.is_object() { return false }
+        let layout = lv.to_owned()
+        for cf in layout.fields {
+            if !cf.optional && !cf.extra && cf.arm is .None {
+                if val.get_view(cf.key) is .None {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    false
+}
+
+pub fn CapnpBindings.write_struct(
+    b: CapnpBindings,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    layout: CapnpLayout,
+    val: std.json.Value,
+) -> Result<(), str> {
+    if layout.tag is .Some(tag_off) {
+        let selected: Option<CapnpField> = .None
+        let arm_val = val.clone()
+        if layout.mode == "json" {
+            let key = json_arm_name(val)
+            for f in layout.fields {
+                if f.key == key {
+                    selected = .Some(f.clone())
+                    break
+                }
+            }
+        } else if layout.mode == "optional" {
+            let key = if val is .Null { "none" } else { "some" }
+            for f in layout.fields {
+                if f.key == key {
+                    selected = .Some(f.clone())
+                    break
+                }
+            }
+        } else if layout.mode == "failure" || layout.mode == "filter" {
+            if !val.is_object() { return .Err("expected tagged object") }
+            let tag_prop = if layout.mode == "failure" { "_tag" } else { "field" }
+            let .Some(tag_val) = json_get_str(val, tag_prop) else {
+                return .Err("missing ${tag_prop} on tagged union")
+            }
+            for f in layout.fields {
+                if f.key == tag_val {
+                    selected = .Some(f.clone())
+                    if b.types.get_view(f.field_type) is .Some(child_l) {
+                        if !child_l.to_owned().declares_key(tag_prop) {
+                            arm_val = json_obj_remove(val, tag_prop)
+                        }
+                    }
+                    break
+                }
+            }
+        } else if layout.mode == "union" {
+            for f in layout.fields {
+                if value_matches_union_field(b, f, val) {
+                    selected = .Some(f.clone())
+                    break
+                }
+            }
+        } else {
+            if !val.is_object() { return .Err("expected object for union") }
+            for f in layout.fields {
+                if val.get_view(f.key) is .Some(v) {
+                    selected = .Some(f.clone())
+                    arm_val = v.to_owned()
+                    break
+                }
+            }
+        }
+
+        let .Some(field) = selected else { return .Err("no matching union arm") }
+        let .Some(arm) = field.arm else { return .Err("union field missing arm") }
+        let set_tag: Result<(), str> = try {
+            sb.set_u16(mut mb, tag_off.to_u64() * 2u64, arm)?
+            .Ok(())
+        } catch {
+            err => .Err(err.message()),
+        }
+        if set_tag is .Err(e) { return .Err(e) }
+        return b.write_field(mut mb, sb, field.field_type, field.offset, arm_val)
+    }
+
+    let obj = if layout.mode == "wrapper" {
+        json_object([("value", val.clone())])
+    } else if layout.mode == "map" {
+        match json_entries_array(val) {
+            .Some(arr) => json_object([("entries", arr)]),
+            .None => return .Err("expected object for map"),
+        }
+    } else {
+        if !val.is_object() { return .Err("expected an object") }
+        val.clone()
+    }
+
+    let obj_map = json_obj_to_map(obj)
+    let has_extra = false
+    for f in layout.fields {
+        if f.extra { has_extra = true }
+    }
+    let extra_entries: Vec<std.json.Value> = []
+    for k in sorted_map_keys<std.json.Value>(obj_map) {
+        if !layout.declares_key(k) {
+            if !has_extra {
+                return .Err("unknown field ${k} in typed object")
+            }
+            if obj_map.get_view(k) is .Some(v) {
+                extra_entries.push(json_object([
+                    ("key", json_str(k)),
+                    ("value", v.to_owned()),
+                ]))
+            }
+        }
+    }
+
+    for f in layout.fields {
+        if f.extra {
+            let extra_val = json_array(move extra_entries)
+            extra_entries = []
+            match b.write_field(mut mb, sb, f.field_type, f.offset, extra_val) {
+                .Ok(_) => {},
+                .Err(e) => return .Err(e),
+            }
+            continue
+        }
+        let item_opt: Option<std.json.Value> = match obj_map.get_view(f.key) {
+            .Some(v) => .Some(v.to_owned()),
+            .None => .None,
+        }
+        match item_opt {
+            .None => {
+                if f.optional { continue }
+                return .Err("missing required field ${f.key}")
+            },
+            .Some(item) => {
+                if item is .Null && f.nullable {
+                    continue
+                }
+                if f.presence is .Some(bit) {
+                    let set_p: Result<(), str> = try {
+                        sb.set_bool(mut mb, bit, true)?
+                        .Ok(())
+                    } catch {
+                        err => .Err(err.message()),
+                    }
+                    if set_p is .Err(e) { return .Err(e) }
+                }
+                match b.write_field(mut mb, sb, f.field_type, f.offset, item) {
+                    .Ok(_) => {},
+                    .Err(e) => return .Err(e),
+                }
+            },
+        }
+    }
+    .Ok(())
+}
+
+priv fn read_bound_list(
+    b: CapnpBindings,
+    mut m: capnp.Message,
+    lr: capnp.ListReader,
+    elem_type: str,
+) -> Result<std.json.Value, str> {
+    let count = lr.len()
+    let items: Vec<std.json.Value> = Vec.with_capacity(count.to_u64())
+
+    if elem_type == "Bool" {
+        for i in 0u32..count {
+            let v: Result<bool, str> = try { .Ok(lr.get_bool(m, i)?) } catch { err => .Err(err.message()) }
+            match v {
+                .Ok(x) => items.push(json_bool(x)),
+                .Err(e) => return .Err(e),
+            }
+        }
+        return .Ok(json_array(move items))
+    }
+    if elem_type == "Text" {
+        for i in 0u32..count {
+            let v: Result<str, str> = try { .Ok(lr.get_text(mut m, i)?) } catch { err => .Err(err.message()) }
+            match v {
+                .Ok(x) => items.push(json_str(x)),
+                .Err(e) => return .Err(e),
+            }
+        }
+        return .Ok(json_array(move items))
+    }
+    if elem_type == "Int64" {
+        for i in 0u32..count {
+            let v: Result<i64, str> = try { .Ok(lr.get_i64(m, i)?) } catch { err => .Err(err.message()) }
+            match v {
+                .Ok(x) => items.push(json_int(x)),
+                .Err(e) => return .Err(e),
+            }
+        }
+        return .Ok(json_array(move items))
+    }
+    if elem_type == "Float64" {
+        for i in 0u32..count {
+            let v: Result<f64, str> = try { .Ok(lr.get_f64(m, i)?) } catch { err => .Err(err.message()) }
+            match v {
+                .Ok(f) => {
+                    if !std.f64.is_finite(f) { return .Err("non-finite Float64 in list") }
+                    items.push(json_float(f))
+                },
+                .Err(e) => return .Err(e),
+            }
+        }
+        return .Ok(json_array(move items))
+    }
+    if b.enums.get_view(elem_type) is .Some(variants) {
+        let vars = variants.to_owned()
+        for i in 0u32..count {
+            let v: Result<u16, str> = try { .Ok(lr.get_u16(m, i)?) } catch { err => .Err(err.message()) }
+            match v {
+                .Ok(ord) => {
+                    let .Some(name) = vars.get_view(ord.to_u64()) else {
+                        return .Err("invalid enum ordinal")
+                    }
+                    items.push(json_str(name.to_owned()))
+                },
+                .Err(e) => return .Err(e),
+            }
+        }
+        return .Ok(json_array(move items))
+    }
+    if list_element_type(elem_type) is .Some(inner_elem) {
+        for i in 0u32..count {
+            let loc_res: Result<capnp.PointerLoc, str> = try {
+                .Ok(lr.get_pointer_loc(i)?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            let loc = match loc_res { .Ok(l) => l, .Err(e) => return .Err(e) }
+            let res_ptr: Result<capnp.ResolvedPointer, str> = try {
+                .Ok(m.follow_pointer(loc, lr.depth)?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            match res_ptr {
+                .Ok(.Null) => items.push(json_array([])),
+                .Ok(.List { reader: child_lr }) => match read_bound_list(b, mut m, child_lr, inner_elem) {
+                    .Ok(child_val) => items.push(child_val),
+                    .Err(e) => return .Err(e),
+                },
+                .Ok(.Struct { .. }) | .Ok(.Capability { .. }) => return .Err("expected nested list pointer"),
+                .Err(e) => return .Err(e.clone()),
+            }
+        }
+        return .Ok(json_array(move items))
+    }
+    if b.types.get_view(elem_type) is .Some(lv) {
+        let layout = lv.to_owned()
+        for i in 0u32..count {
+            let sr_res: Result<capnp.StructReader, str> = try {
+                .Ok(lr.get_struct(i)?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            let elem_sr = match sr_res { .Ok(s) => s, .Err(e) => return .Err(e) }
+            match b.read_struct(mut m, elem_sr, layout) {
+                .Ok(val) => items.push(val),
+                .Err(e) => return .Err(e),
+            }
+        }
+        let arr = json_array(move items)
+        if elem_type == "AcidCatJsonEntry" {
+            return object_from_entries(arr)
+        }
+        return .Ok(arr)
+    }
+    .Err("unsupported list element type ${elem_type}")
+}
+
+pub fn CapnpBindings.read_field(
+    b: CapnpBindings,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+    field_type: str,
+    offset: u32,
+) -> Result<std.json.Value, str> {
+    if field_type == "Void" {
+        return .Ok(json_null())
+    }
+    if field_type == "Bool" {
+        return try { .Ok(json_bool(sr.get_bool(m, offset.to_u64())?)) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if field_type == "Int64" {
+        return try { .Ok(json_int(sr.get_i64(m, offset.to_u64() * 8u64)?)) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if field_type == "Float64" {
+        let f_res: Result<f64, str> = try { .Ok(sr.get_f64(m, offset.to_u64() * 8u64)?) } catch {
+            err => .Err(err.message()),
+        }
+        let f = match f_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        if !std.f64.is_finite(f) {
+            return .Err("non-finite Float64")
+        }
+        return .Ok(json_float(f))
+    }
+    if b.enums.get_view(field_type) is .Some(variants) {
+        let ord_res: Result<u16, str> = try { .Ok(sr.get_u16(m, offset.to_u64() * 2u64)?) } catch {
+            err => .Err(err.message()),
+        }
+        let ord = match ord_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        let .Some(v) = variants.get_view(ord.to_u64()) else {
+            return .Err("invalid enum ordinal")
+        }
+        return .Ok(json_str(v.to_owned()))
+    }
+    if field_type == "Text" {
+        return try { .Ok(json_str(sr.get_text(mut m, offset.to_u16())?)) } catch {
+            err => .Err(err.message()),
+        }
+    }
+    if list_element_type(field_type) is .Some(elem_type) {
+        let expected_sz: u8 = if elem_type == "Bool" {
+            capnp.ELEM_BIT
+        } else if elem_type == "Text" || list_element_type(elem_type) is .Some(_) {
+            capnp.ELEM_POINTER
+        } else if elem_type == "Int64" || elem_type == "Float64" {
+            capnp.ELEM_EIGHT_BYTES
+        } else if b.enums.contains(elem_type) {
+            capnp.ELEM_TWO_BYTES
+        } else {
+            capnp.ELEM_COMPOSITE
+        }
+        let lr_res: Result<capnp.ListReader, str> = try {
+            .Ok(sr.get_list(mut m, offset.to_u16(), expected_sz)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let lr = match lr_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        return read_bound_list(b, mut m, lr, elem_type)
+    }
+    if b.types.get_view(field_type) is .Some(lv) {
+        let child_layout = lv.to_owned()
+        let child_sr_res: Result<capnp.StructReader, str> = try {
+            .Ok(sr.get_struct(mut m, offset.to_u16())?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let child_sr = match child_sr_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        return b.read_struct(mut m, child_sr, child_layout)
+    }
+    .Err("unsupported field type ${field_type}")
+}
+
+pub fn CapnpBindings.read_struct(
+    b: CapnpBindings,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+    layout: CapnpLayout,
+) -> Result<std.json.Value, str> {
+    if layout.tag is .Some(tag_off) {
+        let disc_res: Result<u16, str> = try {
+            .Ok(sr.get_u16(m, tag_off.to_u64() * 2u64)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let disc = match disc_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+        let matched: Option<CapnpField> = .None
+        for f in layout.fields {
+            if f.arm is .Some(arm) {
+                if arm == disc {
+                    matched = .Some(f.clone())
+                    break
+                }
+            }
+        }
+        let .Some(field) = matched else { return .Err("invalid union discriminant") }
+        let item = match b.read_field(mut m, sr, field.field_type, field.offset) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        if layout.mode == "failure" {
+            if !item.is_object() { return .Err("expected tagged failure object") }
+            return .Ok(json_obj_set(item, "_tag", json_str(field.key)))
+        }
+        if layout.mode == "filter" {
+            if !item.is_object() { return .Err("expected tagged filter object") }
+            return .Ok(json_obj_set(item, "field", json_str(field.key)))
+        }
+        if layout.mode == "json" || layout.mode == "optional" || layout.mode == "union" {
+            return .Ok(item)
+        }
+        return .Ok(json_object([(field.key, item)]))
+    }
+
+    let out_map: Map<str, std.json.Value> = Map.new()
+    let has_extra_obj: Option<std.json.Value> = .None
+    for f in layout.fields {
+        if f.optional || f.nullable {
+            let present_res: Result<bool, str> = try {
+                if f.presence is .Some(bit) {
+                    .Ok(sr.get_bool(m, bit)?)
+                } else {
+                    .Ok(sr.has_pointer(m, f.offset.to_u16())?)
+                }
+            } catch {
+                err => .Err(err.message()),
+            }
+            let present = match present_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+            if !present {
+                if f.nullable && !f.optional {
+                    out_map.insert(f.key.clone(), json_null())
+                }
+                continue
+            }
+        }
+        let val = match b.read_field(mut m, sr, f.field_type, f.offset) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        if f.extra {
+            let extra_obj = match object_from_entries(val) {
+                .Ok(o) => o,
+                .Err(e) => return .Err(e),
+            }
+            has_extra_obj = .Some(extra_obj)
+        } else {
+            out_map.insert(f.key.clone(), val)
+        }
+    }
+
+    if layout.mode == "wrapper" {
+        return match out_map.get_view("value") {
+            .Some(v) => .Ok(v.to_owned()),
+            .None => .Ok(json_null()),
+        }
+    }
+    if layout.mode == "map" {
+        return match out_map.get_view("entries") {
+            .Some(v) => object_from_entries(v.to_owned()),
+            .None => .Ok(json_object([])),
+        }
+    }
+    if has_extra_obj is .Some(extra_val) {
+        let em = json_obj_to_map(extra_val)
+        for k in sorted_map_keys<std.json.Value>(em) {
+            if layout.declares_key(k) {
+                return .Err("duplicate field ${k} in extra entries")
+            }
+            if em.get_view(k) is .Some(v) {
+                out_map.insert(k.clone(), v.to_owned())
+            }
+        }
+    }
+    .Ok(json_map_to_obj(out_map))
+}
+
+pub fn CapnpBindings.write_outcome_struct(
+    b: CapnpBindings,
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    result_type: str,
+    outcome: Outcome,
+) -> Result<(), str> {
+    let .Some(lv) = b.types.get_view(result_type) else {
+        return .Err("missing outcome layout ${result_type}")
+    }
+    let layout = lv.to_owned()
+    let .Some(tag_off) = layout.tag else {
+        return .Err("outcome layout ${result_type} missing tag")
+    }
+
+    let write_cf = false
+    let cf_to_write = CallFailure.new(CallFailureKind.Internal, "Invalid typed outcome.")
+
+    match outcome {
+        .Value { value, .. } => {
+            let found_field: Option<CapnpField> = .None
+            for f in layout.fields {
+                if f.name == "value" { found_field = .Some(f.clone()); break }
+            }
+            match found_field {
+                .Some(f) => match f.arm {
+                    .Some(arm) => {
+                        let tag_res: Result<(), str> = try {
+                            sb.set_u16(mut mb, tag_off.to_u64() * 2u64, arm)?
+                            .Ok(())
+                        } catch {
+                            err => .Err(err.message()),
+                        }
+                        if tag_res is .Err(_) {
+                            write_cf = true
+                        } else if b.write_field(mut mb, sb, f.field_type, f.offset, value) is .Err(_) {
+                            write_cf = true
+                        }
+                    },
+                    .None => write_cf = true,
+                },
+                .None => write_cf = true,
+            }
+        },
+        .Failure { error } => {
+            let found_field: Option<CapnpField> = .None
+            for f in layout.fields {
+                if f.name == "failure" { found_field = .Some(f.clone()); break }
+            }
+            match found_field {
+                .Some(f) => match f.arm {
+                    .Some(arm) => {
+                        let tag_res: Result<(), str> = try {
+                            sb.set_u16(mut mb, tag_off.to_u64() * 2u64, arm)?
+                            .Ok(())
+                        } catch {
+                            err => .Err(err.message()),
+                        }
+                        if tag_res is .Err(_) {
+                            write_cf = true
+                        } else if b.write_field(mut mb, sb, f.field_type, f.offset, error) is .Err(_) {
+                            write_cf = true
+                        }
+                    },
+                    .None => write_cf = true,
+                },
+                .None => write_cf = true,
+            }
+        },
+        .CallFailure { failure } => {
+            write_cf = true
+            cf_to_write = failure.clone()
+        },
+    }
+
+    if write_cf {
+        let cf_field: Option<CapnpField> = .None
+        for f in layout.fields {
+            if f.name == "callFailure" { cf_field = .Some(f.clone()); break }
+        }
+        let .Some(f) = cf_field else { return .Err("outcome layout missing callFailure arm") }
+        let .Some(arm) = f.arm else { return .Err("callFailure arm missing discriminant") }
+        return try {
+            sb.set_u16(mut mb, tag_off.to_u64() * 2u64, arm)?
+            let cf_sb = sb.init_struct(mut mb, f.offset.to_u16(), 2u16, 1u16)?
+            capnp_write_call_failure(mut mb, cf_sb, cf_to_write)?
+            .Ok(())
+        } catch {
+            err => .Err(err.message()),
+        }
+    }
+    .Ok(())
+}
+
+pub fn CapnpBindings.read_outcome_struct(
+    b: CapnpBindings,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+    result_type: str,
+    negative: bool,
+) -> Outcome {
+    let .Some(lv) = b.types.get_view(result_type) else {
+        return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Missing outcome layout."))
+    }
+    let layout = lv.to_owned()
+    let .Some(tag_off) = layout.tag else {
+        return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Invalid outcome layout."))
+    }
+    let disc_opt: Option<u16> = try {
+        .Some(sr.get_u16(m, tag_off.to_u64() * 2u64)?)
+    } catch {
+        capnp.CapnpError.MessageTooBig { .. }
+        | capnp.CapnpError.MalformedFrame { .. }
+        | capnp.CapnpError.OutOfBounds { .. }
+        | capnp.CapnpError.TraversalLimitExceeded
+        | capnp.CapnpError.NestingLimitExceeded
+        | capnp.CapnpError.InvalidPointer { .. }
+        | capnp.CapnpError.InvalidUtf8 { .. }
+        | capnp.CapnpError.InvalidArgument { .. }
+        | capnp.CapnpError.IoError { .. }
+        | capnp.CapnpError.RpcError { .. } => .None,
+    }
+    let .Some(disc) = disc_opt else {
+        return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Invalid typed outcome."))
+    }
+    let found: Option<CapnpField> = .None
+    for f in layout.fields {
+        if f.arm is .Some(arm) {
+            if arm == disc { found = .Some(f.clone()); break }
+        }
+    }
+    let .Some(field) = found else {
+        return Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Unknown outcome arm."))
+    }
+    if field.name == "callFailure" {
+        let cf_res: Result<CallFailure, str> = try {
+            let cf_sr = sr.get_struct(mut m, field.offset.to_u16())?
+            .Ok(capnp_read_call_failure(mut m, cf_sr)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        return match cf_res {
+            .Ok(cf) => Outcome.call_failure(cf),
+            .Err(_) => Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Invalid typed outcome.")),
+        }
+    }
+    match b.read_field(mut m, sr, field.field_type, field.offset) {
+        .Ok(val) => {
+            if field.name == "value" {
+                Outcome.Value { value: val, negative }
+            } else if field.name == "failure" {
+                Outcome.Failure { error: val }
+            } else {
+                Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Unknown outcome arm."))
+            }
+        },
+        .Err(_) => Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Invalid typed outcome.")),
+    }
+}
+
+priv fn occurrence_to_wire_json(occ: Occurrence, compact: bool) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("eventId", json_str(occ.event_id)),
+        ("data", occ.data.clone()),
+        ("truncated", json_bool(occ.truncated)),
+    ]
+    let cur = occ.cursor ?? ""
+    if !compact {
+        entries.push(("name", json_str(occ.name)))
+        entries.push(("timestamp", json_str(occ.timestamp)))
+        entries.push(("cursor", json_str(cur)))
+        return json_object(move entries)
+    }
+    match parse_timestamp_ms(occ.timestamp) {
+        .Some(ms) => {
+            entries.push(("timestampMs", json_int(ms)))
+        },
+        .None => {
+            entries.push(("timestamp", json_str(occ.timestamp)))
+        },
+    }
+    let cursor_is_id = cur.len() > 0u64 && cur == occ.event_id
+    entries.push(("cursorIsEventId", json_bool(cursor_is_id)))
+    if cur.len() > 0u64 && !cursor_is_id {
+        entries.push(("cursor", json_str(cur)))
+    }
+    json_object(move entries)
+}
+
+pub fn CapnpBindings.write_typed_occurrence(
+    b: CapnpBindings,
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
+    method: CapnpBoundMethod,
+    occ: Occurrence,
+) -> Result<(), str> {
+    let .Some(lv) = b.types.get_view(method.result) else {
+        return .Err("missing occurrence layout ${method.result}")
+    }
+    let layout = lv.to_owned()
+    let occ_sb_res: Result<capnp.StructBuilder, str> = try {
+        .Ok(parent.init_struct(mut mb, 0u16, layout.words, layout.pointers)?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let occ_sb = match occ_sb_res { .Ok(s) => s, .Err(e) => return .Err(e) }
+    b.write_struct(mut mb, occ_sb, layout, occurrence_to_wire_json(occ, method.compact_occurrence))
+}
+
+pub fn CapnpBindings.write_typed_occurrence_batch(
+    b: CapnpBindings,
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
+    method: CapnpBoundMethod,
+    items: Vec<Occurrence>,
+) -> Result<(), str> {
+    let wire_items: Vec<std.json.Value> = Vec.with_capacity(items.len())
+    for occ in items {
+        wire_items.push(occurrence_to_wire_json(occ, method.compact_occurrence))
+    }
+    b.write_field(mut mb, parent, "List(${method.result})", 0u32, json_array(move wire_items))
+}
+
+pub fn CapnpBindings.read_typed_occurrence(
+    b: CapnpBindings,
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+    method: CapnpBoundMethod,
+) -> Result<Occurrence, str> {
+    let .Some(lv) = b.types.get_view(method.result) else {
+        return .Err("missing occurrence layout ${method.result}")
+    }
+    let layout = lv.to_owned()
+    let wire = match b.read_struct(mut m, sr, layout) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if !wire.is_object() { return .Err("invalid typed occurrence") }
+    let .Some(event_id) = json_get_str(wire, "eventId") else { return .Err("missing eventId") }
+    let data = json_get(wire, "data") ?? json_object([])
+    let truncated = json_get_bool(wire, "truncated") ?? false
+    let timestamp: str = match json_get(wire, "timestampMs") {
+        .Some(ts_val) => match json_as_i64(ts_val) {
+            .Some(ms) => try {
+                format_timestamp_ms(ms)?
+            } catch {
+                err => return .Err(err.message()),
+            },
+            .None => return .Err("invalid timestampMs"),
+        },
+        .None => {
+            let ts_str = json_get_str(wire, "timestamp") ?? ""
+            if ts_str.len() == 0u64 { return .Err("empty occurrence timestamp") }
+            ts_str
+        },
+    }
+    let cursor_is_id = json_get_bool(wire, "cursorIsEventId") ?? false
+    let cursor: Option<str> = if cursor_is_id {
+        if event_id.len() == 0u64 {
+            return .Err("missing eventId for cursorIsEventId")
+        }
+        .Some(event_id.clone())
+    } else {
+        let raw_c = json_get_str(wire, "cursor") ?? ""
+        if raw_c.len() > 0u64 { .Some(raw_c) } else { .None }
+    }
+    .Ok(Occurrence {
+        event_id,
+        name: method.id.clone(),
+        timestamp,
+        data,
+        cursor,
+        truncated,
+    })
+}
+
+pub fn CapnpBindings.read_typed_occurrence_batch(
+    b: CapnpBindings,
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
+    method: CapnpBoundMethod,
+) -> Result<Vec<Occurrence>, str> {
+    let lr_res: Result<capnp.ListReader, str> = try {
+        .Ok(parent.get_list(mut m, 0u16, capnp.ELEM_COMPOSITE)?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let lr = match lr_res { .Ok(x) => x, .Err(e) => return .Err(e) }
+    let count = lr.len().to_u64()
+    if count == 0u64 || count > CAPNP_MAX_BATCH_SIZE {
+        return .Err("invalid occurrence batch size")
+    }
+    let out: Vec<Occurrence> = Vec.with_capacity(count)
+    for i in 0u32..lr.len() {
+        let elem_res: Result<capnp.StructReader, str> = try {
+            .Ok(lr.get_struct(i)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let elem = match elem_res { .Ok(s) => s, .Err(e) => return .Err(e) }
+        match b.read_typed_occurrence(mut m, elem, method) {
+            .Ok(occ) => out.push(occ),
+            .Err(e) => return .Err(e),
+        }
+    }
+    .Ok(out)
+}

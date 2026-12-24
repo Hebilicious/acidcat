@@ -1,0 +1,701 @@
+namespace acidcat.core
+
+priv const CAPNP_CONN_WORKERS: u64 = 16u64
+priv const CAPNP_SUB_WORKERS: u64 = 16u64
+priv const CAPNP_MUX_WEBHOOK_WORKERS: u64 = 4u64
+priv const CAPNP_ACCEPT_SLICE_NS: u64 = 20_000_000u64
+
+pub struct CapnpTlsConfig {
+    pub cert_pem: str,
+    pub key_pem: str,
+    pub handshake_timeout_ms: u64 = TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT,
+}
+
+pub enum CapnpListen {
+    Tcp { host: str, port: u16 },
+    Unix { path: str },
+    Tls { host: str, port: u16, tls: CapnpTlsConfig },
+}
+
+priv linear struct CapnpConnJob {
+    fd: std.os.Fd,
+}
+
+priv fn drop_capnp_conn_job(move job: CapnpConnJob) needs { std.sys.Net } {
+    let CapnpConnJob { fd } = move job
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv linear struct CapnpWorkerInit {
+    app: App,
+    options: CapnpServerOptions,
+    store_opt: Option<AttachmentStore>,
+    tls_cfg: Option<CapnpTlsConfig>,
+    alpn_protos: Vec<str>,
+    server_closing: CancelToken,
+}
+
+priv fn drop_capnp_worker_init(move w: CapnpWorkerInit) {
+    let CapnpWorkerInit { app, options, store_opt, tls_cfg, alpn_protos, server_closing } = move w
+    let _ = app
+    let _ = options
+    let _ = tls_cfg
+    let _ = alpn_protos
+    if move store_opt is .Some(s) { s.release() }
+    server_closing.release()
+}
+
+priv fn share_attachment_store(store_opt: Option<AttachmentStore>) -> Option<AttachmentStore> {
+    match store_opt {
+        .Some(s) => .Some(s.share()),
+        .None => .None,
+    }
+}
+
+priv fn validate_capnp_server_framing(options: CapnpServerOptions) -> Result<(), str> {
+    let fopts = FramingOptions {
+        packed: options.framing == FramingMode.Packed,
+        zstd: options.framing == FramingMode.Zstd,
+        zstd_stream: options.framing == FramingMode.ZstdStream,
+        websocket: options.websocket,
+    }
+    try {
+        let _ = validate_framing_config(fopts)?
+        .Ok(())
+    } catch {
+        err => .Err(err.message()),
+    }
+}
+
+priv fn run_capnp_conn_worker_plain(
+    conn_ch: std.sync.Channel<CapnpConnJob>,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    app: App,
+    options: CapnpServerOptions,
+    store_opt: Option<AttachmentStore>,
+    server_closing: CancelToken,
+) needs { AppBackend, CapnpAuthenticator, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    loop {
+        let job_opt: Option<CapnpConnJob> = try {
+            .Some(conn_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        let CapnpConnJob { fd } = move job
+        let conn = ConnStream.plain(move fd)
+        let s_opt = share_attachment_store(store_opt)
+        serve_capnp_conn(move conn, app, options, move s_opt, server_closing, sub_ch)
+    }
+}
+
+priv fn run_capnp_conn_worker_tls(
+    conn_ch: std.sync.Channel<CapnpConnJob>,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    app: App,
+    options: CapnpServerOptions,
+    store_opt: Option<AttachmentStore>,
+    move srv: tls.TlsServer,
+    handshake_timeout_ms: u64,
+    server_closing: CancelToken,
+) needs { AppBackend, CapnpAuthenticator, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    loop {
+        let job_opt: Option<CapnpConnJob> = try {
+            .Some(conn_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        let CapnpConnJob { fd } = move job
+        if tls_server_handshake(srv, move fd, handshake_timeout_ms, server_closing) is .Some(stream) {
+            let conn = ConnStream.tls(move stream)
+            let s_opt = share_attachment_store(store_opt)
+            serve_capnp_conn(move conn, app, options, move s_opt, server_closing, sub_ch)
+        }
+    }
+    srv.close()
+}
+
+priv fn run_capnp_conn_worker(
+    conn_ch: std.sync.Channel<CapnpConnJob>,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    app: App,
+    options: CapnpServerOptions,
+    store_opt: Option<AttachmentStore>,
+    tls_cfg: Option<CapnpTlsConfig>,
+    alpn_protos: Vec<str>,
+    server_closing: CancelToken,
+) needs { AppBackend, CapnpAuthenticator, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    match tls_cfg {
+        .Some(cfg) => {
+            let timeout = if cfg.handshake_timeout_ms > 0u64 { cfg.handshake_timeout_ms } else { TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT }
+            match build_tls_server_from_pem(cfg.cert_pem, cfg.key_pem, alpn_protos) {
+                .Ok(srv) => run_capnp_conn_worker_tls(conn_ch, sub_ch, app, options, store_opt, move srv, timeout, server_closing),
+                .Err(_) => {},
+            }
+        },
+        .None => run_capnp_conn_worker_plain(conn_ch, sub_ch, app, options, store_opt, server_closing),
+    }
+}
+
+pub fn serve_capnp_until_cancelled(
+    listen: CapnpListen,
+    app: App,
+    options: CapnpServerOptions,
+    move store_opt: Option<AttachmentStore>,
+    stop: CancelToken,
+    ready_ch: std.sync.Channel<str>,
+) -> Result<(), str> needs { AppBackend, CapnpAuthenticator, std.sys.Net, std.sys.Unix, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    match validate_capnp_server_framing(options) {
+        .Ok(_) => {},
+        .Err(msg) => {
+            if move store_opt is .Some(s) { s.release() }
+            return .Err(msg)
+        },
+    }
+
+    let (listener_fd, bound_addr, is_unix, unix_path, tls_cfg_opt, alpn_protos): (std.os.Fd, str, bool, str, Option<CapnpTlsConfig>, Vec<str>) = match listen {
+        .Tcp { host, port } => {
+            let addr_res: Result<std.sys.SocketAddr, str> = try {
+                .Ok(std.sys.SocketAddr.parse_ip(host, port)?)
+            } catch {
+                std.Malformed { .. } => .Err("Invalid bind address: ${host}"),
+            }
+            let addr = match addr_res {
+                .Ok(a) => a,
+                .Err(msg) => {
+                    if move store_opt is .Some(s) { s.release() }
+                    return .Err(msg)
+                },
+            }
+            let fd_res: Result<std.os.Fd, str> = try {
+                .Ok(std.sys.Net.listen(addr, std.sys.ListenOptions { reuse_addr: true, backlog: 128i32 })?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            let fd = match move fd_res {
+                .Ok(f) => f,
+                .Err(msg) => {
+                    if move store_opt is .Some(s) { s.release() }
+                    return .Err(msg)
+                },
+            }
+            let actual_port: u16 = try {
+                std.sys.Net.local_port(fd)?
+            } catch {
+                std.sys.IoError { .. } => port,
+            }
+            let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+            let p_str = u64_to_str(actual_port.to_u64())
+            let addr_str = if options.websocket {
+                let path = if options.ws_path.len() > 0u64 { options.ws_path } else { "/capnp" }
+                "ws://${host}:${p_str}${path}"
+            } else {
+                "${host}:${p_str}"
+            }
+            (fd, addr_str, false, "", .None, [])
+        },
+        .Unix { path } => {
+            let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+            let fd_res: Result<std.os.Fd, str> = try {
+                .Ok(std.sys.Unix.listen(path, 128i32)?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            let fd = match move fd_res {
+                .Ok(f) => f,
+                .Err(msg) => {
+                    if move store_opt is .Some(s) { s.release() }
+                    return .Err(msg)
+                },
+            }
+            let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+            (fd, "unix://${path}", true, path.clone(), .None, [])
+        },
+        .Tls { host, port, tls: tls_cfg } => {
+            let protos: Vec<str> = if options.websocket {
+                ["http/1.1"]
+            } else {
+                [CAPNP_TLS_ALPN]
+            }
+            match build_tls_server_from_pem(tls_cfg.cert_pem, tls_cfg.key_pem, protos) {
+                .Ok(s) => s.close(),
+                .Err(msg) => {
+                    if move store_opt is .Some(st) { st.release() }
+                    return .Err(msg)
+                },
+            }
+            let addr_res: Result<std.sys.SocketAddr, str> = try {
+                .Ok(std.sys.SocketAddr.parse_ip(host, port)?)
+            } catch {
+                std.Malformed { .. } => .Err("Invalid bind address: ${host}"),
+            }
+            let addr = match addr_res {
+                .Ok(a) => a,
+                .Err(msg) => {
+                    if move store_opt is .Some(s) { s.release() }
+                    return .Err(msg)
+                },
+            }
+            let fd_res: Result<std.os.Fd, str> = try {
+                .Ok(std.sys.Net.listen(addr, std.sys.ListenOptions { reuse_addr: true, backlog: 128i32 })?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            let fd = match move fd_res {
+                .Ok(f) => f,
+                .Err(msg) => {
+                    if move store_opt is .Some(s) { s.release() }
+                    return .Err(msg)
+                },
+            }
+            let actual_port: u16 = try {
+                std.sys.Net.local_port(fd)?
+            } catch {
+                std.sys.IoError { .. } => port,
+            }
+            let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+            let p_str = u64_to_str(actual_port.to_u64())
+            let addr_str = if options.websocket {
+                let path = if options.ws_path.len() > 0u64 { options.ws_path } else { "/capnp" }
+                "wss://${host}:${p_str}${path}"
+            } else {
+                "${host}:${p_str}"
+            }
+            (fd, addr_str, false, "", .Some(tls_cfg.clone()), protos)
+        },
+    }
+
+    let _ = ready_ch.try_send(bound_addr)
+
+    let conn_ch: std.sync.Channel<CapnpConnJob> = std.sync.Channel.new(256u64)
+    let sub_ch: std.sync.Channel<ServerWorkJob> = std.sync.Channel.new(256u64)
+    let init_ch: std.sync.Channel<CapnpWorkerInit> = std.sync.Channel.new(CAPNP_CONN_WORKERS)
+    for _ in 0..CAPNP_CONN_WORKERS {
+        let wi = CapnpWorkerInit {
+            app: app.clone(),
+            options: options.clone(),
+            store_opt: share_attachment_store(store_opt),
+            tls_cfg: tls_cfg_opt.clone(),
+            alpn_protos: alpn_protos.clone(),
+            server_closing: stop.share(),
+        }
+        match init_ch.try_send(move wi) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => drop_capnp_worker_init(move item),
+        }
+    }
+
+    let poller_res: Result<std.sys.Poller, ()> = try {
+        let p = std.sys.Poll.open()?
+        std.sys.Poll.register_fd(
+            mut p,
+            listener_fd.borrow(),
+            std.sys.Token { raw: 1u64 },
+            std.sys.Interest.of(std.sys.InterestFlag.Readable),
+        )?
+        .Ok(p)
+    } catch {
+        std.sys.IoError { .. } => .Err(()),
+    }
+    let poller = match poller_res {
+        .Ok(p) => p,
+        .Err(_) => {
+            std.sys.Net.close_quiet(move listener_fd)
+            std.sync.Channel.close_drain<CapnpConnJob>(move conn_ch) { move j => drop_capnp_conn_job(move j) }
+            std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+            std.sync.Channel.close_drain<CapnpWorkerInit>(move init_ch) { move w => drop_capnp_worker_init(move w) }
+            if move store_opt is .Some(s) { s.release() }
+            return .Err("Failed to open poller for Cap'n Proto listener.")
+        },
+    }
+
+    scope {
+        let conn_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let sub_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..CAPNP_SUB_WORKERS {
+            let t = fork {
+                run_sub_runner_worker_pub(sub_ch)
+            }
+            sub_tasks.push_linear(move t)
+        }
+        for _ in 0..CAPNP_CONN_WORKERS {
+            let t = fork {
+                match init_ch.try_recv() {
+                    .Ok(wi) => {
+                        let CapnpWorkerInit { app: wa, options: wo, store_opt: ws, tls_cfg: wt, alpn_protos: wp, server_closing: wc } = move wi
+                        run_capnp_conn_worker(conn_ch, sub_ch, wa, wo, ws, wt, wp, wc)
+                        if move ws is .Some(s) { s.release() }
+                        wc.release()
+                    },
+                    .Err(_) => {},
+                }
+            }
+            conn_tasks.push_linear(move t)
+        }
+
+        let events: Vec<std.sys.PollEvent> = Vec.with_capacity(8u64)
+        loop {
+            if stop.is_cancelled() { break }
+            let accepted_opt: Option<std.os.Fd> = if is_unix {
+                events.clear()
+                let ready = try {
+                    std.sys.Poll.wait(mut poller, mut events, .Some(CAPNP_ACCEPT_SLICE_NS))?
+                } catch {
+                    std.sys.IoError { .. } => 0u64,
+                }
+                if ready == 0u64 {
+                    .None
+                } else {
+                    try { .Some(std.sys.Unix.accept(listener_fd)?) } catch { std.sys.IoError { .. } => .None }
+                }
+            } else {
+                let acc_res: Result<std.os.Fd, std.sys.IoKind> = try {
+                    .Ok(std.sys.Net.accept_nonblocking(listener_fd)?)
+                } catch {
+                    std.sys.IoError { kind, .. } => .Err(kind),
+                }
+                match move acc_res {
+                    .Ok(cfd) => .Some(cfd),
+                    .Err(std.sys.IoKind.WouldBlock) => {
+                        events.clear()
+                        let _ = try {
+                            let _ = std.sys.Poll.wait(mut poller, mut events, .Some(CAPNP_ACCEPT_SLICE_NS))?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false,
+                        }
+                        .None
+                    },
+                    .Err(_) => break,
+                }
+            }
+            if move accepted_opt is .Some(cfd) {
+                let _ = try { std.sys.Net.set_nonblocking(cfd, true)?; true } catch { std.sys.IoError { .. } => false }
+                match conn_ch.send(CapnpConnJob { fd: cfd }) {
+                    .Ok(_) => {},
+                    .Err(.Full { item }) | .Err(.Closed { item }) => drop_capnp_conn_job(move item),
+                }
+            }
+        }
+
+        conn_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move conn_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+        sub_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move sub_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+    }
+
+    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.Net.close_quiet(move listener_fd)
+    if is_unix && unix_path.len() > 0u64 {
+        let _ = try { std.sys.Fs.remove(unix_path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    std.sync.Channel.close_drain<CapnpConnJob>(move conn_ch) { move j => drop_capnp_conn_job(move j) }
+    std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+    std.sync.Channel.close_drain<CapnpWorkerInit>(move init_ch) { move w => drop_capnp_worker_init(move w) }
+    if move store_opt is .Some(s) { s.release() }
+    .Ok(())
+}
+
+priv linear struct MuxWorkerInit {
+    capnp_app: App,
+    capnp_options: CapnpServerOptions,
+    capnp_store_opt: Option<AttachmentStore>,
+    http_routes: HttpRouteTable,
+    tls_cfg: CapnpTlsConfig,
+    server_closing: CancelToken,
+}
+
+priv fn drop_mux_worker_init(move w: MuxWorkerInit) {
+    let MuxWorkerInit {
+        capnp_app, capnp_options, capnp_store_opt, http_routes,
+        tls_cfg, server_closing,
+    } = move w
+    let _ = capnp_app
+    let _ = capnp_options
+    let _ = tls_cfg
+    if move capnp_store_opt is .Some(s) { s.release() }
+    http_routes.release()
+    server_closing.release()
+}
+
+priv fn run_mux_conn_worker(
+    conn_ch: std.sync.Channel<CapnpConnJob>,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    pump_ch: std.sync.Channel<WebhookPumpJob>,
+    capnp_app: App,
+    capnp_options: CapnpServerOptions,
+    capnp_store_opt: Option<AttachmentStore>,
+    http_routes: HttpRouteTable,
+    tls_cfg: CapnpTlsConfig,
+    server_closing: CancelToken,
+) needs { AppBackend, CapnpAuthenticator, HttpRequestContext, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let tls_server = match build_tls_server_from_pem(tls_cfg.cert_pem, tls_cfg.key_pem, [CAPNP_TLS_ALPN, "http/1.1"]) {
+        .Ok(s) => s,
+        .Err(_) => return,
+    }
+    let timeout = if tls_cfg.handshake_timeout_ms > 0u64 {
+        tls_cfg.handshake_timeout_ms
+    } else {
+        TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT
+    }
+    loop {
+        let job_opt: Option<CapnpConnJob> = try {
+            .Some(conn_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        let CapnpConnJob { fd } = move job
+        let stream = match tls_server_handshake(tls_server, move fd, timeout, server_closing) {
+            .Some(s) => s,
+            .None => continue,
+        }
+        let conn = ConnStream.tls(move stream)
+        let negotiated = conn.alpn() ?? ""
+        if negotiated == CAPNP_TLS_ALPN {
+            let s_opt = share_attachment_store(capnp_store_opt)
+            serve_capnp_conn(move conn, capnp_app, capnp_options, move s_opt, server_closing, sub_ch)
+        } else if negotiated == "http/1.1" || negotiated.len() == 0u64 {
+            handle_http_connection(mut conn, http_routes, server_closing, sub_ch, pump_ch)
+            conn.lingering_close()
+        } else {
+            conn.shutdown_and_close()
+        }
+    }
+    tls_server.close()
+}
+
+pub fn serve_tls_alpn_until_cancelled(
+    host: str,
+    port: u16,
+    tls_cfg: CapnpTlsConfig,
+    capnp_app: App,
+    capnp_options: CapnpServerOptions,
+    move capnp_store_opt: Option<AttachmentStore>,
+    move http_routes: Vec<HttpRoute>,
+    stop: CancelToken,
+    ready_ch: std.sync.Channel<str>,
+) -> Result<(), str> needs { AppBackend, CapnpAuthenticator, HttpRequestContext, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let table = HttpRouteTable.from_routes(move http_routes)
+    if capnp_options.websocket {
+        table.release()
+        if move capnp_store_opt is .Some(s) { s.release() }
+        return .Err("TLS ALPN mux routes acidcat-capnp over raw TLS, not WebSocket.")
+    }
+    match validate_capnp_server_framing(capnp_options) {
+        .Ok(_) => {},
+        .Err(msg) => {
+            table.release()
+            if move capnp_store_opt is .Some(s) { s.release() }
+            return .Err(msg)
+        },
+    }
+    match build_tls_server_from_pem(tls_cfg.cert_pem, tls_cfg.key_pem, [CAPNP_TLS_ALPN, "http/1.1"]) {
+        .Ok(s) => s.close(),
+        .Err(msg) => {
+            table.release()
+            if move capnp_store_opt is .Some(st) { st.release() }
+            return .Err(msg)
+        },
+    }
+
+    let addr_res: Result<std.sys.SocketAddr, str> = try {
+        .Ok(std.sys.SocketAddr.parse_ip(host, port)?)
+    } catch {
+        std.Malformed { .. } => .Err("Invalid bind address: ${host}"),
+    }
+    let addr = match addr_res {
+        .Ok(a) => a,
+        .Err(msg) => {
+            table.release()
+            if move capnp_store_opt is .Some(s) { s.release() }
+            return .Err(msg)
+        },
+    }
+    let fd_res: Result<std.os.Fd, str> = try {
+        .Ok(std.sys.Net.listen(addr, std.sys.ListenOptions { reuse_addr: true, backlog: 128i32 })?)
+    } catch {
+        err => .Err(std.text.show(err)),
+    }
+    let listener_fd = match move fd_res {
+        .Ok(f) => f,
+        .Err(msg) => {
+            table.release()
+            if move capnp_store_opt is .Some(s) { s.release() }
+            return .Err(msg)
+        },
+    }
+    let actual_port: u16 = try {
+        std.sys.Net.local_port(listener_fd)?
+    } catch {
+        std.sys.IoError { .. } => port,
+    }
+    let _ = try { std.sys.Net.set_nonblocking(listener_fd, true)?; true } catch { std.sys.IoError { .. } => false }
+    let p_str = u64_to_str(actual_port.to_u64())
+    let _ = ready_ch.try_send("${host}:${p_str}")
+
+    let conn_ch: std.sync.Channel<CapnpConnJob> = std.sync.Channel.new(256u64)
+    let sub_ch: std.sync.Channel<ServerWorkJob> = std.sync.Channel.new(256u64)
+    let pump_ch: std.sync.Channel<WebhookPumpJob> = std.sync.Channel.new(128u64)
+    let init_ch: std.sync.Channel<MuxWorkerInit> = std.sync.Channel.new(CAPNP_CONN_WORKERS + 1u64)
+    for _ in 0..(CAPNP_CONN_WORKERS + 1u64) {
+        let wi = MuxWorkerInit {
+            capnp_app: capnp_app.clone(),
+            capnp_options: capnp_options.clone(),
+            capnp_store_opt: share_attachment_store(capnp_store_opt),
+            http_routes: table.share(),
+            tls_cfg: tls_cfg.clone(),
+            server_closing: stop.share(),
+        }
+        match init_ch.try_send(move wi) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => drop_mux_worker_init(move item),
+        }
+    }
+
+    let poller_res: Result<std.sys.Poller, ()> = try {
+        let p = std.sys.Poll.open()?
+        std.sys.Poll.register_fd(
+            mut p,
+            listener_fd.borrow(),
+            std.sys.Token { raw: 1u64 },
+            std.sys.Interest.of(std.sys.InterestFlag.Readable),
+        )?
+        .Ok(p)
+    } catch {
+        std.sys.IoError { .. } => .Err(()),
+    }
+    let poller = match poller_res {
+        .Ok(p) => p,
+        .Err(_) => {
+            std.sys.Net.close_quiet(move listener_fd)
+            std.sync.Channel.close_drain<CapnpConnJob>(move conn_ch) { move j => drop_capnp_conn_job(move j) }
+            std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+            std.sync.Channel.close_drain<WebhookPumpJob>(move pump_ch) { move j => j.release() }
+            std.sync.Channel.close_drain<MuxWorkerInit>(move init_ch) { move w => drop_mux_worker_init(move w) }
+            table.release()
+            if move capnp_store_opt is .Some(s) { s.release() }
+            return .Err("Failed to open poller for TLS ALPN listener.")
+        },
+    }
+
+    scope {
+        let conn_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let sub_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let webhook_tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..CAPNP_SUB_WORKERS {
+            let t = fork { run_sub_runner_worker_pub(sub_ch) }
+            sub_tasks.push_linear(move t)
+        }
+        for _ in 0..CAPNP_MUX_WEBHOOK_WORKERS {
+            let t = fork { run_webhook_pump_worker(pump_ch) }
+            webhook_tasks.push_linear(move t)
+        }
+        let reaper_task = fork {
+            match init_ch.try_recv() {
+                .Ok(wi) => {
+                    let MuxWorkerInit { capnp_app: ca, capnp_options: co, capnp_store_opt: cs, http_routes: hr, tls_cfg: tc, server_closing: wc } = move wi
+                    let _ = ca
+                    let _ = co
+                    let _ = tc
+                    if move cs is .Some(s) { s.release() }
+                    while !wc.is_cancelled() {
+                        for i in 0..hr.routes.len() {
+                            if hr.routes[i] is .Mcp { surface, .. } {
+                                let closed_ctx = surface.tick_leases()
+                                for pair in closed_ctx {
+                                    HttpRequestContext.close(pair.0, pair.1)
+                                }
+                            }
+                        }
+                        let _ = wc.wait_timeout(CAPNP_ACCEPT_SLICE_NS)
+                    }
+                    hr.release()
+                    wc.release()
+                },
+                .Err(_) => {},
+            }
+        }
+        for _ in 0..CAPNP_CONN_WORKERS {
+            let t = fork {
+                match init_ch.try_recv() {
+                    .Ok(wi) => {
+                        let MuxWorkerInit { capnp_app: ca, capnp_options: co, capnp_store_opt: cs, http_routes: hr, tls_cfg: tc, server_closing: wc } = move wi
+                        run_mux_conn_worker(conn_ch, sub_ch, pump_ch, ca, co, cs, hr, tc, wc)
+                        if move cs is .Some(s) { s.release() }
+                        hr.release()
+                        wc.release()
+                    },
+                    .Err(_) => {},
+                }
+            }
+            conn_tasks.push_linear(move t)
+        }
+
+        let events: Vec<std.sys.PollEvent> = Vec.with_capacity(8u64)
+        loop {
+            if stop.is_cancelled() { break }
+            let acc_res: Result<std.os.Fd, std.sys.IoKind> = try {
+                .Ok(std.sys.Net.accept_nonblocking(listener_fd)?)
+            } catch {
+                std.sys.IoError { kind, .. } => .Err(kind),
+            }
+            match move acc_res {
+                .Ok(cfd) => {
+                    let _ = try { std.sys.Net.set_nonblocking(cfd, true)?; true } catch { std.sys.IoError { .. } => false }
+                    match conn_ch.send(CapnpConnJob { fd: cfd }) {
+                        .Ok(_) => {},
+                        .Err(.Full { item }) | .Err(.Closed { item }) => drop_capnp_conn_job(move item),
+                    }
+                },
+                .Err(std.sys.IoKind.WouldBlock) => {
+                    events.clear()
+                    let _ = try {
+                        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(CAPNP_ACCEPT_SLICE_NS))?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false,
+                    }
+                },
+                .Err(_) => break,
+            }
+        }
+
+        conn_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move conn_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+        for i in 0..table.routes.len() {
+            if table.routes[i] is .Mcp { surface, .. } {
+                let closed_ctx = surface.close()
+                for pair in closed_ctx {
+                    HttpRequestContext.close(pair.0, pair.1)
+                }
+            }
+        }
+        pump_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move webhook_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+        sub_ch.close()
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move sub_tasks) { move task =>
+            std.tasks.Task.join_ok<()>(move task)
+        }
+        std.tasks.Task.join_ok<()>(move reaper_task)
+    }
+
+    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.Net.close_quiet(move listener_fd)
+    std.sync.Channel.close_drain<CapnpConnJob>(move conn_ch) { move j => drop_capnp_conn_job(move j) }
+    std.sync.Channel.close_drain<ServerWorkJob>(move sub_ch) { move j => j.release() }
+    std.sync.Channel.close_drain<WebhookPumpJob>(move pump_ch) { move j => j.release() }
+    std.sync.Channel.close_drain<MuxWorkerInit>(move init_ch) { move w => drop_mux_worker_init(move w) }
+    table.release()
+    if move capnp_store_opt is .Some(s) { s.release() }
+    .Ok(())
+}

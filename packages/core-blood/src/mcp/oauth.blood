@@ -1,0 +1,202 @@
+namespace acidcat.core
+
+pub struct McpOAuthOptions {
+    pub resource: str,
+    pub authorization_servers: Vec<str>,
+}
+
+pub struct McpOAuthDiscovery {
+    pub path: str,
+    pub metadata: std.json.Value,
+    pub challenge: str,
+    pub scopes: Map<str, str>,
+}
+
+priv fn validate_https_url(raw: str) -> Result<std.url.Url, str> {
+    if raw.contains("?") || raw.contains("#") {
+        return .Err("give an HTTPS URL without credentials, query or fragment")
+    }
+    let parsed: Result<std.url.Url, str> = try {
+        .Ok(std.url.parse(raw)?)
+    } catch {
+        std.Malformed { .. } => .Err("give an HTTPS URL without credentials, query or fragment"),
+    }
+    let u = match parsed {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if u.scheme != "https" || u.host.len() == 0u64 || u.userinfo.len() > 0u64 || u.query is .Some(_) || u.fragment is .Some(_) {
+        return .Err("give an HTTPS URL without credentials, query or fragment")
+    }
+    .Ok(u)
+}
+
+priv fn is_valid_oauth_scope(name: str) -> bool {
+    if name.len() == 0u64 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 65u8 && b <= 90u8)
+            || (b >= 97u8 && b <= 122u8)
+            || (b >= 48u8 && b <= 57u8)
+            || b == 46u8 || b == 95u8 || b == 58u8 || b == 45u8
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn collect_oauth_scopes(access: std.json.Value, mut names: Set<str>, depth: u64) -> bool {
+    if depth > 64u64 { return false }
+    match access {
+        .Str { value } => {
+            if value != PUBLIC_ACCESS {
+                let _ = names.insert(value.clone())
+            }
+            false
+        },
+        .Object { .. } => {
+            let m = json_obj_to_map(access)
+            let alternatives = m.get_view("any") is .Some(_)
+            for k in m.keys_view() {
+                if m.get_view(k) is .Some(v) {
+                    if v.to_owned() is .List { items } {
+                        for i in 0..items.len() {
+                            if collect_oauth_scopes(items.get(i).clone(), mut names, depth + 1u64) {
+                                alternatives = true
+                            }
+                        }
+                    }
+                }
+            }
+            alternatives
+        },
+        .Null | .Bool { .. } | .Number { .. } | .List { .. } => false,
+    }
+}
+
+priv fn ordered_oauth_scopes(declared: Vec<str>, names: Set<str>) -> Result<Vec<str>, str> {
+    let out: Vec<str> = []
+    for name in declared {
+        if names.contains(name) {
+            if !is_valid_oauth_scope(name) {
+                return .Err("invalid OAuth scope")
+            }
+            out.push(name.clone())
+        }
+    }
+    .Ok(out)
+}
+
+pub fn McpOAuthDiscovery.new(
+    opts: McpOAuthOptions,
+    target_catalog: std.json.Value,
+) -> Result<McpOAuthDiscovery, str> {
+    let u = match validate_https_url(opts.resource) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if opts.authorization_servers.len() == 0u64 {
+        return .Err("give at least one authorization server")
+    }
+    for issuer in opts.authorization_servers {
+        match validate_https_url(issuer) {
+            .Ok(_) => {},
+            .Err(e) => return .Err(e),
+        }
+    }
+    let clean_path = u.path.clone()
+    if clean_path.ends_with("/") {
+        clean_path = clean_path[0..(clean_path.len() - 1u64)].clone()
+    }
+    let path = "${MCP_OAUTH_PATH}${clean_path}"
+    let authority = match u.port {
+        .Some(p) => {
+            let ps = u64_to_str(p.to_u64())
+            "${u.host}:${ps}"
+        },
+        .None => u.host.clone(),
+    }
+    let challenge = "Bearer resource_metadata=\"https://${authority}${path}\""
+
+    let declared: Vec<str> = match json_get(target_catalog, "scopes") {
+        .Some(v) => json_as_string_vec(v) ?? [],
+        .None => [],
+    }
+    let used: Set<str> = Set.new()
+    let scopes: Map<str, str> = Map.new()
+
+    let members: Vec<str> = ["capabilities", "events"]
+    for member in members {
+        let .Some(ops) = json_get(target_catalog, member) else { continue }
+        if !ops.is_object() { continue }
+        for id in json_obj_sorted_keys(ops) {
+            let .Some(entry) = json_get(ops, id) else { continue }
+            let .Some(access) = json_get(entry, "access") else { continue }
+            let op_names: Set<str> = Set.new()
+            let alternatives = collect_oauth_scopes(access, mut op_names, 0u64)
+            for s in op_names.items_view() {
+                let _ = used.insert(s.clone())
+            }
+            if !alternatives {
+                let ord = match ordered_oauth_scopes(declared, op_names) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let key = if member == "capabilities" { mcp_tool_name(id) } else { id.clone() }
+                scopes.insert(key, std.text.join(ord, " "))
+            }
+        }
+    }
+
+    let meta_entries: Vec<(str, std.json.Value)> = [
+        ("resource", json_str(opts.resource)),
+        ("authorization_servers", json_strings(opts.authorization_servers)),
+    ]
+    let supported = match ordered_oauth_scopes(declared, used) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if supported.len() > 0u64 {
+        meta_entries.push(("scopes_supported", json_strings(supported)))
+    }
+    .Ok(McpOAuthDiscovery {
+        path,
+        metadata: json_object(move meta_entries),
+        challenge,
+        scopes,
+    })
+}
+
+pub fn McpOAuthDiscovery.matches(d: McpOAuthDiscovery, raw_path: str) -> bool {
+    raw_path == MCP_OAUTH_PATH || raw_path == d.path
+}
+
+pub fn McpOAuthDiscovery.decorate_refusal(
+    d: McpOAuthDiscovery,
+    req_headers: Vec<HttpHeader>,
+    refusal: HttpRefusal,
+) -> HttpRefusal {
+    if refusal.status != 401u16 {
+        return refusal.clone()
+    }
+    let val = d.challenge.clone()
+    if headers_get(req_headers, "Mcp-Name") is .Some(mcp_name) {
+        if d.scopes.get_view(mcp_name) is .Some(scope_view) {
+            let scope = scope_view.to_owned()
+            if scope.len() > 0u64 {
+                val = "${val}, scope=\"${scope}\""
+            }
+        }
+    }
+    let kept: Vec<HttpHeader> = []
+    for h in refusal.headers {
+        if !ascii_eq_ignore_case(h.name, "WWW-Authenticate") {
+            kept.push(h.clone())
+        }
+    }
+    kept.push(HttpHeader.new("WWW-Authenticate", val))
+    HttpRefusal {
+        status: refusal.status,
+        message: refusal.message.clone(),
+        headers: kept,
+    }
+}

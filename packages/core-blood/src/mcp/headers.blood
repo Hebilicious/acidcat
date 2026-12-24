@@ -1,0 +1,167 @@
+namespace acidcat.core
+
+priv const MCP_HDR_BASE64_PREFIX: str = "=?base64?"
+priv const MCP_HDR_BASE64_SUFFIX: str = "?="
+
+pub fn mcp_decode_header_value(value: str) -> Option<str> {
+    let min_len = MCP_HDR_BASE64_PREFIX.len() + MCP_HDR_BASE64_SUFFIX.len()
+    let sentinel = value.len() >= min_len
+        && value.starts_with(MCP_HDR_BASE64_PREFIX)
+        && value.ends_with(MCP_HDR_BASE64_SUFFIX)
+    if !sentinel {
+        for i in 0..value.len() {
+            let b = value.byte(i)
+            if !(b == 9u8 || (b >= 32u8 && b <= 126u8)) {
+                return .None
+            }
+        }
+        return .Some(value.clone())
+    }
+    let encoded = value[MCP_HDR_BASE64_PREFIX.len()..(value.len() - MCP_HDR_BASE64_SUFFIX.len())].clone()
+    let encoded_bytes = std.bytes.of_str(encoded)
+    let raw_opt: Option<Vec<u8>> = try {
+        .Some(std.enc.base64_decode_vec(encoded_bytes.view_of(), std.enc.Base64.Standard)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(raw) = raw_opt else { return .None }
+    try {
+        .Some(std.text.from_utf8_slice(raw.view_of())?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv struct McpHeaderProp {
+    header: str,
+    path: Vec<str>,
+}
+
+priv struct McpHeaderWalk {
+    schema: std.json.Value,
+    path: Vec<str>,
+}
+
+priv fn mcp_header_properties(schema: std.json.Value) -> Vec<McpHeaderProp> {
+    let found: Vec<McpHeaderProp> = []
+    let pending: Vec<McpHeaderWalk> = [McpHeaderWalk { schema: schema.clone(), path: [] }]
+    while pending.len() > 0u64 {
+        let cur_opt: Option<McpHeaderWalk> = try { .Some(pending.pop()?) } catch { std.NotFound { .. } => .None }
+        let .Some(cur) = cur_opt else { break }
+        let .Some(props) = json_get(cur.schema, "properties") else { continue }
+        if !props.is_object() { continue }
+        let keys = json_obj_sorted_keys(props)
+        let idx = keys.len()
+        while idx > 0u64 {
+            idx = idx - 1u64
+            let .Some(name_view) = keys.get_view(idx) else { continue }
+            let name = name_view.to_owned()
+            let .Some(prop) = json_get(props, name) else { continue }
+            if !prop.is_object() { continue }
+            let next_path = cur.path.clone()
+            next_path.push(name)
+            if json_get_str(prop, "x-mcp-header") is .Some(h_name) {
+                found.push(McpHeaderProp { header: h_name, path: next_path.clone() })
+            }
+            pending.push(McpHeaderWalk { schema: prop, path: next_path })
+        }
+    }
+    found
+}
+
+priv fn mcp_argument_at(arguments: std.json.Value, path: Vec<str>) -> Option<std.json.Value> {
+    let cur = arguments.clone()
+    for key in path {
+        if !cur.is_object() { return .None }
+        let .Some(next) = json_get(cur, key) else { return .None }
+        cur = next
+    }
+    .Some(cur)
+}
+
+priv fn mcp_header_agrees(header_val: Option<str>, arg_val: Option<std.json.Value>) -> bool {
+    match arg_val {
+        .None => return header_val is .None,
+        .Some(.Null) => return header_val is .None,
+        .Some(val) => {
+            let .Some(raw_h) = header_val else { return false }
+            let .Some(decoded) = mcp_decode_header_value(raw_h) else { return false }
+            match val {
+                .Str { value } => value == decoded,
+                .Bool { value } => if value { decoded == "true" } else { decoded == "false" },
+                .Number { .. } => {
+                    let .Some(f) = json_as_f64(val) else { return false }
+                    if f.trunc() != f || f.abs() > MCP_MAX_SAFE_INT_F64 {
+                        return false
+                    }
+                    let trimmed = decoded.trim()
+                    if trimmed.len() == 0u64 { return false }
+                    let parsed_opt: Option<f64> = try {
+                        .Some(std.num.parse_f64(trimmed)?)
+                    } catch {
+                        std.Malformed { .. } => .None,
+                    }
+                    match parsed_opt {
+                        .Some(parsed) => parsed == f,
+                        .None => false,
+                    }
+                },
+                .Null | .List { .. } | .Object { .. } => false,
+            }
+        },
+    }
+}
+
+pub fn mcp_header_mismatch(
+    headers: Vec<HttpHeader>,
+    method: str,
+    params: std.json.Value,
+    input_schema: Option<std.json.Value>,
+) -> Option<str> {
+    let m_hdr = headers_get(headers, "Mcp-Method")
+    let method_ok = match m_hdr {
+        .Some(v) => v == method,
+        .None => false,
+    }
+    if !method_ok {
+        return .Some("The Mcp-Method header does not agree with the method of the request.")
+    }
+
+    let member = if mcp_named_methods().contains(method) {
+        "name"
+    } else if mcp_uri_named_methods().contains(method) {
+        "uri"
+    } else {
+        ""
+    }
+    if member.len() > 0u64 {
+        let name_opt = json_get_str(params, member)
+        let dec_opt: Option<str> = match headers_get(headers, "Mcp-Name") {
+            .Some(v) => mcp_decode_header_value(v),
+            .None => .None,
+        }
+        let agrees = match (name_opt, dec_opt) {
+            (.Some(n), .Some(d)) => n == d,
+            _ => false,
+        }
+        if !agrees {
+            return .Some("The Mcp-Name header does not agree with params.${member}.")
+        }
+    }
+
+    if input_schema is .Some(schema) {
+        let args_opt = json_get(params, "arguments")
+        for prop in mcp_header_properties(schema) {
+            let arg_val: Option<std.json.Value> = match args_opt {
+                .Some(args) => mcp_argument_at(args, prop.path),
+                .None => .None,
+            }
+            let h_val = headers_get(headers, "Mcp-Param-${prop.header}")
+            if !mcp_header_agrees(h_val, arg_val) {
+                let path_str = std.text.join(prop.path, ".")
+                return .Some("The Mcp-Param-${prop.header} header does not agree with params.arguments.${path_str}.")
+            }
+        }
+    }
+    .None
+}

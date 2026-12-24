@@ -1,0 +1,765 @@
+namespace acidcat.core
+
+pub const MCP_SERVER_INFO_KEY: str = "io.modelcontextprotocol/serverInfo"
+pub const MCP_CODE_METHOD_NOT_FOUND: i64 = -32601i64
+pub const MCP_CODE_UNSUPPORTED_VERSION: i64 = -32022i64
+pub const MCP_CODE_INVALID_REQUEST: i64 = -32600i64
+pub const MCP_CODE_PARSE_ERROR: i64 = -32700i64
+pub const MCP_MAX_SAFE_INT_F64: f64 = 9007199254740991.0
+
+pub fn mcp_handshake_versions() -> Vec<str> {
+    ["2025-11-25", "2025-06-18"]
+}
+
+pub struct RpcError {
+    pub code: i64,
+    pub message: str,
+    pub data: Option<std.json.Value> = .None,
+}
+
+pub fn RpcError.new(code: i64, message: str) -> RpcError {
+    RpcError { code, message: message.clone(), data: .None }
+}
+
+pub fn RpcError.with_data(e: RpcError, move data: std.json.Value) -> RpcError {
+    RpcError { code: e.code, message: e.message.clone(), data: .Some(move data) }
+}
+
+pub fn RpcError.to_json(e: RpcError) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("code", json_int(e.code)),
+        ("message", json_str(e.message)),
+    ]
+    if e.data is .Some(d) {
+        entries.push(("data", d.clone()))
+    }
+    json_object(move entries)
+}
+
+pub fn mcp_invalid_params_error(message: str) -> RpcError {
+    RpcError.new(MCP_EVENT_ERR_INVALID_PARAMS, message)
+}
+
+pub fn mcp_unsupported_delivery_error(mode: str) -> RpcError {
+    RpcError.new(MCP_EVENT_ERR_UNSUPPORTED, "Unsupported").with_data(json_object([
+        ("feature", json_str("deliveryMode")),
+        ("value", json_str(mode)),
+    ]))
+}
+
+pub fn mcp_rpc_ok_response(id: std.json.Value, result: std.json.Value) -> std.json.Value {
+    json_object([
+        ("jsonrpc", json_str("2.0")),
+        ("id", id.clone()),
+        ("result", result.clone()),
+    ])
+}
+
+pub fn mcp_rpc_err_response(id: std.json.Value, err: RpcError) -> std.json.Value {
+    json_object([
+        ("jsonrpc", json_str("2.0")),
+        ("id", id.clone()),
+        ("error", err.to_json()),
+    ])
+}
+
+pub fn mcp_server_info_meta(name: str, version: str) -> std.json.Value {
+    json_object([
+        (MCP_SERVER_INFO_KEY, json_object([
+            ("name", json_str(name)),
+            ("version", json_str(version)),
+        ])),
+    ])
+}
+
+pub fn mcp_canonical_json(value: std.json.Value) -> str {
+    try {
+        acidcat.catalog.canonical_json(value)?
+    } catch {
+        acidcat.catalog.CatalogError { .. } => json_encode_compact(value),
+    }
+}
+
+pub fn mcp_tool_name(id: str) -> str {
+    id.replace(".", "_")
+}
+
+pub fn mcp_capability_id_by_tool_name(session: Session, name: str) -> Option<str> needs { AppBackend } {
+    if name.contains(".") || !name.contains("_") {
+        return .None
+    }
+    let id = name.replace("_", ".")
+    if session.availability(id) is .None {
+        return .None
+    }
+    .Some(id)
+}
+
+priv fn mcp_tool_input_schema(cap_obj: std.json.Value, defs: Map<str, std.json.Value>) -> std.json.Value {
+    match json_get(cap_obj, "input") {
+        .Some(in_schema) => if in_schema.is_object() {
+            bundle_schema(in_schema, defs)
+        } else {
+            json_object([("type", json_str("object"))])
+        },
+        .None => json_object([("type", json_str("object"))]),
+    }
+}
+
+pub fn mcp_list_tools(session: Session, text_only: bool) -> std.json.Value needs { AppBackend } {
+    let catalog = session.catalog()
+    let defs = defs_map(catalog)
+    let caps_opt = json_get(catalog, "capabilities")
+    let tools: Vec<std.json.Value> = []
+    for id in session.capability_ids() {
+        let .Some(avail) = session.availability(id) else { continue }
+        if !avail.available { continue }
+        let .Some(caps_val) = caps_opt else { continue }
+        let .Some(cap_obj) = json_get(caps_val, id) else { continue }
+        if !cap_obj.is_object() { continue }
+
+        let desc = json_get(cap_obj, "description") ?? json_str("")
+        let entries: Vec<(str, std.json.Value)> = [
+            ("name", json_str(mcp_tool_name(id))),
+            ("description", desc),
+            ("inputSchema", mcp_tool_input_schema(cap_obj, defs)),
+        ]
+        if !text_only {
+            if json_get(cap_obj, "output") is .Some(out_schema) {
+                if out_schema.is_object() {
+                    let bundled = bundle_schema(out_schema, defs)
+                    if json_get_str(bundled, "type") == .Some("object") {
+                        entries.push(("outputSchema", bundled))
+                    }
+                }
+            }
+        }
+        let read_only = json_get_bool(cap_obj, "readOnly") ?? false
+        let ann_entries: Vec<(str, std.json.Value)> = [("readOnlyHint", json_bool(read_only))]
+        if json_get(cap_obj, "destructive") is .Some(dest) {
+            ann_entries.push(("destructiveHint", dest))
+        }
+        if json_get(cap_obj, "idempotent") is .Some(idemp) {
+            ann_entries.push(("idempotentHint", idemp))
+        }
+        entries.push(("annotations", json_object(move ann_entries)))
+        tools.push(json_object(move entries))
+    }
+    json_array(move tools)
+}
+
+pub fn mcp_serves_events(session: Session) -> bool {
+    session.event_ids().len() > 0u64
+}
+
+pub fn mcp_input_schema_for(
+    session: Session,
+    method: str,
+    params: std.json.Value,
+) -> Option<std.json.Value> needs { AppBackend } {
+    let .Some(name) = json_get_str(params, "name") else { return .None }
+    let catalog = session.catalog()
+    let defs = defs_map(catalog)
+    if method == "tools/call" {
+        let .Some(id) = mcp_capability_id_by_tool_name(session, name) else { return .None }
+        let .Some(avail) = session.availability(id) else { return .None }
+        if !avail.available { return .None }
+        let .Some(caps_val) = json_get(catalog, "capabilities") else { return .None }
+        let .Some(cap_obj) = json_get(caps_val, id) else { return .None }
+        if !cap_obj.is_object() { return .None }
+        return .Some(mcp_tool_input_schema(cap_obj, defs))
+    }
+    if !method.starts_with("events/") || !mcp_serves_events(session) {
+        return .None
+    }
+    let .Some(evs_val) = json_get(catalog, "events") else { return .None }
+    let .Some(ev_obj) = json_get(evs_val, name) else { return .None }
+    if !ev_obj.is_object() { return .None }
+    let .Some(in_schema) = json_get(ev_obj, "input") else { return .None }
+    if !in_schema.is_object() { return .None }
+    .Some(bundle_schema(in_schema, defs))
+}
+
+pub fn mcp_has_object_output(session: Session, id: str) -> bool {
+    let catalog = session.catalog()
+    let defs = defs_map(catalog)
+    let .Some(caps_val) = json_get(catalog, "capabilities") else { return false }
+    let .Some(cap_obj) = json_get(caps_val, id) else { return false }
+    let .Some(out_schema) = json_get(cap_obj, "output") else { return false }
+    if !out_schema.is_object() { return false }
+    let bundled = bundle_schema(out_schema, defs)
+    json_get_str(bundled, "type") == .Some("object")
+}
+
+pub fn mcp_tool_result(outcome: Outcome, has_output_schema: bool) -> std.json.Value {
+    match outcome {
+        .CallFailure { failure } => {
+            let raw = json_encode_compact(failure.to_json())
+            let content = json_array([json_object([
+                ("type", json_str("text")),
+                ("text", json_str(raw)),
+            ])])
+            json_object([
+                ("content", content),
+                ("isError", json_bool(true)),
+            ])
+        },
+        .Failure { error } => {
+            let raw = json_encode_compact(json_object([
+                ("ok", json_bool(false)),
+                ("error", error.clone()),
+            ]))
+            let content = json_array([json_object([
+                ("type", json_str("text")),
+                ("text", json_str(raw)),
+            ])])
+            json_object([
+                ("content", content),
+                ("isError", json_bool(true)),
+            ])
+        },
+        .Value { value, negative } => {
+            let raw = json_encode_compact(value)
+            let content = json_array([json_object([
+                ("type", json_str("text")),
+                ("text", json_str(raw)),
+            ])])
+            let entries: Vec<(str, std.json.Value)> = [("content", content)]
+            if has_output_schema {
+                entries.push(("structuredContent", value.clone()))
+            }
+            if negative {
+                entries.push(("isError", json_bool(true)))
+            }
+            json_object(move entries)
+        },
+    }
+}
+
+pub struct McpToolCallTarget {
+    pub id: str,
+    pub input: std.json.Value,
+    pub has_output_schema: bool,
+}
+
+pub fn mcp_resolve_tool_call(
+    session: Session,
+    params: std.json.Value,
+    text_only: bool,
+) -> Result<McpToolCallTarget, RpcError> needs { AppBackend } {
+    let name = json_get_str(params, "name") ?? ""
+    let .Some(id) = mcp_capability_id_by_tool_name(session, name) else {
+        return .Err(RpcError.new(MCP_UNKNOWN_TOOL, "Tool '${name}' not found"))
+    }
+    let .Some(avail) = session.availability(id) else {
+        return .Err(RpcError.new(MCP_UNKNOWN_TOOL, "Tool '${name}' not found"))
+    }
+    if !avail.available {
+        return .Err(RpcError.new(MCP_UNKNOWN_TOOL, "Tool '${name}' not found"))
+    }
+    let input = json_get(params, "arguments") ?? json_object([])
+    let has_out = !text_only && mcp_has_object_output(session, id)
+    .Ok(McpToolCallTarget { id, input, has_output_schema: has_out })
+}
+
+@derive(Copy)
+pub struct McpCapabilityFlags {
+    pub list_changed: bool = false,
+    pub attachments: bool = false,
+}
+
+pub fn mcp_server_capabilities(
+    session: Session,
+    skills: Vec<ServedSkill>,
+    flags: McpCapabilityFlags,
+) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("tools", json_object([("listChanged", json_bool(flags.list_changed))])),
+    ]
+    let ext_entries: Vec<(str, std.json.Value)> = []
+    if mcp_serves_events(session) {
+        ext_entries.push((MCP_EVENTS_EXTENSION, json_object([])))
+    }
+    let has_resources = flags.attachments || skills.len() > 0u64
+    if skills.len() > 0u64 {
+        ext_entries.push((MCP_SKILLS_EXTENSION, json_object([])))
+    }
+    if has_resources {
+        entries.push(("resources", json_object([])))
+    }
+    if ext_entries.len() > 0u64 {
+        entries.push(("extensions", json_object(move ext_entries)))
+    }
+    json_object(move entries)
+}
+
+@derive(Copy)
+pub struct McpEventDeliveryFlags {
+    pub poll: bool = true,
+    pub webhook: bool = false,
+}
+
+pub fn mcp_list_events(session: Session, flags: McpEventDeliveryFlags) -> std.json.Value {
+    let catalog = session.catalog()
+    let defs = defs_map(catalog)
+    let evs_opt = json_get(catalog, "events")
+    let modes: Vec<str> = ["push"]
+    if flags.poll {
+        modes.push("poll")
+    }
+    if flags.webhook {
+        modes.push("webhook")
+    }
+    let list: Vec<std.json.Value> = []
+    for id in session.event_ids() {
+        let .Some(evs_val) = evs_opt else { continue }
+        let .Some(ev_obj) = json_get(evs_val, id) else { continue }
+        if !ev_obj.is_object() { continue }
+        let in_schema = match json_get(ev_obj, "input") {
+            .Some(s) => if s.is_object() { bundle_schema(s, defs) } else { json_object([("type", json_str("object"))]) },
+            .None => json_object([("type", json_str("object"))]),
+        }
+        let payload_schema = match json_get(ev_obj, "payload") {
+            .Some(s) => if s.is_object() { bundle_schema(s, defs) } else { json_object([("type", json_str("object"))]) },
+            .None => json_object([("type", json_str("object"))]),
+        }
+        let desc = json_get(ev_obj, "description") ?? json_str("")
+        list.push(json_object([
+            ("name", json_str(id)),
+            ("description", desc),
+            ("delivery", json_strings(modes)),
+            ("inputSchema", in_schema),
+            ("payloadSchema", payload_schema),
+        ]))
+    }
+    json_array(move list)
+}
+
+@derive(std.Eq, Copy)
+pub enum McpMaxAgeKind {
+    Absent,
+    Valid,
+    Invalid,
+}
+
+@derive(Copy)
+pub struct McpMaxAge {
+    pub kind: McpMaxAgeKind,
+    pub value: u64,
+}
+
+pub fn McpMaxAge.subscribe_option(m: McpMaxAge) -> Option<f64> {
+    match m.kind {
+        .Absent => .None,
+        .Valid => .Some(m.value.to_f64()),
+        .Invalid => .Some(-1.0),
+    }
+}
+
+priv fn parse_mcp_max_age(params: std.json.Value) -> McpMaxAge {
+    let .Some(raw) = json_get(params, "maxAgeMs") else {
+        return McpMaxAge { kind: McpMaxAgeKind.Absent, value: 0u64 }
+    }
+    if raw is .Null {
+        return McpMaxAge { kind: McpMaxAgeKind.Absent, value: 0u64 }
+    }
+    let .Some(f) = json_as_f64(raw) else {
+        return McpMaxAge { kind: McpMaxAgeKind.Invalid, value: 0u64 }
+    }
+    if is_valid_max_age_ms(f) {
+        return McpMaxAge { kind: McpMaxAgeKind.Valid, value: f.to_u64() }
+    }
+    McpMaxAge { kind: McpMaxAgeKind.Invalid, value: 0u64 }
+}
+
+pub struct McpSubscriptionParams {
+    pub name: str,
+    pub input: std.json.Value,
+    pub cursor: Option<str>,
+    pub max_age: McpMaxAge,
+}
+
+pub fn mcp_parse_subscription_params(params: std.json.Value) -> Result<McpSubscriptionParams, RpcError> {
+    let cursor: Option<str> = match json_get(params, "cursor") {
+        .None => .None,
+        .Some(.Null) => .None,
+        .Some(.Str { value }) => .Some(value),
+        .Some(_) => return .Err(mcp_invalid_params_error("cursor must be a string or null.")),
+    }
+    let max_age = parse_mcp_max_age(params)
+    let name = json_get_str(params, "name") ?? ""
+    let input = json_get(params, "arguments") ?? json_object([])
+    .Ok(McpSubscriptionParams { name, input, cursor, max_age })
+}
+
+pub fn mcp_heartbeat_grant(params: std.json.Value, deployment_ms: u64) -> Result<u64, RpcError> {
+    let .Some(raw) = json_get(params, "heartbeatMs") else {
+        return .Ok(deployment_ms)
+    }
+    if raw is .Null {
+        return .Ok(deployment_ms)
+    }
+    let .Some(f) = json_as_f64(raw) else {
+        return .Err(mcp_invalid_params_error("heartbeatMs must be a positive integer or null."))
+    }
+    if !std.f64.is_finite(f) || f < 1.0 || f.trunc() != f || f > MCP_MAX_SAFE_INT_F64 {
+        return .Err(mcp_invalid_params_error("heartbeatMs must be a positive integer or null."))
+    }
+    let ms = f.to_u64()
+    if ms < MCP_HEARTBEAT_MIN_MS {
+        return .Ok(MCP_HEARTBEAT_MIN_MS)
+    }
+    if ms > MCP_HEARTBEAT_MAX_MS {
+        return .Ok(MCP_HEARTBEAT_MAX_MS)
+    }
+    .Ok(ms)
+}
+
+pub fn mcp_subscribe_error(failure: CallFailure) -> RpcError {
+    match failure.kind {
+        .UnknownCapability => RpcError.new(MCP_EVENT_ERR_NOT_FOUND, failure.message)
+            .with_data(json_object([("kind", json_str("event"))])),
+        .Unauthenticated => RpcError.new(MCP_EVENT_ERR_FORBIDDEN, failure.message)
+            .with_data(json_object([("kind", json_str("unauthenticated"))])),
+        .Forbidden => RpcError.new(MCP_EVENT_ERR_FORBIDDEN, failure.message)
+            .with_data(json_object([("kind", json_str("forbidden"))])),
+        .RateLimited => {
+            let entries: Vec<(str, std.json.Value)> = [("kind", json_str("rate-limited"))]
+            if failure.effective_retry_after() is .Some(sec) {
+                entries.push(("retryAfterSeconds", json_uint(sec)))
+            }
+            RpcError.new(MCP_EVENT_ERR_RESOURCE_EXHAUSTED, failure.message)
+                .with_data(json_object(move entries))
+        },
+        .Unavailable => {
+            let entries: Vec<(str, std.json.Value)> = [("kind", json_str("unavailable"))]
+            if failure.effective_retry_after() is .Some(sec) {
+                entries.push(("retryAfterSeconds", json_uint(sec)))
+            }
+            RpcError.new(MCP_EVENT_ERR_INTERNAL, failure.message)
+                .with_data(json_object(move entries))
+        },
+        .InvalidInput => mcp_invalid_params_error(failure.message),
+        .Cancelled | .Internal => RpcError.new(MCP_EVENT_ERR_INTERNAL, failure.message),
+    }
+}
+
+pub fn mcp_occurrence_without_truncated(occ: Occurrence) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("eventId", json_str(occ.event_id)),
+        ("name", json_str(occ.name)),
+        ("timestamp", json_str(occ.timestamp)),
+        ("data", occ.data.clone()),
+    ]
+    if occ.cursor is .Some(c) {
+        if c.len() > 0u64 {
+            entries.push(("cursor", json_str(c)))
+        }
+    }
+    json_object(move entries)
+}
+
+pub fn mcp_active_notification(
+    sub_id: std.json.Value,
+    truncated: bool,
+    heartbeat_ms: u64,
+    cursor: Option<str>,
+) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("truncated", json_bool(truncated)),
+        ("heartbeatMs", json_uint(heartbeat_ms)),
+        ("_meta", json_object([(MCP_SUBSCRIPTION_ID, sub_id.clone())])),
+    ]
+    if cursor is .Some(c) {
+        if c.len() > 0u64 {
+            entries.push(("cursor", json_str(c)))
+        }
+    }
+    json_object([
+        ("jsonrpc", json_str("2.0")),
+        ("method", json_str("notifications/events/active")),
+        ("params", json_object(move entries)),
+    ])
+}
+
+pub fn mcp_event_notification(sub_id: std.json.Value, occ: Occurrence) -> std.json.Value {
+    let params = json_obj_set(
+        mcp_occurrence_without_truncated(occ),
+        "_meta",
+        json_object([(MCP_SUBSCRIPTION_ID, sub_id.clone())]),
+    )
+    json_object([
+        ("jsonrpc", json_str("2.0")),
+        ("method", json_str("notifications/events/event")),
+        ("params", params),
+    ])
+}
+
+pub fn mcp_heartbeat_notification(sub_id: std.json.Value, last_cursor: Option<str>) -> std.json.Value {
+    let cursor_val = match last_cursor {
+        .Some(c) => json_str(c),
+        .None => json_null(),
+    }
+    json_object([
+        ("jsonrpc", json_str("2.0")),
+        ("method", json_str("notifications/events/heartbeat")),
+        ("params", json_object([
+            ("cursor", cursor_val),
+            ("_meta", json_object([(MCP_SUBSCRIPTION_ID, sub_id.clone())])),
+        ])),
+    ])
+}
+
+pub fn mcp_terminated_notification(sub_id: std.json.Value, message: str) -> std.json.Value {
+    json_object([
+        ("jsonrpc", json_str("2.0")),
+        ("method", json_str("notifications/events/terminated")),
+        ("params", json_object([
+            ("error", json_object([
+                ("code", json_int(MCP_EVENT_ERR_INTERNAL)),
+                ("message", json_str(message)),
+            ])),
+            ("_meta", json_object([(MCP_SUBSCRIPTION_ID, sub_id.clone())])),
+        ])),
+    ])
+}
+
+pub fn mcp_stream_complete_result(sub_id: std.json.Value, result_meta: std.json.Value) -> std.json.Value {
+    let meta = json_obj_set(result_meta, MCP_SUBSCRIPTION_ID, sub_id.clone())
+    json_object([
+        ("jsonrpc", json_str("2.0")),
+        ("id", sub_id.clone()),
+        ("result", json_object([
+            ("resultType", json_str("complete")),
+            ("_meta", meta),
+        ])),
+    ])
+}
+
+pub fn mcp_is_attachment_uri(uri: str) -> bool {
+    uri.starts_with("${MCP_ATTACHMENT_SCHEME}://")
+}
+
+pub fn mcp_parse_attachment_uri(uri: str) -> Option<str> {
+    let prefix = "${MCP_ATTACHMENT_SCHEME}://"
+    if !uri.starts_with(prefix) {
+        return .None
+    }
+    let handle = uri[prefix.len()..uri.len()].clone()
+    if !is_attachment_handle(handle) {
+        return .None
+    }
+    .Some(handle)
+}
+
+pub fn mcp_read_attachment_resource(
+    uri: str,
+    store: AttachmentStore,
+    owner: str,
+    max_read_bytes: u64,
+) -> Result<std.json.Value, RpcError> {
+    let not_found_msg = fill_template(MCP_RESOURCE_NOT_FOUND, [("uri", uri.clone())])
+    let .Some(handle) = mcp_parse_attachment_uri(uri) else {
+        return .Err(mcp_invalid_params_error(not_found_msg))
+    }
+    let .Some(meta) = store.head(handle, owner) else {
+        return .Err(mcp_invalid_params_error(not_found_msg))
+    }
+    if meta.size > max_read_bytes {
+        let size_s = u64_to_str(meta.size)
+        let max_s = u64_to_str(max_read_bytes)
+        return .Err(RpcError.new(
+            MCP_EVENT_ERR_RESOURCE_EXHAUSTED,
+            "Attachment size ${size_s} exceeds MCP inline read limit of ${max_s} bytes.",
+        ).with_data(json_object([
+            ("limit", json_str("attachmentBytes")),
+            ("max", json_uint(max_read_bytes)),
+            ("size", json_uint(meta.size)),
+        ])))
+    }
+    let .Some(att) = store.get(handle, owner) else {
+        return .Err(mcp_invalid_params_error(not_found_msg))
+    }
+    let actual_size = att.data.len()
+    if actual_size > max_read_bytes {
+        let size_s = u64_to_str(actual_size)
+        let max_s = u64_to_str(max_read_bytes)
+        return .Err(RpcError.new(
+            MCP_EVENT_ERR_RESOURCE_EXHAUSTED,
+            "Attachment size ${size_s} exceeds MCP inline read limit of ${max_s} bytes.",
+        ).with_data(json_object([
+            ("limit", json_str("attachmentBytes")),
+            ("max", json_uint(max_read_bytes)),
+            ("size", json_uint(actual_size)),
+        ])))
+    }
+    let text_opt: Option<str> = if is_text_attachment_media_type(att.meta.media_type) {
+        try { .Some(std.text.from_utf8_slice(att.data.view_of())?) } catch { std.Malformed { .. } => .None }
+    } else {
+        .None
+    }
+    let item_entries: Vec<(str, std.json.Value)> = [
+        ("uri", json_str(uri)),
+        ("mimeType", json_str(att.meta.media_type)),
+    ]
+    match text_opt {
+        .Some(text) => item_entries.push(("text", json_str(text))),
+        .None => item_entries.push(("blob", json_str(std.enc.base64_str(att.data.view_of(), std.enc.Base64.Standard)))),
+    }
+    .Ok(json_object([
+        ("contents", json_array([json_object(move item_entries)])),
+    ]))
+}
+
+priv fn mcp_skill_entry(s: ServedSkill) -> std.json.Value {
+    let resources: Vec<std.json.Value> = Vec.with_capacity(s.files.len())
+    for f in s.files {
+        resources.push(json_object([
+            ("uri", json_str(f.uri)),
+            ("digest", json_str(f.digest)),
+            ("size", json_uint(f.size)),
+        ]))
+    }
+    json_object([
+        ("uri", json_str(s.uri)),
+        ("frontmatter", s.frontmatter.clone()),
+        ("resources", json_array(move resources)),
+    ])
+}
+
+priv fn mcp_skill_resources(s: ServedSkill) -> Vec<std.json.Value> {
+    let resources: Vec<std.json.Value> = Vec.with_capacity(s.files.len())
+    for f in s.files {
+        if f.uri == s.uri {
+            resources.push(json_object([
+                ("uri", json_str(f.uri)),
+                ("name", json_str(s.name)),
+                ("description", json_str(s.description())),
+                ("mimeType", json_str(f.mime_type)),
+                ("size", json_uint(f.size)),
+            ]))
+        } else {
+            resources.push(json_object([
+                ("uri", json_str(f.uri)),
+                ("name", json_str(f.path)),
+                ("mimeType", json_str(f.mime_type)),
+                ("size", json_uint(f.size)),
+            ]))
+        }
+    }
+    resources
+}
+
+pub enum SkillAnswer {
+    NotHandled,
+    Ok { result: std.json.Value },
+    Err { error: RpcError },
+}
+
+pub fn mcp_answer_skill(skills: Vec<ServedSkill>, method: str, params: std.json.Value) -> SkillAnswer {
+    if skills.len() == 0u64 {
+        return SkillAnswer.NotHandled
+    }
+    if method == "skills/list" {
+        let list: Vec<std.json.Value> = Vec.with_capacity(skills.len())
+        for s in skills {
+            list.push(mcp_skill_entry(s))
+        }
+        return SkillAnswer.Ok { result: json_object([("skills", json_array(move list))]) }
+    }
+    if method == "skills/get" {
+        let .Some(uri) = json_get_str(params, "uri") else {
+            return SkillAnswer.Err { error: mcp_invalid_params_error(MCP_MISSING_URI) }
+        }
+        for s in skills {
+            if s.uri == uri {
+                return SkillAnswer.Ok { result: json_object([("skill", mcp_skill_entry(s))]) }
+            }
+        }
+        return SkillAnswer.Err {
+            error: mcp_invalid_params_error(fill_template(MCP_SKILL_NOT_FOUND, [("uri", uri)])),
+        }
+    }
+    if method == "resources/list" {
+        let resources: Vec<std.json.Value> = []
+        for s in skills {
+            for item in mcp_skill_resources(s) {
+                resources.push(item.clone())
+            }
+        }
+        return SkillAnswer.Ok { result: json_object([("resources", json_array(move resources))]) }
+    }
+    if method == "resources/read" {
+        let .Some(uri) = json_get_str(params, "uri") else {
+            return SkillAnswer.Err { error: mcp_invalid_params_error(MCP_MISSING_URI) }
+        }
+        for s in skills {
+            for f in s.files {
+                if f.uri == uri {
+                    let (member, content) = f.content_member()
+                    let item = json_object([
+                        ("uri", json_str(f.uri)),
+                        ("mimeType", json_str(f.mime_type)),
+                        (member, json_str(content)),
+                    ])
+                    return SkillAnswer.Ok { result: json_object([("contents", json_array([item]))]) }
+                }
+            }
+        }
+        return SkillAnswer.Err {
+            error: mcp_invalid_params_error(fill_template(MCP_RESOURCE_NOT_FOUND, [("uri", uri)])),
+        }
+    }
+    SkillAnswer.NotHandled
+}
+
+pub struct McpRpcMessage {
+    pub has_id: bool,
+    pub id: std.json.Value,
+    pub method: str,
+    pub has_method: bool,
+    pub params: std.json.Value,
+    pub has_meta_ver: bool,
+    pub meta_version: std.json.Value,
+}
+
+pub fn mcp_read_rpc_message(body: std.json.Value) -> McpRpcMessage {
+    if !body.is_object() {
+        return McpRpcMessage {
+            has_id: false,
+            id: json_null(),
+            method: "",
+            has_method: false,
+            params: json_object([]),
+            has_meta_ver: false,
+            meta_version: json_null(),
+        }
+    }
+    let (has_id, id): (bool, std.json.Value) = match json_get(body, "id") {
+        .None => (false, json_null()),
+        .Some(raw) => match raw {
+            .Str { .. } | .Number { .. } => (true, raw),
+            .Null | .Bool { .. } | .List { .. } | .Object { .. } => (true, json_null()),
+        },
+    }
+    let (has_method, method) = match json_get_str(body, "method") {
+        .Some(m) => (true, m),
+        .None => (false, ""),
+    }
+    let params = match json_get(body, "params") {
+        .Some(p) => if p.is_object() { p } else { json_object([]) },
+        .None => json_object([]),
+    }
+    let (has_meta_ver, meta_version) = match json_get(params, "_meta") {
+        .Some(meta) => if meta.is_object() {
+            match json_get(meta, MCP_PROTOCOL_VERSION_KEY) {
+                .Some(mv) => (true, mv),
+                .None => (false, json_null()),
+            }
+        } else {
+            (false, json_null())
+        },
+        .None => (false, json_null()),
+    }
+    McpRpcMessage { has_id, id, method, has_method, params, has_meta_ver, meta_version }
+}

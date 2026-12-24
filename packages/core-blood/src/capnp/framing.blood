@@ -1,0 +1,776 @@
+namespace acidcat.core
+
+pub const MIN_TIMESTAMP_MS: i64 = -62_167_219_200_000i64
+pub const MAX_TIMESTAMP_MS: i64 = 253_402_300_799_999i64
+
+priv const DAY_MS: i64 = 86_400_000i64
+priv const ERA_DAYS: i64 = 146_097i64
+priv const EPOCH_DAY: i64 = 719_468i64 + ERA_DAYS
+
+priv fn parse_digit_pair(bytes: [u8], at: u64) -> Option<i64> {
+    let a: u8 = bytes[at]
+    let b: u8 = bytes[at + 1u64]
+    if a < 48u8 || a > 57u8 || b < 48u8 || b > 57u8 {
+        return .None
+    }
+    .Some(((a - 48u8).to_i64() * 10i64) + (b - 48u8).to_i64())
+}
+
+priv fn days_in_month(year: i64, month: i64) -> i64 {
+    if month == 2i64 {
+        let leap: bool = (year % 4i64 == 0i64) && ((year % 100i64 != 0i64) || (year % 400i64 == 0i64))
+        if leap { 29i64 } else { 28i64 }
+    } else if month == 4i64 || month == 6i64 || month == 9i64 || month == 11i64 {
+        30i64
+    } else {
+        31i64
+    }
+}
+
+pub fn parse_timestamp_ms(s: str) -> Option<i64> {
+    let raw: Vec<u8> = std.bytes.of_str(s)
+    let bytes: [u8] = raw.view_of()
+    if bytes.len != 24u64 {
+        return .None
+    }
+    if bytes[4u64] != 45u8
+        || bytes[7u64] != 45u8
+        || bytes[10u64] != 84u8
+        || bytes[13u64] != 58u8
+        || bytes[16u64] != 58u8
+        || bytes[19u64] != 46u8
+        || bytes[23u64] != 90u8
+    {
+        return .None
+    }
+    let .Some(y_hi) = parse_digit_pair(bytes, 0u64) else { return .None }
+    let .Some(y_lo) = parse_digit_pair(bytes, 2u64) else { return .None }
+    let .Some(month_raw) = parse_digit_pair(bytes, 5u64) else { return .None }
+    let .Some(day) = parse_digit_pair(bytes, 8u64) else { return .None }
+    let .Some(hour) = parse_digit_pair(bytes, 11u64) else { return .None }
+    let .Some(minute) = parse_digit_pair(bytes, 14u64) else { return .None }
+    let .Some(second) = parse_digit_pair(bytes, 17u64) else { return .None }
+    let .Some(ms_hi) = parse_digit_pair(bytes, 20u64) else { return .None }
+    let ms_lo_b: u8 = bytes[22u64]
+    if ms_lo_b < 48u8 || ms_lo_b > 57u8 {
+        return .None
+    }
+    let ms: i64 = ms_hi * 10i64 + (ms_lo_b - 48u8).to_i64()
+    let year_orig: i64 = y_hi * 100i64 + y_lo
+    if year_orig > 9999i64 || month_raw < 1i64 || month_raw > 12i64 || day < 1i64 || hour > 23i64 || minute > 59i64 || second > 59i64 || ms > 999i64 {
+        return .None
+    }
+    if day > days_in_month(year_orig, month_raw) {
+        return .None
+    }
+    let y: i64 = if month_raw <= 2i64 { year_orig - 1i64 } else { year_orig }
+    let m: i64 = if month_raw <= 2i64 { month_raw + 12i64 } else { month_raw }
+    let y_shifted: i64 = y + 400i64
+    let days: i64 = 365i64 * y_shifted + y_shifted / 4i64 - y_shifted / 100i64 + y_shifted / 400i64 + (153i64 * (m - 3i64) + 2i64) / 5i64 + day - 1i64 - EPOCH_DAY
+    let clock: i64 = ((hour * 60i64 + minute) * 60i64 + second) * 1000i64 + ms
+    .Some(days * DAY_MS + clock)
+}
+
+priv fn push_two_digits(mut buf: Vec<u8>, v: i64) {
+    buf.push((48i64 + (v / 10i64)).to_u8())
+    buf.push((48i64 + (v % 10i64)).to_u8())
+}
+
+pub fn format_timestamp_ms(ms: i64) -> str fails { capnp.CapnpError } {
+    if ms < MIN_TIMESTAMP_MS || ms > MAX_TIMESTAMP_MS {
+        fail capnp.CapnpError.InvalidArgument { message: "timestampMs out of range" }
+    }
+    let shifted: i64 = ms + EPOCH_DAY * DAY_MS
+    let days: i64 = shifted / DAY_MS
+    let clock: i64 = shifted % DAY_MS
+    let era: i64 = days / ERA_DAYS
+    let day_in_era: i64 = days % ERA_DAYS
+    let year_in_era: i64 = (day_in_era - day_in_era / 1460i64 + day_in_era / 36_524i64 - day_in_era / 146_096i64) / 365i64
+    let doy: i64 = day_in_era - (365i64 * year_in_era + year_in_era / 4i64 - year_in_era / 100i64)
+    let mp: i64 = (5i64 * doy + 2i64) / 153i64
+    let day_zero: i64 = doy - (153i64 * mp + 2i64) / 5i64
+    let year_base: i64 = year_in_era + (era - 1i64) * 400i64
+    let month_raw: i64 = mp + 3i64
+    let year: i64 = if month_raw > 12i64 { year_base + 1i64 } else { year_base }
+    let month: i64 = if month_raw > 12i64 { month_raw - 12i64 } else { month_raw }
+    let day: i64 = day_zero + 1i64
+
+    let hour: i64 = clock / 3_600_000i64
+    let minute: i64 = (clock / 60_000i64) % 60i64
+    let second: i64 = (clock / 1000i64) % 60i64
+    let millis: i64 = clock % 1000i64
+
+    let buf: Vec<u8> = Vec.with_capacity(24u64)
+    push_two_digits(mut buf, year / 100i64)
+    push_two_digits(mut buf, year % 100i64)
+    buf.push(45u8)
+    push_two_digits(mut buf, month)
+    buf.push(45u8)
+    push_two_digits(mut buf, day)
+    buf.push(84u8)
+    push_two_digits(mut buf, hour)
+    buf.push(58u8)
+    push_two_digits(mut buf, minute)
+    buf.push(58u8)
+    push_two_digits(mut buf, second)
+    buf.push(46u8)
+    push_two_digits(mut buf, millis / 10i64)
+    buf.push((48i64 + (millis % 10i64)).to_u8())
+    buf.push(90u8)
+
+    try {
+        buf.into_str()?
+    } catch {
+        std.Malformed { .. } => fail capnp.CapnpError.InvalidUtf8 { message: "timestamp formatting produced invalid UTF-8" },
+    }
+}
+
+pub const ZSTD_HEADER_BYTES: u64 = 8u64
+pub const ZSTD_DELTA_FLAG: u32 = 1u32
+pub const ZSTD_COMPRESS_MIN_BYTES: u64 = 512u64
+pub const ZSTD_DELTA_MIN_BYTES: u64 = 4096u64
+pub const ZSTD_DELTA_HASH: u32 = 2_654_435_769u32
+pub const ZSTD_STREAM_MAX_WINDOW_LOG: u64 = 16u64
+pub const ZSTD_STREAM_MAX_WINDOW_BYTES: u64 = 65_536u64
+
+priv fn delta_slot(word: u64) -> u64 {
+    let lo: u32 = (word & 0xffff_ffffu64).to_u32()
+    let hi: u32 = (word >> 32u64).to_u32()
+    let hashed: u32 = (lo ^ hi).wrapping_mul(ZSTD_DELTA_HASH)
+    (hashed >> 26u32).to_u64()
+}
+
+pub fn encode_delta_words(src: [u8]) -> Vec<u8> fails { capnp.CapnpError } {
+    if src.len % 8u64 != 0u64 {
+        fail capnp.CapnpError.MalformedFrame { message: "delta filter input length must be a multiple of 8 bytes" }
+    }
+    let out: Vec<u8> = Vec.zeroed_u8(src.len)
+    let slot_word: [u64; 64] = [0u64; 64]
+    let slot_pos: [u64; 64] = [0u64; 64]
+    let stride: u64 = 0u64
+    let off: u64 = 0u64
+    while off < src.len {
+        let word: u64 = std.bytes.load_u64_le(src, off)
+        let pred: u64 = if stride == 0u64 { 0u64 } else { std.bytes.load_u64_le(src, off - stride) }
+        out.put_u64_le(off, word.wrapping_sub(pred))
+        let slot: u64 = delta_slot(word)
+        if word != 0u64 && slot_word[slot] == word {
+            stride = off - slot_pos[slot]
+        } else {
+            slot_word[slot] = word
+        }
+        slot_pos[slot] = off
+        off = off + 8u64
+    }
+    out
+}
+
+pub fn decode_delta_words_in_place(mut data: Vec<u8>) fails { capnp.CapnpError } {
+    if data.len() % 8u64 != 0u64 {
+        fail capnp.CapnpError.MalformedFrame { message: "delta filter output length must be a multiple of 8 bytes" }
+    }
+    let slot_word: [u64; 64] = [0u64; 64]
+    let slot_pos: [u64; 64] = [0u64; 64]
+    let stride: u64 = 0u64
+    let off: u64 = 0u64
+    let n: u64 = data.len()
+    while off < n {
+        let encoded: u64 = std.bytes.load_u64_le(data.view_of(), off)
+        let pred: u64 = if stride == 0u64 { 0u64 } else { std.bytes.load_u64_le(data.view_of(), off - stride) }
+        let word: u64 = encoded.wrapping_add(pred)
+        data.put_u64_le(off, word)
+        let slot: u64 = delta_slot(word)
+        if word != 0u64 && slot_word[slot] == word {
+            stride = off - slot_pos[slot]
+        } else {
+            slot_word[slot] = word
+        }
+        slot_pos[slot] = off
+        off = off + 8u64
+    }
+}
+
+priv fn choose_window_log(max_window: u64) -> u64 {
+    let target: u64 = if max_window < 1024u64 { 1024u64 } else { max_window }
+    let wl: u64 = 10u64
+    while wl < 17u64 && (1u64 << (wl + 1u64)) <= target {
+        wl = wl + 1u64
+    }
+    wl
+}
+
+priv fn zstd_compress_bounded(src: [u8], max_window: u64) -> Vec<u8> fails { capnp.CapnpError } {
+    let opts: std.compress.zstd.EncodeOptions = std.compress.zstd.EncodeOptions {
+        window_log: choose_window_log(max_window),
+        checksum: false,
+        content_size: .Some(src.len),
+    }
+    let enc: std.compress.zstd.Encoder = std.compress.zstd.Encoder.with_options(opts)
+    let out: Vec<u8> = Vec.with_capacity(src.len)
+    enc.push(src, mut out)
+    try {
+        enc.finish(mut out)?
+    } catch {
+        err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+    }
+    out
+}
+
+pub fn encode_zstd_frame(unpacked: [u8], max_message_bytes: u64) -> Vec<u8> fails { capnp.CapnpError } {
+    if unpacked.len < 16u64 || unpacked.len % 8u64 != 0u64 {
+        fail capnp.CapnpError.MalformedFrame { message: "unpacked Cap'n Proto message must be >= 16 bytes and 8-byte aligned" }
+    }
+    if unpacked.len > max_message_bytes || unpacked.len > 0xffff_fffeu64 {
+        fail capnp.CapnpError.MessageTooBig { message: "Cap'n Proto message exceeds max_message_bytes" }
+    }
+    let plain_len: u32 = unpacked.len.to_u32()
+    if unpacked.len < ZSTD_COMPRESS_MIN_BYTES {
+        let out: Vec<u8> = Vec.with_capacity(ZSTD_HEADER_BYTES + unpacked.len)
+        out.push_u32_le(plain_len)
+        out.push_u32_le(plain_len)
+        out.push_bytes(unpacked)
+        return out
+    }
+    let use_delta: bool = unpacked.len >= ZSTD_DELTA_MIN_BYTES
+    let max_win: u64 = if max_message_bytes > 1024u64 { max_message_bytes } else { 1024u64 }
+    let compressed: Vec<u8> = if use_delta {
+        let delta_buf: Vec<u8> = encode_delta_words(unpacked)?
+        zstd_compress_bounded(delta_buf.view_of(), max_win)?
+    } else {
+        zstd_compress_bounded(unpacked, max_win)?
+    }
+    if compressed.len() < unpacked.len {
+        let second: u32 = if use_delta { plain_len | ZSTD_DELTA_FLAG } else { plain_len }
+        let out: Vec<u8> = Vec.with_capacity(ZSTD_HEADER_BYTES + compressed.len())
+        out.push_u32_le(compressed.len().to_u32())
+        out.push_u32_le(second)
+        out.push_bytes(compressed.view_of())
+        out
+    } else {
+        let out: Vec<u8> = Vec.with_capacity(ZSTD_HEADER_BYTES + unpacked.len)
+        out.push_u32_le(plain_len)
+        out.push_u32_le(plain_len)
+        out.push_bytes(unpacked)
+        out
+    }
+}
+
+priv fn validate_zstd_header(body_len: u64, raw_second: u32, max_message_bytes: u64) -> (u64, bool) fails { capnp.CapnpError } {
+    let delta: bool = (raw_second & ZSTD_DELTA_FLAG) != 0u32
+    let unpacked_len: u64 = (raw_second & 0xffff_fffeu32).to_u64()
+    if unpacked_len > max_message_bytes {
+        fail capnp.CapnpError.MessageTooBig { message: "Zstandard message exceeds max_message_bytes" }
+    }
+    if unpacked_len < 16u64 || unpacked_len % 8u64 != 0u64 || body_len == 0u64 || body_len > unpacked_len {
+        fail capnp.CapnpError.MalformedFrame { message: "invalid Zstandard message lengths" }
+    }
+    if delta && body_len == unpacked_len {
+        fail capnp.CapnpError.MalformedFrame { message: "delta flag must not be set on uncompressed message" }
+    }
+    (unpacked_len, delta)
+}
+
+priv fn decode_zstd_body(body: [u8], unpacked_len: u64, delta: bool, max_message_bytes: u64) -> Vec<u8> fails { capnp.CapnpError } {
+    if body.len == unpacked_len {
+        let expected_opt: Option<u64> = capnp.inspect_frame_len(body, max_message_bytes)?
+        let .Some(expected) = expected_opt else {
+            fail capnp.CapnpError.MalformedFrame { message: "incomplete Cap'n Proto message in Zstandard frame" }
+        }
+        if expected != unpacked_len {
+            fail capnp.CapnpError.MalformedFrame { message: "Cap'n Proto message length does not match Zstandard header" }
+        }
+        let out: Vec<u8> = Vec.with_capacity(unpacked_len)
+        out.push_bytes(body)
+        return out
+    }
+    let max_win: u64 = if max_message_bytes > 1024u64 { max_message_bytes } else { 1024u64 }
+    let (info, frame_len): (std.compress.zstd.FrameHeaderInfo, u64) = try {
+        std.compress.zstd.scan_frame(body)?
+    } catch {
+        err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+    }
+    if frame_len != body.len {
+        fail capnp.CapnpError.MalformedFrame { message: "stateless Zstandard body must contain exactly one frame" }
+    }
+    if info.dict_id != 0u32 {
+        fail capnp.CapnpError.MalformedFrame { message: "Zstandard dictionary is not allowed" }
+    }
+    if info.window > max_win {
+        fail capnp.CapnpError.MalformedFrame { message: "Zstandard frame window exceeds limit" }
+    }
+    if info.content_size is .Some(cs) {
+        if cs != unpacked_len {
+            fail capnp.CapnpError.MalformedFrame { message: "Zstandard content size does not match declared unpacked length" }
+        }
+        if info.single_segment && cs > max_win {
+            fail capnp.CapnpError.MalformedFrame { message: "Zstandard single-segment window exceeds limit" }
+        }
+    }
+    let dec_opts: std.compress.zstd.DecodeOptions = std.compress.zstd.DecodeOptions.strict_window(unpacked_len, max_win)
+    let dec: std.compress.zstd.Decoder = std.compress.zstd.Decoder.with_options(dec_opts)
+    let out: Vec<u8> = Vec.with_capacity(unpacked_len)
+    try {
+        dec.push(body, mut out)?
+        let _ = dec.finish(mut out)?
+    } catch {
+        err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+    }
+    if out.len() != unpacked_len {
+        fail capnp.CapnpError.MalformedFrame { message: "decoded Zstandard length does not match header" }
+    }
+    if delta {
+        decode_delta_words_in_place(mut out)?
+    }
+    let expected_opt: Option<u64> = capnp.inspect_frame_len(out.view_of(), max_message_bytes)?
+    let .Some(expected) = expected_opt else {
+        fail capnp.CapnpError.MalformedFrame { message: "decoded Zstandard bytes are not a complete Cap'n Proto message" }
+    }
+    if expected != unpacked_len {
+        fail capnp.CapnpError.MalformedFrame { message: "decoded Zstandard bytes contain trailing data" }
+    }
+    out
+}
+
+pub fn decode_zstd_frame(wire: [u8], max_message_bytes: u64) -> Vec<u8> fails { capnp.CapnpError } {
+    if wire.len < ZSTD_HEADER_BYTES {
+        fail capnp.CapnpError.MalformedFrame { message: "truncated stateless Zstandard header" }
+    }
+    let body_len: u64 = std.bytes.load_u32_le(wire, 0u64).to_u64()
+    let raw_second: u32 = std.bytes.load_u32_le(wire, 4u64)
+    let (unpacked_len, delta): (u64, bool) = validate_zstd_header(body_len, raw_second, max_message_bytes)?
+    if wire.len != ZSTD_HEADER_BYTES + body_len {
+        fail capnp.CapnpError.MalformedFrame { message: "stateless Zstandard frame length mismatch" }
+    }
+    decode_zstd_body(wire[ZSTD_HEADER_BYTES..wire.len], unpacked_len, delta, max_message_bytes)?
+}
+
+pub struct ZstdFrameReader {
+    priv max_message_bytes: u64,
+    priv buf: Vec<u8>,
+    priv read_pos: u64,
+    priv pending_body_len: Option<u64>,
+    priv pending_unpacked_len: u64,
+    priv pending_delta: bool,
+}
+
+pub fn ZstdFrameReader.new(max_message_bytes: u64) -> ZstdFrameReader {
+    ZstdFrameReader {
+        max_message_bytes,
+        buf: Vec.new(),
+        read_pos: 0u64,
+        pending_body_len: .None,
+        pending_unpacked_len: 0u64,
+        pending_delta: false,
+    }
+}
+
+pub fn ZstdFrameReader.push(mut r: ZstdFrameReader, chunk: [u8]) -> Vec<Vec<u8>> fails { capnp.CapnpError } {
+    if chunk.len == 0u64 {
+        return Vec.new()
+    }
+    r.buf.push_bytes(chunk)
+    let frames: Vec<Vec<u8>> = Vec.new()
+    loop {
+        let avail: u64 = r.buf.len() - r.read_pos
+        if r.pending_body_len is .None {
+            if avail < ZSTD_HEADER_BYTES {
+                break
+            }
+            let hdr: [u8] = r.buf.view_range(r.read_pos, r.read_pos + ZSTD_HEADER_BYTES)
+            let body_len: u64 = std.bytes.load_u32_le(hdr, 0u64).to_u64()
+            let raw_second: u32 = std.bytes.load_u32_le(hdr, 4u64)
+            let (unpacked_len, delta): (u64, bool) = validate_zstd_header(body_len, raw_second, r.max_message_bytes)?
+            r.pending_body_len = .Some(body_len)
+            r.pending_unpacked_len = unpacked_len
+            r.pending_delta = delta
+            r.read_pos = r.read_pos + ZSTD_HEADER_BYTES
+        }
+        let .Some(need) = r.pending_body_len else { break }
+        if r.buf.len() - r.read_pos < need {
+            break
+        }
+        let body: [u8] = r.buf.view_range(r.read_pos, r.read_pos + need)
+        let decoded: Vec<u8> = decode_zstd_body(body, r.pending_unpacked_len, r.pending_delta, r.max_message_bytes)?
+        frames.push(move decoded)
+        r.read_pos = r.read_pos + need
+        r.pending_body_len = .None
+        r.pending_unpacked_len = 0u64
+        r.pending_delta = false
+    }
+    if r.read_pos == r.buf.len() {
+        r.buf.clear()
+        r.read_pos = 0u64
+    } else if r.read_pos > 4096u64 {
+        r.buf.consume(r.read_pos)
+        r.read_pos = 0u64
+    }
+    frames
+}
+
+pub struct ZstdStreamWriter {
+    priv max_message_bytes: u64,
+    priv encoder: std.compress.zstd.Encoder,
+    priv finished: bool,
+}
+
+pub fn ZstdStreamWriter.new(max_message_bytes: u64) -> ZstdStreamWriter {
+    let opts: std.compress.zstd.EncodeOptions = std.compress.zstd.EncodeOptions {
+        window_log: ZSTD_STREAM_MAX_WINDOW_LOG,
+        checksum: true,
+        content_size: .None,
+    }
+    ZstdStreamWriter {
+        max_message_bytes,
+        encoder: std.compress.zstd.Encoder.with_options(opts),
+        finished: false,
+    }
+}
+
+pub fn ZstdStreamWriter.write_message(mut w: ZstdStreamWriter, unpacked: [u8]) -> Vec<u8> fails { capnp.CapnpError } {
+    if w.finished {
+        fail capnp.CapnpError.MalformedFrame { message: "Zstandard stream writer is closed" }
+    }
+    let expected_opt: Option<u64> = capnp.inspect_frame_len(unpacked, w.max_message_bytes)?
+    let .Some(expected) = expected_opt else {
+        fail capnp.CapnpError.MalformedFrame { message: "incomplete Cap'n Proto message" }
+    }
+    if expected != unpacked.len {
+        fail capnp.CapnpError.MalformedFrame { message: "trailing bytes in Cap'n Proto message" }
+    }
+    let out: Vec<u8> = Vec.new()
+    w.encoder.push(unpacked, mut out)
+    w.encoder.flush(mut out)
+    out
+}
+
+pub fn ZstdStreamWriter.finish(mut w: ZstdStreamWriter) -> Vec<u8> fails { capnp.CapnpError } {
+    if w.finished {
+        return Vec.new()
+    }
+    w.finished = true
+    let out: Vec<u8> = Vec.new()
+    try {
+        w.encoder.finish_reuse(mut out)?
+    } catch {
+        err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+    }
+    out
+}
+
+@derive(std.Eq, std.Copy)
+priv enum StreamPhase {
+    Header,
+    BlockHeader,
+    BlockData,
+    Checksum,
+    Done,
+}
+
+pub struct ZstdStreamReader {
+    priv max_message_bytes: u64,
+    priv phase: StreamPhase,
+    priv hdr_buf: Vec<u8>,
+    priv hdr_need: u64,
+    priv has_checksum: bool,
+    priv block_limit: u64,
+    priv block_last: bool,
+    priv block_rem: u64,
+    priv checksum_rem: u64,
+    priv decoder: std.compress.zstd.Decoder,
+    priv frame_reader: capnp.UnpackedFrameReader,
+}
+
+pub fn ZstdStreamReader.new(max_message_bytes: u64) -> ZstdStreamReader {
+    let dec_opts: std.compress.zstd.DecodeOptions = std.compress.zstd.DecodeOptions.strict_window(std.u64.MAX, ZSTD_STREAM_MAX_WINDOW_BYTES)
+    ZstdStreamReader {
+        max_message_bytes,
+        phase: StreamPhase.Header,
+        hdr_buf: Vec.with_capacity(18u64),
+        hdr_need: 5u64,
+        has_checksum: false,
+        block_limit: ZSTD_STREAM_MAX_WINDOW_BYTES,
+        block_last: false,
+        block_rem: 0u64,
+        checksum_rem: 0u64,
+        decoder: std.compress.zstd.Decoder.with_options(dec_opts),
+        frame_reader: capnp.UnpackedFrameReader.new(max_message_bytes),
+    }
+}
+
+priv fn feed_zstd_decoder_incremental(
+    mut r: ZstdStreamReader,
+    bytes: [u8],
+    mut frames: Vec<Vec<u8>>,
+) fails { capnp.CapnpError } {
+    let at: u64 = 0u64
+    loop {
+        let consumed: u64 = try {
+            r.decoder.step(bytes[at..bytes.len])?
+        } catch {
+            err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+        }
+        at = at + consumed
+        let emitted: bool = false
+        loop {
+            let chunk: Vec<u8> = try {
+                let pending: [u8] = r.decoder.take_pending(4096u64)?
+                if pending.len == 0u64 {
+                    Vec.new()
+                } else {
+                    let copy: Vec<u8> = Vec.with_capacity(pending.len)
+                    copy.push_bytes(pending)
+                    copy
+                }
+            } catch {
+                err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+            }
+            if chunk.len() == 0u64 {
+                break
+            }
+            emitted = true
+            let produced: Vec<Vec<u8>> = r.frame_reader.push(chunk.view_of())?
+            for f in move produced {
+                frames.push(move f)
+            }
+        }
+        if at >= bytes.len && !emitted {
+            break
+        }
+    }
+}
+
+pub fn ZstdStreamReader.push(mut r: ZstdStreamReader, chunk: [u8]) -> Vec<Vec<u8>> fails { capnp.CapnpError } {
+    let frames: Vec<Vec<u8>> = Vec.new()
+    let at: u64 = 0u64
+    while at < chunk.len {
+        match r.phase {
+            .Header => {
+                if r.hdr_buf.len() < 4u64 {
+                    let take: u64 = std.num.min<u64>(4u64 - r.hdr_buf.len(), chunk.len - at)
+                    r.hdr_buf.push_bytes(chunk[at..at + take])
+                    at = at + take
+                    if r.hdr_buf.len() < 4u64 {
+                        break
+                    }
+                    let magic: u64 = std.bytes.load_u32_le(r.hdr_buf.view_of(), 0u64).to_u64()
+                    if std.compress.zstd.is_skippable_magic(magic) {
+                        fail capnp.CapnpError.MalformedFrame { message: "skippable Zstandard frames are not allowed" }
+                    }
+                    if magic != std.compress.zstd.FRAME_MAGIC {
+                        fail capnp.CapnpError.MalformedFrame { message: "invalid Zstandard stream frame magic" }
+                    }
+                }
+                if r.hdr_buf.len() == 4u64 {
+                    if at >= chunk.len {
+                        break
+                    }
+                    let desc: u8 = chunk[at]
+                    r.hdr_buf.push(desc)
+                    at = at + 1u64
+                    let desc_len: u64 = try {
+                        std.compress.zstd.frame_header_len(desc)?
+                    } catch {
+                        err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+                    }
+                    r.hdr_need = 4u64 + desc_len
+                }
+                if r.hdr_buf.len() < r.hdr_need {
+                    let take: u64 = std.num.min<u64>(r.hdr_need - r.hdr_buf.len(), chunk.len - at)
+                    r.hdr_buf.push_bytes(chunk[at..at + take])
+                    at = at + take
+                }
+                if r.hdr_buf.len() == r.hdr_need {
+                    let info: std.compress.zstd.FrameHeaderInfo = try {
+                        std.compress.zstd.inspect_frame_header(r.hdr_buf.view_of())?
+                    } catch {
+                        err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+                    }
+                    if info.dict_id != 0u32 {
+                        fail capnp.CapnpError.MalformedFrame { message: "Zstandard stream dictionary is not allowed" }
+                    }
+                    if info.window > ZSTD_STREAM_MAX_WINDOW_BYTES {
+                        fail capnp.CapnpError.MalformedFrame { message: "Zstandard stream window exceeds 65536 bytes" }
+                    }
+                    if info.single_segment {
+                        if info.content_size is .Some(cs) {
+                            if cs > ZSTD_STREAM_MAX_WINDOW_BYTES {
+                                fail capnp.CapnpError.MalformedFrame { message: "Zstandard single-segment stream window exceeds 65536 bytes" }
+                            }
+                        }
+                    }
+                    r.has_checksum = info.has_checksum
+                    r.block_limit = std.num.min<u64>(info.window, std.compress.zstd.BLOCK_MAX)
+                    let hdr_copy: Vec<u8> = Vec.with_capacity(r.hdr_buf.len())
+                    hdr_copy.push_bytes(r.hdr_buf.view_of())
+                    r.hdr_buf.clear()
+                    feed_zstd_decoder_incremental(mut r, hdr_copy.view_of(), mut frames)?
+                    r.phase = StreamPhase.BlockHeader
+                }
+            },
+            .BlockHeader => {
+                let take: u64 = std.num.min<u64>(3u64 - r.hdr_buf.len(), chunk.len - at)
+                r.hdr_buf.push_bytes(chunk[at..at + take])
+                at = at + take
+                if r.hdr_buf.len() == 3u64 {
+                    let bh: std.compress.zstd.BlockHeader = try {
+                        std.compress.zstd.parse_block_header(r.hdr_buf.view_of(), r.block_limit)?
+                    } catch {
+                        err => fail capnp.CapnpError.MalformedFrame { message: std.text.show(err) },
+                    }
+                    let bh_copy: Vec<u8> = Vec.with_capacity(3u64)
+                    bh_copy.push_bytes(r.hdr_buf.view_of())
+                    r.hdr_buf.clear()
+                    feed_zstd_decoder_incremental(mut r, bh_copy.view_of(), mut frames)?
+                    r.block_last = bh.last
+                    r.block_rem = bh.wire_len()
+                    if r.block_rem == 0u64 {
+                        if r.block_last {
+                            if r.has_checksum {
+                                r.checksum_rem = 4u64
+                                r.phase = StreamPhase.Checksum
+                            } else {
+                                r.phase = StreamPhase.Done
+                            }
+                        } else {
+                            r.phase = StreamPhase.BlockHeader
+                        }
+                    } else {
+                        r.phase = StreamPhase.BlockData
+                    }
+                }
+            },
+            .BlockData => {
+                let take: u64 = std.num.min<u64>(r.block_rem, chunk.len - at)
+                feed_zstd_decoder_incremental(mut r, chunk[at..at + take], mut frames)?
+                at = at + take
+                r.block_rem = r.block_rem - take
+                if r.block_rem == 0u64 {
+                    if r.block_last {
+                        if r.has_checksum {
+                            r.checksum_rem = 4u64
+                            r.phase = StreamPhase.Checksum
+                        } else {
+                            r.phase = StreamPhase.Done
+                        }
+                    } else {
+                        r.phase = StreamPhase.BlockHeader
+                    }
+                }
+            },
+            .Checksum => {
+                let take: u64 = std.num.min<u64>(r.checksum_rem, chunk.len - at)
+                feed_zstd_decoder_incremental(mut r, chunk[at..at + take], mut frames)?
+                at = at + take
+                r.checksum_rem = r.checksum_rem - take
+                if r.checksum_rem == 0u64 {
+                    r.phase = StreamPhase.Done
+                }
+            },
+            .Done => {
+                fail capnp.CapnpError.MalformedFrame { message: "trailing bytes after Zstandard stream frame" }
+            },
+        }
+    }
+    frames
+}
+
+@derive(std.Eq, std.Copy)
+pub enum FramingMode {
+    Unpacked,
+    Packed,
+    Zstd,
+    ZstdStream,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct FramingOptions {
+    pub packed: bool = false,
+    pub zstd: bool = false,
+    pub zstd_stream: bool = false,
+    pub websocket: bool = false,
+}
+
+pub fn validate_framing_config(opts: FramingOptions) -> FramingMode fails { capnp.CapnpError } {
+    if opts.zstd && opts.zstd_stream {
+        fail capnp.CapnpError.InvalidArgument { message: "cannot combine stateless Zstandard and streaming Zstandard" }
+    }
+    if (opts.zstd || opts.zstd_stream) && (opts.packed || opts.websocket) {
+        fail capnp.CapnpError.InvalidArgument { message: "Zstandard framing cannot be combined with packed framing or WebSocket" }
+    }
+    if opts.zstd_stream {
+        FramingMode.ZstdStream
+    } else if opts.zstd {
+        FramingMode.Zstd
+    } else if opts.packed {
+        FramingMode.Packed
+    } else {
+        FramingMode.Unpacked
+    }
+}
+
+pub struct FrameCodec {
+    pub mode: FramingMode,
+    pub max_message_bytes: u64,
+    priv unpacked_reader: capnp.UnpackedFrameReader,
+    priv packed_reader: capnp.PackedFrameReader,
+    priv zstd_reader: ZstdFrameReader,
+    priv zstd_stream_reader: ZstdStreamReader,
+    priv zstd_stream_writer: ZstdStreamWriter,
+}
+
+pub fn FrameCodec.new(mode: FramingMode, max_message_bytes: u64) -> FrameCodec {
+    FrameCodec {
+        mode,
+        max_message_bytes,
+        unpacked_reader: capnp.UnpackedFrameReader.new(max_message_bytes),
+        packed_reader: capnp.PackedFrameReader.new(max_message_bytes),
+        zstd_reader: ZstdFrameReader.new(max_message_bytes),
+        zstd_stream_reader: ZstdStreamReader.new(max_message_bytes),
+        zstd_stream_writer: ZstdStreamWriter.new(max_message_bytes),
+    }
+}
+
+pub fn FrameCodec.encode(mut c: FrameCodec, unpacked: [u8]) -> Vec<u8> fails { capnp.CapnpError } {
+    match c.mode {
+        .Unpacked => {
+            let expected_opt: Option<u64> = capnp.inspect_frame_len(unpacked, c.max_message_bytes)?
+            let .Some(expected) = expected_opt else {
+                fail capnp.CapnpError.MalformedFrame { message: "incomplete Cap'n Proto frame" }
+            }
+            if expected != unpacked.len {
+                fail capnp.CapnpError.MalformedFrame { message: "trailing bytes in Cap'n Proto frame" }
+            }
+            let out: Vec<u8> = Vec.with_capacity(unpacked.len)
+            out.push_bytes(unpacked)
+            out
+        },
+        .Packed => {
+            let expected_opt: Option<u64> = capnp.inspect_frame_len(unpacked, c.max_message_bytes)?
+            let .Some(expected) = expected_opt else {
+                fail capnp.CapnpError.MalformedFrame { message: "incomplete Cap'n Proto frame" }
+            }
+            if expected != unpacked.len {
+                fail capnp.CapnpError.MalformedFrame { message: "trailing bytes in Cap'n Proto frame" }
+            }
+            capnp.pack_frame(unpacked)?
+        },
+        .Zstd => encode_zstd_frame(unpacked, c.max_message_bytes)?,
+        .ZstdStream => c.zstd_stream_writer.write_message(unpacked)?,
+    }
+}
+
+pub fn FrameCodec.finish_write(mut c: FrameCodec) -> Vec<u8> fails { capnp.CapnpError } {
+    match c.mode {
+        .ZstdStream => c.zstd_stream_writer.finish()?,
+        .Unpacked | .Packed | .Zstd => Vec.new(),
+    }
+}
+
+pub fn FrameCodec.push_bytes(mut c: FrameCodec, chunk: [u8]) -> Vec<Vec<u8>> fails { capnp.CapnpError } {
+    match c.mode {
+        .Unpacked => c.unpacked_reader.push(chunk)?,
+        .Packed => c.packed_reader.push(chunk)?,
+        .Zstd => c.zstd_reader.push(chunk)?,
+        .ZstdStream => c.zstd_stream_reader.push(chunk)?,
+    }
+}

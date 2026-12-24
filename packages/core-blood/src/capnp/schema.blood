@@ -1,0 +1,496 @@
+namespace acidcat.core
+
+// Canonical 64-bit Cap'n Proto interface IDs compiled from schemas/capnp.
+pub const CAPNP_IFACE_GATE: u64 = 0xae62_964f_1f8e_c3b4u64
+pub const CAPNP_IFACE_SESSION: u64 = 0xea5f_34cc_0ed9_6850u64
+pub const CAPNP_IFACE_ACTIVE_CALL: u64 = 0xf0b2_e3f1_796e_8767u64
+pub const CAPNP_IFACE_EVENT_SINK: u64 = 0xeaad_35d4_88c0_bbcbu64
+pub const CAPNP_IFACE_SUBSCRIPTION_HANDLE: u64 = 0xde15_b298_2a79_1311u64
+pub const CAPNP_IFACE_CAPABILITY_WATCH_SINK: u64 = 0x81b6_dd38_105d_7e03u64
+pub const CAPNP_IFACE_ATTACHMENT_WRITER: u64 = 0xf91b_fc29_44b4_8d2bu64
+pub const CAPNP_IFACE_ATTACHMENT: u64 = 0xe039_281e_d009_6df7u64
+
+pub const CAPNP_GATE_AUTHENTICATE: u16 = 0u16
+
+pub const CAPNP_SESSION_LIST_CAPABILITIES: u16 = 0u16
+pub const CAPNP_SESSION_LIST_EVENTS: u16 = 1u16
+pub const CAPNP_SESSION_START_CALL: u16 = 2u16
+pub const CAPNP_SESSION_SUBSCRIBE: u16 = 3u16
+pub const CAPNP_SESSION_GET_STATE: u16 = 4u16
+pub const CAPNP_SESSION_WATCH_CAPABILITIES: u16 = 5u16
+pub const CAPNP_SESSION_REGISTER_ATTACHMENT: u16 = 6u16
+pub const CAPNP_SESSION_OPEN_ATTACHMENT: u16 = 7u16
+pub const CAPNP_SESSION_RELEASE_ATTACHMENT: u16 = 8u16
+pub const CAPNP_SESSION_CLOSE: u16 = 9u16
+
+pub const CAPNP_ACTIVE_CALL_WAIT: u16 = 0u16
+pub const CAPNP_ACTIVE_CALL_CANCEL: u16 = 1u16
+
+pub const CAPNP_EVENT_SINK_OCCURRENCE: u16 = 0u16
+pub const CAPNP_EVENT_SINK_END: u16 = 1u16
+pub const CAPNP_EVENT_SINK_OCCURRENCES: u16 = 2u16
+
+pub const CAPNP_SUBSCRIPTION_HANDLE_CANCEL: u16 = 0u16
+
+pub const CAPNP_WATCH_SINK_UPDATE: u16 = 0u16
+pub const CAPNP_WATCH_SINK_END: u16 = 1u16
+
+pub const CAPNP_ATTACHMENT_WRITER_WRITE: u16 = 0u16
+pub const CAPNP_ATTACHMENT_WRITER_FINISH: u16 = 1u16
+pub const CAPNP_ATTACHMENT_WRITER_ABORT: u16 = 2u16
+
+pub const CAPNP_ATTACHMENT_META: u16 = 0u16
+pub const CAPNP_ATTACHMENT_READ: u16 = 1u16
+
+pub struct CapnpCapabilityInfo {
+    pub id: str,
+    pub availability: Availability,
+    pub has_state: bool,
+    pub read_only: Option<bool>,
+    pub destructive: Option<bool>,
+    pub idempotent: Option<bool>,
+}
+
+pub enum CapnpWatchUpdate {
+    Availability { capabilities: Vec<CapnpCapabilityInfo> },
+    State { id: str, value: std.json.Value },
+}
+
+pub fn call_failure_kind_to_capnp_ordinal(kind: CallFailureKind) -> u16 {
+    match kind {
+        .Cancelled => 0u16,
+        .UnknownCapability => 1u16,
+        .Unavailable => 2u16,
+        .InvalidInput => 3u16,
+        .Unauthenticated => 4u16,
+        .Forbidden => 5u16,
+        .RateLimited => 6u16,
+        .Internal => 7u16,
+    }
+}
+
+pub fn capnp_ordinal_to_call_failure_kind(ord: u16) -> CallFailureKind {
+    if ord == 0u16 { return CallFailureKind.Cancelled }
+    if ord == 1u16 { return CallFailureKind.UnknownCapability }
+    if ord == 2u16 { return CallFailureKind.Unavailable }
+    if ord == 3u16 { return CallFailureKind.InvalidInput }
+    if ord == 4u16 { return CallFailureKind.Unauthenticated }
+    if ord == 5u16 { return CallFailureKind.Forbidden }
+    if ord == 6u16 { return CallFailureKind.RateLimited }
+    CallFailureKind.Internal
+}
+
+pub fn capnp_write_call_failure(
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    cf: CallFailure,
+) fails { capnp.CapnpError } {
+    sb.set_u16(mut mb, 0u64, call_failure_kind_to_capnp_ordinal(cf.kind))?
+    if cf.message.len() > 0u64 {
+        sb.set_text(mut mb, 0u16, cf.message)?
+    }
+    match cf.effective_retry_after() {
+        .Some(sec) => {
+            sb.set_bool(mut mb, 16u64, true)?
+            sb.set_u64(mut mb, 8u64, sec)?
+        },
+        .None => {
+            sb.set_bool(mut mb, 16u64, false)?
+            sb.set_u64(mut mb, 8u64, 0u64)?
+        },
+    }
+}
+
+pub fn capnp_read_call_failure(
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> CallFailure fails { capnp.CapnpError } {
+    let kind = capnp_ordinal_to_call_failure_kind(sr.get_u16(m, 0u64)?)
+    let msg = sr.get_text(mut m, 0u16)?
+    let cf = CallFailure.new(kind, msg)
+    if sr.get_bool(m, 16u64)? {
+        let sec = sr.get_u64(m, 8u64)?
+        if kind.supports_retry_after() {
+            return cf.with_retry_after(sec)
+        }
+    }
+    cf
+}
+
+pub fn capnp_encode_json_bytes(value: std.json.Value) -> Vec<u8> {
+    let raw = json_encode_compact(value)
+    std.bytes.of_str(raw)
+}
+
+pub fn capnp_decode_json_input_bytes(bytes: [u8]) -> Result<std.json.Value, CallFailure> {
+    if bytes.len == 0u64 {
+        return .Ok(json_object([]))
+    }
+    let text_opt: Option<str> = try {
+        .Some(std.text.from_utf8_slice(bytes)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(text) = text_opt else {
+        return .Err(CallFailure.new(CallFailureKind.InvalidInput, "Input is not valid UTF-8 JSON."))
+    }
+    match json_parse(text) {
+        .Some(v) => .Ok(v),
+        .None => .Err(CallFailure.new(CallFailureKind.InvalidInput, "Input is not valid UTF-8 JSON.")),
+    }
+}
+
+pub fn capnp_decode_json_value_bytes(bytes: [u8]) -> Result<std.json.Value, str> {
+    if bytes.len == 0u64 {
+        return .Ok(json_null())
+    }
+    let text_opt: Option<str> = try {
+        .Some(std.text.from_utf8_slice(bytes)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(text) = text_opt else {
+        return .Err("Invalid UTF-8 JSON payload.")
+    }
+    match json_parse(text) {
+        .Some(v) => .Ok(v),
+        .None => .Err("Invalid JSON payload."),
+    }
+}
+
+pub fn capnp_write_outcome(
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    outcome: Outcome,
+) fails { capnp.CapnpError } {
+    match outcome {
+        .Value { value, .. } => {
+            sb.set_u16(mut mb, 0u64, 0u16)?
+            let raw = capnp_encode_json_bytes(value)
+            sb.set_data(mut mb, 0u16, raw.view_of())?
+        },
+        .Failure { error } => {
+            sb.set_u16(mut mb, 0u64, 1u16)?
+            let raw = capnp_encode_json_bytes(error)
+            sb.set_data(mut mb, 0u16, raw.view_of())?
+        },
+        .CallFailure { failure } => {
+            sb.set_u16(mut mb, 0u64, 2u16)?
+            let cf_sb = sb.init_struct(mut mb, 0u16, 2u16, 1u16)?
+            capnp_write_call_failure(mut mb, cf_sb, failure)?
+        },
+    }
+}
+
+pub fn capnp_read_outcome(
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+    negative: bool,
+) -> Outcome fails { capnp.CapnpError } {
+    let disc = sr.get_u16(m, 0u64)?
+    if disc == 0u16 {
+        let raw = sr.get_data(mut m, 0u16)?
+        match capnp_decode_json_value_bytes(raw.view_of()) {
+            .Ok(v) => Outcome.Value { value: v, negative },
+            .Err(msg) => Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, msg)),
+        }
+    } else if disc == 1u16 {
+        let raw = sr.get_data(mut m, 0u16)?
+        match capnp_decode_json_value_bytes(raw.view_of()) {
+            .Ok(v) => Outcome.Failure { error: v },
+            .Err(msg) => Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, msg)),
+        }
+    } else if disc == 2u16 {
+        let cf_sr = sr.get_struct(mut m, 0u16)?
+        Outcome.call_failure(capnp_read_call_failure(mut m, cf_sr)?)
+    } else {
+        Outcome.call_failure(CallFailure.new(CallFailureKind.Internal, "Unknown Outcome discriminant."))
+    }
+}
+
+pub fn capnp_write_capability_info(
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    info: CapnpCapabilityInfo,
+) fails { capnp.CapnpError } {
+    if info.id.len() > 0u64 {
+        sb.set_text(mut mb, 0u16, info.id)?
+    }
+    let av_sb = sb.init_struct(mut mb, 1u16, 1u16, 1u16)?
+    av_sb.set_bool(mut mb, 0u64, info.availability.available)?
+    if !info.availability.available && info.availability.reason.len() > 0u64 {
+        av_sb.set_text(mut mb, 0u16, info.availability.reason)?
+    }
+    sb.set_bool(mut mb, 0u64, info.has_state)?
+    if info.read_only is .Some(ro) {
+        sb.set_bool(mut mb, 1u64, true)?
+        sb.set_bool(mut mb, 2u64, ro)?
+    }
+    if info.destructive is .Some(d) {
+        sb.set_bool(mut mb, 3u64, true)?
+        sb.set_bool(mut mb, 4u64, d)?
+    }
+    if info.idempotent is .Some(idem) {
+        sb.set_bool(mut mb, 5u64, true)?
+        sb.set_bool(mut mb, 6u64, idem)?
+    }
+}
+
+pub fn capnp_read_capability_info(
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> CapnpCapabilityInfo fails { capnp.CapnpError } {
+    let id = sr.get_text(mut m, 0u16)?
+    let av_sr = sr.get_struct(mut m, 1u16)?
+    let available = av_sr.get_bool(m, 0u64)?
+    let reason = if available { "" } else { av_sr.get_text(mut m, 0u16)? }
+    let has_state = sr.get_bool(m, 0u64)?
+    let read_only: Option<bool> = if sr.get_bool(m, 1u64)? { .Some(sr.get_bool(m, 2u64)?) } else { .None }
+    let destructive: Option<bool> = if sr.get_bool(m, 3u64)? { .Some(sr.get_bool(m, 4u64)?) } else { .None }
+    let idempotent: Option<bool> = if sr.get_bool(m, 5u64)? { .Some(sr.get_bool(m, 6u64)?) } else { .None }
+    CapnpCapabilityInfo {
+        id,
+        availability: if available { Availability.available() } else { Availability.unavailable(reason) },
+        has_state,
+        read_only,
+        destructive,
+        idempotent,
+    }
+}
+
+pub fn capnp_write_capability_info_list(
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
+    ptr_idx: u16,
+    items: Vec<CapnpCapabilityInfo>,
+) fails { capnp.CapnpError } {
+    let lb = parent.init_composite_list(mut mb, ptr_idx, items.len().to_u32(), 1u16, 2u16)?
+    let i: u32 = 0u32
+    for item in items {
+        let elem = lb.get_struct(i)?
+        capnp_write_capability_info(mut mb, elem, item)?
+        i = i + 1u32
+    }
+}
+
+pub fn capnp_read_capability_info_list(
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
+    ptr_idx: u16,
+) -> Vec<CapnpCapabilityInfo> fails { capnp.CapnpError } {
+    let out: Vec<CapnpCapabilityInfo> = []
+    if !parent.has_pointer(m, ptr_idx)? {
+        return out
+    }
+    let lr = parent.get_list(mut m, ptr_idx, capnp.ELEM_COMPOSITE)?
+    for i in 0u32..lr.len() {
+        let sr = lr.get_struct(i)?
+        out.push(capnp_read_capability_info(mut m, sr)?)
+    }
+    out
+}
+
+pub fn capnp_write_event_info_list(
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
+    ptr_idx: u16,
+    ids: Vec<str>,
+) fails { capnp.CapnpError } {
+    let lb = parent.init_composite_list(mut mb, ptr_idx, ids.len().to_u32(), 0u16, 1u16)?
+    let i: u32 = 0u32
+    for id in ids {
+        let elem = lb.get_struct(i)?
+        if id.len() > 0u64 {
+            elem.set_text(mut mb, 0u16, id)?
+        }
+        i = i + 1u32
+    }
+}
+
+pub fn capnp_read_event_info_list(
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
+    ptr_idx: u16,
+) -> Vec<str> fails { capnp.CapnpError } {
+    let out: Vec<str> = []
+    if !parent.has_pointer(m, ptr_idx)? {
+        return out
+    }
+    let lr = parent.get_list(mut m, ptr_idx, capnp.ELEM_COMPOSITE)?
+    for i in 0u32..lr.len() {
+        let sr = lr.get_struct(i)?
+        out.push(sr.get_text(mut m, 0u16)?)
+    }
+    out
+}
+
+pub fn capnp_write_headers(
+    mut mb: capnp.MessageBuilder,
+    parent: capnp.StructBuilder,
+    ptr_idx: u16,
+    headers: Vec<HttpHeader>,
+) fails { capnp.CapnpError } {
+    if headers.len() == 0u64 { return }
+    let lb = parent.init_composite_list(mut mb, ptr_idx, headers.len().to_u32(), 0u16, 2u16)?
+    let i: u32 = 0u32
+    for h in headers {
+        let elem = lb.get_struct(i)?
+        if h.name.len() > 0u64 { elem.set_text(mut mb, 0u16, h.name)? }
+        if h.value.len() > 0u64 { elem.set_text(mut mb, 1u16, h.value)? }
+        i = i + 1u32
+    }
+}
+
+pub fn capnp_read_headers(
+    mut m: capnp.Message,
+    parent: capnp.StructReader,
+    ptr_idx: u16,
+) -> Vec<HttpHeader> fails { capnp.CapnpError } {
+    let out: Vec<HttpHeader> = []
+    if !parent.has_pointer(m, ptr_idx)? {
+        return out
+    }
+    let lr = parent.get_list(mut m, ptr_idx, capnp.ELEM_COMPOSITE)?
+    for i in 0u32..lr.len() {
+        let sr = lr.get_struct(i)?
+        let name = sr.get_text(mut m, 0u16)?
+        let value = sr.get_text(mut m, 1u16)?
+        out.push(HttpHeader { name, value })
+    }
+    out
+}
+
+pub fn capnp_write_occurrence(
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    occ: Occurrence,
+) fails { capnp.CapnpError } {
+    if occ.event_id.len() > 0u64 { sb.set_text(mut mb, 0u16, occ.event_id)? }
+    if occ.name.len() > 0u64 { sb.set_text(mut mb, 1u16, occ.name)? }
+    if occ.timestamp.len() > 0u64 { sb.set_text(mut mb, 2u16, occ.timestamp)? }
+    let raw = capnp_encode_json_bytes(occ.data)
+    sb.set_data(mut mb, 3u16, raw.view_of())?
+    if occ.cursor is .Some(c) {
+        if c.len() > 0u64 {
+            sb.set_text(mut mb, 4u16, c)?
+        }
+    }
+    sb.set_bool(mut mb, 0u64, occ.truncated)?
+}
+
+pub fn capnp_read_occurrence(
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> Occurrence fails { capnp.CapnpError } {
+    let event_id = sr.get_text(mut m, 0u16)?
+    let name = sr.get_text(mut m, 1u16)?
+    let timestamp = sr.get_text(mut m, 2u16)?
+    let raw = sr.get_data(mut m, 3u16)?
+    let data = match capnp_decode_json_value_bytes(raw.view_of()) {
+        .Ok(v) => v,
+        .Err(_) => json_object([]),
+    }
+    let cursor: Option<str> = if sr.has_pointer(m, 4u16)? {
+        let c = sr.get_text(mut m, 4u16)?
+        if c.len() > 0u64 { .Some(c) } else { .None }
+    } else {
+        .None
+    }
+    let truncated = sr.get_bool(m, 0u64)?
+    Occurrence { event_id, name, timestamp, data, cursor, truncated }
+}
+
+pub fn capnp_write_subscription_end(
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    failure: Option<CallFailure>,
+) fails { capnp.CapnpError } {
+    match failure {
+        .None => {
+            sb.set_u16(mut mb, 0u64, 0u16)?
+        },
+        .Some(cf) => {
+            sb.set_u16(mut mb, 0u64, 1u16)?
+            let cf_sb = sb.init_struct(mut mb, 0u16, 2u16, 1u16)?
+            capnp_write_call_failure(mut mb, cf_sb, cf)?
+        },
+    }
+}
+
+pub fn capnp_read_subscription_end(
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> Option<CallFailure> fails { capnp.CapnpError } {
+    let disc = sr.get_u16(m, 0u64)?
+    if disc == 0u16 {
+        return .None
+    }
+    let cf_sr = sr.get_struct(mut m, 0u16)?
+    .Some(capnp_read_call_failure(mut m, cf_sr)?)
+}
+
+pub fn capnp_write_capability_update(
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    update: CapnpWatchUpdate,
+) fails { capnp.CapnpError } {
+    match update {
+        .Availability { capabilities } => {
+            sb.set_u16(mut mb, 0u64, 0u16)?
+            capnp_write_capability_info_list(mut mb, sb, 0u16, capabilities)?
+        },
+        .State { id, value } => {
+            sb.set_u16(mut mb, 0u64, 1u16)?
+            let st_sb = sb.init_struct(mut mb, 0u16, 0u16, 2u16)?
+            if id.len() > 0u64 { st_sb.set_text(mut mb, 0u16, id)? }
+            let raw = capnp_encode_json_bytes(value)
+            st_sb.set_data(mut mb, 1u16, raw.view_of())?
+        },
+    }
+}
+
+pub fn capnp_read_capability_update(
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> CapnpWatchUpdate fails { capnp.CapnpError } {
+    let disc = sr.get_u16(m, 0u64)?
+    if disc == 0u16 {
+        let caps = capnp_read_capability_info_list(mut m, sr, 0u16)?
+        CapnpWatchUpdate.Availability { capabilities: caps }
+    } else {
+        let st_sr = sr.get_struct(mut m, 0u16)?
+        let id = st_sr.get_text(mut m, 0u16)?
+        let raw = st_sr.get_data(mut m, 1u16)?
+        let value = match capnp_decode_json_value_bytes(raw.view_of()) {
+            .Ok(v) => v,
+            .Err(_) => json_null(),
+        }
+        CapnpWatchUpdate.State { id, value }
+    }
+}
+
+pub fn capnp_write_attachment_meta(
+    mut mb: capnp.MessageBuilder,
+    sb: capnp.StructBuilder,
+    meta: AttachmentMeta,
+) fails { capnp.CapnpError } {
+    sb.set_u64(mut mb, 0u64, meta.size)?
+    if meta.handle.len() > 0u64 { sb.set_text(mut mb, 0u16, meta.handle)? }
+    if meta.name.len() > 0u64 { sb.set_text(mut mb, 1u16, meta.name)? }
+    if meta.media_type.len() > 0u64 { sb.set_text(mut mb, 2u16, meta.media_type)? }
+    if meta.etag.len() > 0u64 { sb.set_text(mut mb, 3u16, meta.etag)? }
+    if meta.sha256.len() > 0u64 { sb.set_text(mut mb, 4u16, meta.sha256)? }
+}
+
+pub fn capnp_read_attachment_meta(
+    mut m: capnp.Message,
+    sr: capnp.StructReader,
+) -> AttachmentMeta fails { capnp.CapnpError } {
+    let size = sr.get_u64(m, 0u64)?
+    let handle = sr.get_text(mut m, 0u16)?
+    let name = sr.get_text(mut m, 1u16)?
+    let media_type = sr.get_text(mut m, 2u16)?
+    let etag = if sr.has_pointer(m, 3u16)? { sr.get_text(mut m, 3u16)? } else { "" }
+    let sha256 = if sr.has_pointer(m, 4u16)? { sr.get_text(mut m, 4u16)? } else { "" }
+    AttachmentMeta { handle, name, media_type, size, etag, sha256 }
+}

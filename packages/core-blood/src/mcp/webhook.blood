@@ -1,0 +1,1700 @@
+namespace acidcat.core
+
+pub struct McpWebhookOptions {
+    pub allow_private_networks: bool = false,
+    pub trusted_certificates: Vec<str> = [],
+    pub max_ttl_ms: u64 = 3_600_000u64,
+    pub min_ttl_ms: u64 = 60_000u64,
+    pub max_subscriptions: u64 = 100u64,
+    pub attempts: u32 = 5u32,
+    pub retry_window_ms: u64 = 900_000u64,
+    pub timeout_ms: u64 = 5_000u64,
+    pub rotation_grace_ms: u64 = 300_000u64,
+    pub fixed_retry_delay_ms: Option<u64> = .None,
+    pub signing_keys: Vec<std.json.Value> = [],
+    pub egress_ip_ranges: Vec<str> = [],
+}
+
+pub fn normalize_mcp_webhook_options(opts: McpWebhookOptions) -> McpWebhookOptions {
+    McpWebhookOptions {
+        allow_private_networks: opts.allow_private_networks,
+        trusted_certificates: opts.trusted_certificates.clone(),
+        max_ttl_ms: if opts.max_ttl_ms == 0u64 { 3_600_000u64 } else { opts.max_ttl_ms },
+        min_ttl_ms: if opts.min_ttl_ms == 0u64 { 60_000u64 } else { opts.min_ttl_ms },
+        max_subscriptions: if opts.max_subscriptions == 0u64 { 100u64 } else { opts.max_subscriptions },
+        attempts: if opts.attempts == 0u32 { 5u32 } else { opts.attempts },
+        retry_window_ms: if opts.retry_window_ms == 0u64 { 900_000u64 } else { opts.retry_window_ms },
+        timeout_ms: if opts.timeout_ms == 0u64 { 5_000u64 } else { opts.timeout_ms },
+        rotation_grace_ms: if opts.rotation_grace_ms == 0u64 { 300_000u64 } else { opts.rotation_grace_ms },
+        fixed_retry_delay_ms: opts.fixed_retry_delay_ms,
+        signing_keys: opts.signing_keys.clone(),
+        egress_ip_ranges: opts.egress_ip_ranges.clone(),
+    }
+}
+
+pub struct McpWebhookSigner {
+    pub kid: str,
+    pub seed: [u8; 32],
+    pub pub_key: [u8; 32],
+}
+
+priv fn parse_signing_key(jwk: std.json.Value) -> Option<McpWebhookSigner> {
+    let .Some(kty) = json_get_str(jwk, "kty") else { return .None }
+    let .Some(crv) = json_get_str(jwk, "crv") else { return .None }
+    let .Some(kid) = json_get_str(jwk, "kid") else { return .None }
+    let .Some(d) = json_get_str(jwk, "d") else { return .None }
+    if kty != "OKP" || crv != "Ed25519" || kid.len() == 0u64 || d.len() == 0u64 {
+        return .None
+    }
+    let d_bytes = std.bytes.of_str(d)
+    let raw_opt: Option<Vec<u8>> = try {
+        .Some(std.enc.base64_decode_vec(d_bytes.view_of(), std.enc.Base64.UrlNoPad)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(raw) = raw_opt else { return .None }
+    if raw.len() != 32u64 { return .None }
+    let seed: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 {
+        seed[i] = raw[i]
+    }
+    let pub_key = std.crypto.ed25519_public(seed)
+    .Some(McpWebhookSigner { kid, seed, pub_key })
+}
+
+pub fn McpWebhookSigner.public_jwk(s: McpWebhookSigner) -> std.json.Value {
+    let x = std.enc.base64_str(s.pub_key, std.enc.Base64.UrlNoPad)
+    json_object([
+        ("kty", json_str("OKP")),
+        ("crv", json_str("Ed25519")),
+        ("kid", json_str(s.kid)),
+        ("x", json_str(x)),
+    ])
+}
+
+pub fn mcp_is_valid_cidr(text: str) -> bool {
+    let slash_opt: Option<u64> = try { .Some(text.find("/")?) } catch { std.NotFound { .. } => .None }
+    let .Some(slash) = slash_opt else { return false }
+    let addr_str = text[0..slash].clone()
+    let prefix_str = text[(slash + 1u64)..text.len()].clone()
+    if prefix_str.len() == 0u64 || !all_ascii_digits(prefix_str) {
+        return false
+    }
+    if prefix_str != "0" && prefix_str.starts_with("0") {
+        return false
+    }
+    let bits_opt: Option<u64> = try { .Some(std.num.parse_u64(prefix_str)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    let .Some(bits) = bits_opt else { return false }
+    let parsed: Option<std.sys.SocketAddr> = try {
+        .Some(std.sys.SocketAddr.parse_ip(addr_str, 0u16)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    match parsed {
+        .Some(.V4 { .. }) => bits <= 32u64,
+        .Some(.V6 { .. }) => bits <= 128u64,
+        .None => false,
+    }
+}
+
+pub fn mcp_is_globally_routable(addr: std.sys.SocketAddr) -> bool {
+    match addr {
+        .V4 { ip, .. } => is_globally_routable_v4(ip.addr),
+        .V6 { ip, .. } => {
+            if ip.hi == 0u64 && (ip.lo >> 32u64) == 0xffffu64 {
+                return is_globally_routable_v4((ip.lo & 0xffff_ffffu64).to_u32())
+            }
+            if ip.hi == 0u64 && (ip.lo == 0u64 || ip.lo == 1u64) {
+                return false
+            }
+            let s0 = (ip.hi >> 48u64) & 0xffffu64
+            let s1 = (ip.hi >> 32u64) & 0xffffu64
+            let s2 = (ip.hi >> 16u64) & 0xffffu64
+            let s3 = ip.hi & 0xffffu64
+            if (s0 == 0x0064u64 && s1 == 0xff9bu64)
+                || (s0 == 0x0100u64 && s1 == 0u64 && s2 == 0u64 && s3 == 0u64)
+                || (s0 == 0x2001u64 && s1 < 0x0200u64)
+                || (s0 == 0x2001u64 && s1 == 0x0db8u64)
+                || s0 == 0x2002u64
+                || (s0 == 0x3fffu64 && s1 < 0x1000u64)
+                || s0 == 0x5f00u64
+            {
+                return false
+            }
+            (s0 & 0xe000u64) == 0x2000u64
+        },
+    }
+}
+
+priv fn is_globally_routable_v4(addr: u32) -> bool {
+    let a = (addr >> 24u32) & 0xffu32
+    let b1 = (addr >> 16u32) & 0xffu32
+    let c = (addr >> 8u32) & 0xffu32
+    !(a == 0u32
+        || a == 10u32
+        || a == 127u32
+        || (a == 100u32 && b1 >= 64u32 && b1 <= 127u32)
+        || (a == 169u32 && b1 == 254u32)
+        || (a == 172u32 && b1 >= 16u32 && b1 <= 31u32)
+        || (a == 192u32 && b1 == 0u32 && (c == 0u32 || c == 2u32))
+        || (a == 192u32 && b1 == 88u32 && c == 99u32)
+        || (a == 192u32 && b1 == 168u32)
+        || (a == 198u32 && (b1 == 18u32 || b1 == 19u32))
+        || (a == 198u32 && b1 == 51u32 && c == 100u32)
+        || (a == 203u32 && b1 == 0u32 && c == 113u32)
+        || a >= 224u32)
+}
+
+priv fn webhook_secret_bytes(secret: str) -> Option<Vec<u8>> {
+    if !secret.starts_with("whsec_") { return .None }
+    let enc = secret[6..secret.len()].clone()
+    let enc_bytes = std.bytes.of_str(enc)
+    let raw_opt: Option<Vec<u8>> = try {
+        .Some(std.enc.base64_decode_vec(enc_bytes.view_of(), std.enc.Base64.Standard)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(raw) = raw_opt else { return .None }
+    if raw.len() < 24u64 || raw.len() > 64u64 { return .None }
+    .Some(raw)
+}
+
+priv fn new_webhook_id(control: str) -> str needs { std.sys.Random } {
+    let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let out = if control.len() > 0u64 {
+        "msg_${control}_"
+    } else {
+        "msg_"
+    }
+    let rand_bytes: Vec<u8> = try { std.sys.Random.bytes(24u64)? } catch {
+        std.os.Errno { .. } => {
+            let fb: Vec<u8> = Vec.with_capacity(24u64)
+            let uid = std.sync.next_unique_id()
+            for i in 0..24u64 { fb.push(((uid + i * 31u64) & 0xffu64).to_u8()) }
+            fb
+        },
+    }
+    for i in 0..24u64 {
+        let b = if i < rand_bytes.len() { rand_bytes[i] } else { 0u8 }
+        let idx = b.to_u64() % chars.len()
+        out.push(chars[idx..(idx + 1u64)])
+    }
+    out
+}
+
+priv fn webhook_status_error(status: u16) -> str {
+    if status >= 500u16 { "http_5xx" } else { "http_4xx" }
+}
+
+priv fn webhook_headers(
+    sub_id: str,
+    secrets: Vec<str>,
+    signers: Vec<McpWebhookSigner>,
+    webhook_id: str,
+    body: str,
+) -> Vec<HttpHeader> needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    let ts_sec = wall.ns / 1_000_000_000i64
+    let ts = i64_to_str(ts_sec)
+    let signed = "${webhook_id}.${ts}.${body}"
+    let signed_bytes = std.bytes.of_str(signed)
+    let sigs: Vec<str> = []
+    for secret in secrets {
+        if webhook_secret_bytes(secret) is .Some(key_bytes) {
+            let mac: [u8; 32] = std.crypto.hmac_sha256(key_bytes.view_of(), signed_bytes.view_of())
+            let b64 = std.enc.base64_str(mac, std.enc.Base64.Standard)
+            sigs.push("v1,${b64}")
+        }
+    }
+    for signer in signers {
+        let sig: [u8; 64] = std.crypto.ed25519_sign_bytes(signer.seed, signed_bytes.view_of())
+        let b64 = std.enc.base64_str(sig, std.enc.Base64.Standard)
+        sigs.push("v1a,${b64}")
+    }
+    [
+        HttpHeader.new("Content-Type", "application/json"),
+        HttpHeader.new("webhook-id", webhook_id),
+        HttpHeader.new("webhook-timestamp", ts),
+        HttpHeader.new("webhook-signature", std.text.join(sigs, " ")),
+        HttpHeader.new("X-MCP-Subscription-Id", sub_id),
+    ]
+}
+
+priv fn build_webhook_trust_store(certs: Vec<str>) -> Result<tls.TrustStore, str> needs { std.sys.TlsRoots } {
+    if certs.len() == 0u64 {
+        return try {
+            .Ok(tls.TrustStore.system()?)
+        } catch {
+            err => .Err(std.text.show(err)),
+        }
+    }
+    let joined = std.text.join(certs, "\n")
+    let pem_bytes = std.bytes.of_str(joined)
+    try {
+        .Ok(tls.TrustStore.from_pem(pem_bytes.view_of())?)
+    } catch {
+        err => .Err(std.text.show(err)),
+    }
+}
+
+priv struct WebhookPostResult {
+    status: u16,
+    body: str,
+    err: str,
+}
+
+priv fn webhook_poll_fd(
+    fd: std.os.BorrowedFd,
+    want_write: bool,
+    wait_ns: u64,
+) needs { std.sys.Poll } {
+    let poller_opt: Option<std.sys.Poller> = try {
+        let p = std.sys.Poll.open()?
+        let interest = if want_write {
+            std.sys.Interest.of(std.sys.InterestFlag.Readable).with(std.sys.InterestFlag.Writable)
+        } else {
+            std.sys.Interest.of(std.sys.InterestFlag.Readable)
+        }
+        std.sys.Poll.register_fd(mut p, fd, std.sys.Token { raw: 1u64 }, interest)?
+        .Some(p)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let .Some(p) = poller_opt else { return }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(4u64)
+    let _ = try {
+        let _ = std.sys.Poll.wait(mut p, mut events, .Some(wait_ns))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = try { std.sys.Poll.close(mut p)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn webhook_decode_chunked_from_bytes(buf: [u8]) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let pos: u64 = 0u64
+    loop {
+        let crlf_opt = find_crlf(buf[pos..buf.len])
+        let .Some(rel_end) = crlf_opt else { return .None }
+        let line_bytes = buf[pos..(pos + rel_end)]
+        let line_opt: Option<str> = try {
+            .Some(std.text.from_utf8_slice(line_bytes)?)
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+        let .Some(line) = line_opt else { return .None }
+        let semi_opt: Option<u64> = try { .Some(line.find(";")?) } catch { std.NotFound { .. } => .None }
+        let size_str = match semi_opt {
+            .Some(s) => line[0..s].trim(),
+            .None => line.trim(),
+        }
+        let .Some(sz) = parse_hex_u64_local(size_str) else { return .None }
+        pos = pos + rel_end + 2u64
+        if sz == 0u64 {
+            return .Some(out)
+        }
+        if pos + sz + 2u64 > buf.len {
+            return .None
+        }
+        for i in pos..(pos + sz) {
+            out.push(buf[i])
+        }
+        pos = pos + sz + 2u64
+    }
+}
+
+priv fn parse_hex_u64_local(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if s.len() == 0u64 { return .None }
+    let acc: u64 = 0u64
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let d: u64 = if b >= 48u8 && b <= 57u8 {
+            (b - 48u8).to_u64()
+        } else if b >= 97u8 && b <= 102u8 {
+            (b - 87u8).to_u64()
+        } else if b >= 65u8 && b <= 70u8 {
+            (b - 55u8).to_u64()
+        } else {
+            return .None
+        }
+        if acc > (std.u64.MAX >> 4u64) { return .None }
+        acc = (acc << 4u64) | d
+    }
+    .Some(acc)
+}
+
+priv fn parse_raw_http_resp_head_str(raw: str) -> Option<RawHttpResponseHead> {
+    let lines = raw.split("\r\n")
+    let status_line = match lines.get_view(0u64) {
+        .Some(v) => v.to_owned(),
+        .None => return .None,
+    }
+    let parts = status_line.split(" ")
+    if parts.len() < 2u64 { return .None }
+    let code_str = match parts.get_view(1u64) {
+        .Some(v) => v.to_owned(),
+        .None => return .None,
+    }
+    if code_str.len() != 3u64 || !all_ascii_digits(code_str) { return .None }
+    let code_opt: Option<u64> = try { .Some(std.num.parse_u64(code_str)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    let .Some(code) = code_opt else { return .None }
+    let headers: Vec<HttpHeader> = []
+    for i in 1..lines.len() {
+        let line = match lines.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => continue,
+        }
+        if line.len() == 0u64 { break }
+        let colon_opt: Option<u64> = try { .Some(line.find(":")?) } catch { std.NotFound { .. } => .None }
+        let .Some(c) = colon_opt else { return .None }
+        headers.push(HttpHeader.new(line[0..c].trim(), line[(c + 1u64)..line.len()].trim()))
+    }
+    .Some(RawHttpResponseHead { status: code.to_u16(), headers })
+}
+
+priv fn webhook_https_post(
+    raw_url: str,
+    hdrs: Vec<HttpHeader>,
+    body: str,
+    allow_private: bool,
+    trust_store: tls.TrustStore,
+    timeout_ms: u64,
+) -> WebhookPostResult needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let parsed_opt: Option<std.url.Url> = try {
+        .Some(std.url.parse(raw_url)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(u) = parsed_opt else {
+        return WebhookPostResult { status: 0u16, body: "", err: "connection_refused" }
+    }
+    if u.scheme != "https" || u.host.len() == 0u64 {
+        return WebhookPostResult { status: 0u16, body: "", err: "connection_refused" }
+    }
+    let port: u16 = u.port ?? 443u16
+    let host_bare = if u.host.starts_with("[") && u.host.ends_with("]") {
+        u.host[1..(u.host.len() - 1u64)].clone()
+    } else {
+        u.host.clone()
+    }
+    let host_header = if port == 443u16 {
+        u.host.clone()
+    } else {
+        let ps = u64_to_str(port.to_u64())
+        "${u.host}:${ps}"
+    }
+    let req_path = if u.path.len() == 0u64 { "/" } else { u.path.clone() }
+    let req_target = match u.query {
+        .Some(q) => "${req_path}?${q}",
+        .None => req_path,
+    }
+
+    let addrs: Vec<std.sys.SocketAddr> = []
+    let direct_opt: Option<std.sys.SocketAddr> = try {
+        .Some(std.sys.SocketAddr.parse_ip(host_bare, port)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    match direct_opt {
+        .Some(a) => addrs.push(a),
+        .None => {
+            let resolved_opt: Option<Vec<str>> = try {
+                .Some(std.sys.Dns.resolve(host_bare)?)
+            } catch {
+                err => {
+                    let _ = err
+                    .None
+                },
+            }
+            let .Some(ips) = resolved_opt else {
+                return WebhookPostResult { status: 0u16, body: "", err: "connection_refused" }
+            }
+            for ip_str in ips {
+                let ip_opt: Option<std.sys.SocketAddr> = try {
+                    .Some(std.sys.SocketAddr.parse_ip(ip_str, port)?)
+                } catch {
+                    std.Malformed { .. } => .None,
+                }
+                if ip_opt is .Some(a) {
+                    addrs.push(a)
+                }
+            }
+        },
+    }
+
+    let start_ns = std.sys.Clock.now()
+    let deadline_ns = start_ns + timeout_ms * 1_000_000u64
+
+    let connected_fd: Option<std.os.Fd> = .None
+    let timed_out_connect = false
+    for addr in addrs {
+        if !allow_private && !mcp_is_globally_routable(addr) {
+            continue
+        }
+        let now_ns = std.sys.Clock.now()
+        if now_ns >= deadline_ns {
+            timed_out_connect = true
+            break
+        }
+        let rem_ns = deadline_ns - now_ns
+        let ts = std.os.Timespec {
+            sec: (rem_ns / 1_000_000_000u64).to_i64(),
+            nsec: (rem_ns % 1_000_000_000u64).to_i64(),
+        }
+        let conn_res: Result<std.os.Fd, std.sys.IoKind> = try {
+            .Ok(std.sys.Net.connect(addr, .Some(ts))?)
+        } catch {
+            std.sys.IoError { kind, .. } => .Err(kind),
+        }
+        match move conn_res {
+            .Ok(fd) => {
+                let prev = std.mem.replace<Option<std.os.Fd>>(mut connected_fd, .Some(fd))
+                if move prev is .Some(old_fd) { std.sys.Net.close_quiet(move old_fd) }
+                break
+            },
+            .Err(std.sys.IoKind.TimedOut) => {
+                timed_out_connect = true
+            },
+            .Err(_) => {},
+        }
+    }
+
+    let .Some(fd) = move connected_fd else {
+        if timed_out_connect {
+            return WebhookPostResult { status: 0u16, body: "", err: "timeout" }
+        }
+        return WebhookPostResult { status: 0u16, body: "", err: "connection_refused" }
+    }
+
+    let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+
+    let sni_opt: Option<tls.ServerName> = try {
+        .Some(tls.ServerName.parse(host_bare)?)
+    } catch {
+        tls.BadServerName { .. } => .None,
+    }
+    let .Some(server_name) = sni_opt else {
+        std.sys.Net.close_quiet(move fd)
+        return WebhookPostResult { status: 0u16, body: "", err: "tls_error" }
+    }
+
+    let seed: [u8; 32] = [0u8; 32]
+    let rand_res: Option<Vec<u8>> = try { .Some(std.sys.Random.bytes(32u64)?) } catch {
+        std.os.Errno { .. } => .None,
+    }
+    if rand_res is .Some(rb) {
+        let n = std.num.min<u64>(32u64, rb.len())
+        for i in 0..n { seed[i] = rb[i] }
+    }
+
+    let cfg = tls.ClientConfig {
+        server_name,
+        roots: trust_store.clone(),
+        alpn: ["http/1.1"],
+    }
+    let now_ms = std.sys.Clock.now() / 1_000_000u64
+    let rem_ms = if deadline_ns > std.sys.Clock.now() {
+        (deadline_ns - std.sys.Clock.now()) / 1_000_000u64 + 1u64
+    } else {
+        1u64
+    }
+    let hs = tls.io.Handshake.client(cfg, move fd, seed, std.sys.Clock.wall(), now_ms, rem_ms)
+
+    let open_stream: Option<tls.io.Stream> = .None
+    let hs_err: str = ""
+    let cur_hs: Option<tls.io.Handshake> = .Some(move hs)
+    loop {
+        let .Some(h) = std.mem.replace<Option<tls.io.Handshake>>(mut cur_hs, .None) else { break }
+        let cur_ms = std.sys.Clock.now() / 1_000_000u64
+        let drive_res: Result<tls.io.Drive, tls.io.HandshakeError> = try {
+            .Ok(h.drive(cur_ms)?)
+        } catch {
+            err => .Err(err),
+        }
+        match move drive_res {
+            .Ok(.Open { stream }) => {
+                let prev = std.mem.replace<Option<tls.io.Stream>>(mut open_stream, .Some(stream))
+                if move prev is .Some(old_s) { old_s.close() }
+                break
+            },
+            .Ok(.Waiting { hs: next_hs }) => {
+                let now_ns = std.sys.Clock.now()
+                if now_ns >= deadline_ns {
+                    next_hs.close()
+                    hs_err = "timeout"
+                    break
+                }
+                let wait_ns = std.num.min<u64>(deadline_ns - now_ns, 25_000_000u64)
+                webhook_poll_fd(next_hs.borrow_fd(), next_hs.wants_write(), wait_ns)
+                let prev = std.mem.replace<Option<tls.io.Handshake>>(mut cur_hs, .Some(next_hs))
+                if move prev is .Some(old_h) { old_h.close() }
+            },
+            .Err(tls.io.HandshakeError.Timeout) => {
+                hs_err = "timeout"
+                break
+            },
+            .Err(tls.io.HandshakeError.Protocol) | .Err(tls.io.HandshakeError.Io) => {
+                hs_err = "tls_error"
+                break
+            },
+        }
+    }
+    if move cur_hs is .Some(leftover_h) { leftover_h.close() }
+
+    let .Some(stream) = move open_stream else {
+        let err_code = if hs_err.len() > 0u64 { hs_err } else { "tls_error" }
+        return WebhookPostResult { status: 0u16, body: "", err: err_code }
+    }
+
+    let req = std.bytes.Bytes.with_capacity(256u64 + body.len())
+    req.push_str("POST ")
+    req.push_str(req_target)
+    req.push_str(" HTTP/1.1\r\nHost: ")
+    req.push_str(host_header)
+    req.push_str("\r\nConnection: close\r\nContent-Length: ")
+    req.push_u64(body.len())
+    req.push_str("\r\n")
+    for h in hdrs {
+        req.push_str(h.name)
+        req.push_str(": ")
+        req.push_str(h.value)
+        req.push_str("\r\n")
+    }
+    req.push_str("\r\n")
+    req.push_str(body)
+
+    let tx_slice = req.view_of()
+    let sent: u64 = 0u64
+    let active_stream: Option<tls.io.Stream> = .Some(move stream)
+    let io_err = ""
+
+    while sent < tx_slice.len {
+        let .Some(st) = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .None) else { break }
+        let (st2, flow) = st.write(tx_slice[sent..tx_slice.len])
+        match flow {
+            .Moved { n } => {
+                sent = sent + n
+                let prev = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .Some(st2))
+                if move prev is .Some(old_s) { old_s.close() }
+            },
+            .Blocked => {
+                let now_ns = std.sys.Clock.now()
+                if now_ns >= deadline_ns {
+                    st2.close()
+                    io_err = "timeout"
+                    break
+                }
+                let wait_ns = std.num.min<u64>(deadline_ns - now_ns, 25_000_000u64)
+                webhook_poll_fd(st2.borrow_fd(), true, wait_ns)
+                let prev = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .Some(st2))
+                if move prev is .Some(old_s) { old_s.close() }
+            },
+            .Ended | .Failed { .. } => {
+                st2.close()
+                io_err = "connection_refused"
+                break
+            },
+        }
+    }
+
+    while io_err.len() == 0u64 {
+        let .Some(st) = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .None) else { break }
+        if !st.wants_write() {
+            let prev = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .Some(st))
+            if move prev is .Some(old_s) { old_s.close() }
+            break
+        }
+        match st.flush() {
+            .Done => {
+                let prev = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .Some(st))
+                if move prev is .Some(old_s) { old_s.close() }
+                break
+            },
+            .Pending => {
+                let now_ns = std.sys.Clock.now()
+                if now_ns >= deadline_ns {
+                    st.close()
+                    io_err = "timeout"
+                    break
+                }
+                let wait_ns = std.num.min<u64>(deadline_ns - now_ns, 25_000_000u64)
+                webhook_poll_fd(st.borrow_fd(), true, wait_ns)
+                let prev = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .Some(st))
+                if move prev is .Some(old_s) { old_s.close() }
+            },
+            .Failed { .. } => {
+                st.close()
+                io_err = "connection_refused"
+                break
+            },
+        }
+    }
+
+    if io_err.len() > 0u64 {
+        if move active_stream is .Some(s) { s.close() }
+        return WebhookPostResult { status: 0u16, body: "", err: io_err }
+    }
+
+    let plain = std.bytes.Bytes.with_capacity(4096u64)
+    let head_opt: Option<RawHttpResponseHead> = .None
+    let body_start: u64 = 0u64
+    let max_resp_bytes: u64 = 131_072u64
+
+    loop {
+        if head_opt is .None {
+            if find_crlf_crlf(plain.view_of()) is .Some(end_idx) {
+                let h_bytes = plain.view_of()[0..end_idx]
+                let h_str_opt: Option<str> = try {
+                    .Some(std.text.from_utf8_slice(h_bytes)?)
+                } catch {
+                    std.Malformed { .. } => .None,
+                }
+                match h_str_opt {
+                    .Some(hs_text) => {
+                        head_opt = parse_raw_http_resp_head_str(hs_text)
+                        body_start = end_idx + 4u64
+                    },
+                    .None => {
+                        io_err = "connection_refused"
+                        break
+                    },
+                }
+                if head_opt is .None {
+                    io_err = "connection_refused"
+                    break
+                }
+            }
+        }
+        if head_opt is .Some(head) {
+            let have_body = plain.len() - body_start
+            if head.status == 204u16 || head.status == 304u16 {
+                break
+            }
+            if is_chunked_encoding(head.headers) {
+                let b_slice = plain.view_of()[body_start..plain.len()]
+                if webhook_decode_chunked_from_bytes(b_slice) is .Some(_) {
+                    break
+                }
+            } else if headers_get(head.headers, "Content-Length") is .Some(cl_raw) {
+                let cl_opt: Option<u64> = try { .Some(std.num.parse_u64(cl_raw.trim())?) } catch {
+                    std.Malformed { .. } | std.Overflow { .. } => .None,
+                }
+                if cl_opt is .Some(cl) {
+                    if have_body >= cl || have_body >= 65536u64 {
+                        break
+                    }
+                }
+            } else if have_body >= 65536u64 {
+                break
+            }
+        }
+        if plain.len() >= max_resp_bytes {
+            break
+        }
+
+        let .Some(st) = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .None) else { break }
+        let (st2, flow) = st.read(mut plain)
+        match flow {
+            .Moved { .. } => {
+                let prev = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .Some(st2))
+                if move prev is .Some(old_s) { old_s.close() }
+            },
+            .Blocked => {
+                let now_ns = std.sys.Clock.now()
+                if now_ns >= deadline_ns {
+                    st2.close()
+                    io_err = "timeout"
+                    break
+                }
+                let wait_ns = std.num.min<u64>(deadline_ns - now_ns, 25_000_000u64)
+                webhook_poll_fd(st2.borrow_fd(), st2.wants_write(), wait_ns)
+                let prev = std.mem.replace<Option<tls.io.Stream>>(mut active_stream, .Some(st2))
+                if move prev is .Some(old_s) { old_s.close() }
+            },
+            .Ended => {
+                st2.close()
+                break
+            },
+            .Failed { .. } => {
+                st2.close()
+                if head_opt is .None {
+                    io_err = "connection_refused"
+                }
+                break
+            },
+        }
+    }
+
+    if move active_stream is .Some(s) {
+        s.close()
+    }
+    if io_err.len() > 0u64 {
+        return WebhookPostResult { status: 0u16, body: "", err: io_err }
+    }
+    let .Some(head) = head_opt else {
+        return WebhookPostResult { status: 0u16, body: "", err: "connection_refused" }
+    }
+
+    let raw_body_slice = plain.view_of()[body_start..plain.len()]
+    let decoded_bytes: Vec<u8> = if is_chunked_encoding(head.headers) {
+        match webhook_decode_chunked_from_bytes(raw_body_slice) {
+            .Some(b) => b,
+            .None => std.slice.to_vec(raw_body_slice),
+        }
+    } else if headers_get(head.headers, "Content-Length") is .Some(cl_raw) {
+        let cl_opt: Option<u64> = try { .Some(std.num.parse_u64(cl_raw.trim())?) } catch {
+            std.Malformed { .. } | std.Overflow { .. } => .None,
+        }
+        match cl_opt {
+            .Some(cl) => {
+                let take = std.num.min<u64>(cl, raw_body_slice.len)
+                std.slice.to_vec(raw_body_slice[0..take])
+            },
+            .None => std.slice.to_vec(raw_body_slice),
+        }
+    } else {
+        std.slice.to_vec(raw_body_slice)
+    }
+    let limit_len = std.num.min<u64>(decoded_bytes.len(), 65536u64)
+    let body_text_opt: Option<str> = try {
+        .Some(std.text.from_utf8_slice(decoded_bytes.view_of()[0..limit_len])?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let body_text = body_text_opt ?? ""
+    WebhookPostResult { status: head.status, body: body_text, err: "" }
+}
+
+priv linear struct WebhookSubEntry {
+    id: str,
+    key: str,
+    principal: str,
+    raw_url: str,
+    secret: str,
+    prev_secret: str,
+    prev_until_ns: u64,
+    expires_at_rfc3339: str,
+    deadline_ns: u64,
+    watermark: Option<str>,
+    last_delivery_at: Option<str>,
+    last_error: Option<str>,
+    cancel: CancelToken,
+}
+
+priv fn drop_webhook_sub_entry(move e: WebhookSubEntry) {
+    let WebhookSubEntry {
+        id,
+        key,
+        principal,
+        raw_url,
+        secret,
+        prev_secret,
+        prev_until_ns,
+        expires_at_rfc3339,
+        deadline_ns,
+        watermark,
+        last_delivery_at,
+        last_error,
+        cancel,
+    } = move e
+    let _ = id
+    let _ = key
+    let _ = principal
+    let _ = raw_url
+    let _ = secret
+    let _ = prev_secret
+    let _ = prev_until_ns
+    let _ = expires_at_rfc3339
+    let _ = deadline_ns
+    let _ = watermark
+    let _ = last_delivery_at
+    let _ = last_error
+    cancel.cancel()
+    cancel.release()
+}
+
+priv fn webhook_entry_result_json(e: WebhookSubEntry) -> std.json.Value {
+    let cursor_val = match e.watermark {
+        .Some(c) => json_str(c),
+        .None => json_null(),
+    }
+    let last_del_val = match e.last_delivery_at {
+        .Some(d) => json_str(d),
+        .None => json_null(),
+    }
+    let last_err_val = match e.last_error {
+        .Some(er) => json_str(er),
+        .None => json_null(),
+    }
+    json_object([
+        ("id", json_str(e.id)),
+        ("refreshBefore", json_str(e.expires_at_rfc3339)),
+        ("cursor", cursor_val),
+        ("truncated", json_bool(false)),
+        ("deliveryStatus", json_object([
+            ("active", json_bool(true)),
+            ("lastDeliveryAt", last_del_val),
+            ("lastError", last_err_val),
+        ])),
+    ])
+}
+
+priv linear struct WebhooksInner {
+    options: McpWebhookOptions,
+    signers: Vec<McpWebhookSigner>,
+    trust_store: tls.TrustStore,
+    subscriptions: Vec<WebhookSubEntry>,
+    admitted: Map<str, u64>,
+    verified: Set<str>,
+    starting_keys: Set<str>,
+    closed: bool,
+}
+
+priv fn drop_webhooks_inner(move inner: WebhooksInner) {
+    let WebhooksInner { options, signers, trust_store, subscriptions, admitted, verified, starting_keys, closed } = move inner
+    let _ = options
+    let _ = signers
+    let _ = trust_store
+    let _ = admitted
+    let _ = verified
+    let _ = starting_keys
+    let _ = closed
+    std.Vec.drain_with<WebhookSubEntry>(move subscriptions) { move s =>
+        drop_webhook_sub_entry(move s)
+    }
+}
+
+pub linear struct WebhookPumpJob {
+    pub webhooks: McpWebhooks,
+    pub key: str,
+    pub sub_id: str,
+    pub raw_url: str,
+    pub cancel: CancelToken,
+    pub occurrences: Occurrences,
+    pub session: Session,
+    pub route_id: u64,
+    pub context_id: u64,
+    pub has_context: bool,
+}
+
+pub fn WebhookPumpJob.release(move j: WebhookPumpJob) {
+    let WebhookPumpJob { webhooks, key, sub_id, raw_url, cancel, occurrences, session, route_id, context_id, has_context } = move j
+    let _ = key
+    let _ = sub_id
+    let _ = raw_url
+    let _ = route_id
+    let _ = context_id
+    let _ = has_context
+    cancel.cancel()
+    occurrences.cancel()
+    session.close()
+    occurrences.release()
+    session.release()
+    cancel.release()
+    webhooks.release()
+}
+
+pub linear struct McpWebhooks {
+    priv state: std.sync.Shared<std.sync.Mutex<WebhooksInner>>,
+}
+
+pub fn McpWebhooks.new(raw_opts: McpWebhookOptions) -> Result<McpWebhooks, str> needs { std.sys.TlsRoots } {
+    let opts = normalize_mcp_webhook_options(raw_opts)
+    let signers: Vec<McpWebhookSigner> = []
+    let seen_kids: Set<str> = Set.new()
+    for i in 0..opts.signing_keys.len() {
+        let .Some(jwk_view) = opts.signing_keys.get_view(i) else { continue }
+        let .Some(signer) = parse_signing_key(jwk_view.to_owned()) else {
+            let idx_s = u64_to_str(i)
+            return .Err("webhooks.signing_keys[${idx_s}] must be a private Ed25519 JWK: kty \"OKP\", crv \"Ed25519\", a kid that is not empty, and d, the base64url of 32 bytes with no padding")
+        }
+        if seen_kids.contains(signer.kid) {
+            return .Err("webhooks.signing_keys has the kid ${signer.kid} more than one time")
+        }
+        let _ = seen_kids.insert(signer.kid.clone())
+        signers.push(signer)
+    }
+    for r in opts.egress_ip_ranges {
+        if !mcp_is_valid_cidr(r) {
+            return .Err("webhooks.egress_ip_ranges has \"${r}\", which is not CIDR text")
+        }
+    }
+    let trust_store = match build_webhook_trust_store(opts.trusted_certificates) {
+        .Ok(ts) => ts,
+        .Err(e) => return .Err("webhooks trust store: ${e}"),
+    }
+    let inner = WebhooksInner {
+        options: opts,
+        signers,
+        trust_store,
+        subscriptions: Vec.new_linear<WebhookSubEntry>(),
+        admitted: Map.new(),
+        verified: Set.new(),
+        starting_keys: Set.new(),
+        closed: false,
+    }
+    .Ok(McpWebhooks {
+        state: std.sync.Shared.new_mutex<WebhooksInner>(move inner),
+    })
+}
+
+pub fn McpWebhooks.share(w: McpWebhooks) -> McpWebhooks {
+    McpWebhooks { state: w.state.share() }
+}
+
+pub fn McpWebhooks.card_info(w: McpWebhooks) -> Option<std.json.Value> {
+    std.sync.Shared.with_mutex<WebhooksInner, Option<std.json.Value>>(w.state) { mut inner =>
+        let entries: Vec<(str, std.json.Value)> = []
+        if inner.signers.len() > 0u64 {
+            let keys: Vec<std.json.Value> = Vec.with_capacity(inner.signers.len())
+            for s in inner.signers {
+                keys.push(s.public_jwk())
+            }
+            entries.push(("signingKeys", json_object([("keys", json_array(move keys))])))
+        }
+        if inner.options.egress_ip_ranges.len() > 0u64 {
+            entries.push(("egressIpRanges", json_strings(inner.options.egress_ip_ranges)))
+        }
+        if entries.len() == 0u64 {
+            .None
+        } else {
+            .Some(json_object(move entries))
+        }
+    }
+}
+
+pub fn McpWebhooks.close(w: McpWebhooks) {
+    let subs = std.sync.Shared.with_mutex<WebhooksInner, Vec<WebhookSubEntry>>(w.state) { mut inner =>
+        inner.closed = true
+        std.mem.replace<Vec<WebhookSubEntry>>(mut inner.subscriptions, Vec.new_linear<WebhookSubEntry>())
+    }
+    std.Vec.drain_with<WebhookSubEntry>(move subs) { move s =>
+        drop_webhook_sub_entry(move s)
+    }
+}
+
+pub fn McpWebhooks.release(move w: McpWebhooks) {
+    let McpWebhooks { state } = move w
+    std.sync.Shared.release_mutex_with<WebhooksInner>(move state) { move inner =>
+        drop_webhooks_inner(move inner)
+    }
+}
+
+priv fn webhook_acquire_key_lock(w: McpWebhooks, key: str) needs { std.sys.Clock } {
+    loop {
+        let acquired = std.sync.Shared.with_mutex<WebhooksInner, bool>(w.state) { mut inner =>
+            if inner.starting_keys.contains(key) {
+                false
+            } else {
+                let _ = inner.starting_keys.insert(key.clone())
+                true
+            }
+        }
+        if acquired { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000i64 })
+    }
+}
+
+priv fn webhook_release_key_lock(w: McpWebhooks, key: str) {
+    std.sync.Shared.with_mutex<WebhooksInner, ()>(w.state) { mut inner =>
+        let _ = inner.starting_keys.remove(key)
+    }
+}
+
+priv fn webhook_granted_ttl_ms(ttl_opt: Option<f64>, min_ms: u64, max_ms: u64) -> u64 {
+    let .Some(ttl) = ttl_opt else { return max_ms }
+    let min_f = min_ms.to_f64()
+    let max_f = max_ms.to_f64()
+    let clamped = if ttl < min_f { min_f } else if ttl > max_f { max_f } else { ttl }
+    clamped.to_u64()
+}
+
+priv fn webhook_expires_at_rfc3339(ttl_ms: u64) -> str needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    let future = std.time.Timestamp { ns: wall.ns + (ttl_ms * 1_000_000u64).to_i64() }
+    std.time.format_rfc3339(future)
+}
+
+priv fn webhook_end_sub_by_key(w: McpWebhooks, key: str) {
+    let removed = std.sync.Shared.with_mutex<WebhooksInner, Option<WebhookSubEntry>>(w.state) { mut inner =>
+        let old = std.mem.replace<Vec<WebhookSubEntry>>(mut inner.subscriptions, Vec.new_linear<WebhookSubEntry>())
+        let found: Option<WebhookSubEntry> = .None
+        std.Vec.drain_with<WebhookSubEntry>(move old) { move sub =>
+            if sub.key == key && found is .None {
+                let prev = std.mem.replace<Option<WebhookSubEntry>>(mut found, .Some(sub))
+                if move prev is .Some(p) { drop_webhook_sub_entry(move p) }
+            } else {
+                inner.subscriptions.push_linear(move sub)
+            }
+        }
+        found
+    }
+    if move removed is .Some(sub) {
+        drop_webhook_sub_entry(move sub)
+    }
+}
+
+priv fn webhook_admit(w: McpWebhooks, principal: str) -> Result<(), u64> {
+    std.sync.Shared.with_mutex<WebhooksInner, Result<(), u64>>(w.state) { mut inner =>
+        let count = match inner.admitted.get_view(principal) {
+            .Some(v) => v.to_owned(),
+            .None => 0u64,
+        }
+        for i in 0..inner.subscriptions.len() {
+            if inner.subscriptions[i].principal == principal {
+                count = count + 1u64
+            }
+        }
+        if count >= inner.options.max_subscriptions {
+            .Err(inner.options.max_subscriptions)
+        } else {
+            let cur_adm = match inner.admitted.get_view(principal) {
+                .Some(v) => v.to_owned(),
+                .None => 0u64,
+            }
+            inner.admitted.insert(principal.clone(), cur_adm + 1u64)
+            .Ok(())
+        }
+    }
+}
+
+priv fn webhook_release_admit(w: McpWebhooks, principal: str) {
+    std.sync.Shared.with_mutex<WebhooksInner, ()>(w.state) { mut inner =>
+        let cur_adm = match inner.admitted.get_view(principal) {
+            .Some(v) => v.to_owned(),
+            .None => 0u64,
+        }
+        if cur_adm <= 1u64 {
+            let _ = inner.admitted.remove(principal)
+        } else {
+            inner.admitted.insert(principal.clone(), cur_adm - 1u64)
+        }
+    }
+}
+
+priv struct WebhookVerifyTarget {
+    principal: str,
+    raw_url: str,
+    sub_id: str,
+    secret: str,
+}
+
+priv fn webhook_verify(
+    w: McpWebhooks,
+    target: WebhookVerifyTarget,
+) -> Option<str> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let pair = mcp_canonical_json(json_array([json_str(target.principal), json_str(target.raw_url)]))
+    let (already, closed, allow_priv, trust_store, timeout_ms, signers) = std.sync.Shared.with_mutex<WebhooksInner, (bool, bool, bool, tls.TrustStore, u64, Vec<McpWebhookSigner>)>(w.state) { mut inner =>
+        (
+            inner.verified.contains(pair),
+            inner.closed,
+            inner.options.allow_private_networks,
+            inner.trust_store.clone(),
+            inner.options.timeout_ms,
+            inner.signers.clone(),
+        )
+    }
+    if closed { return .Some("connection_refused") }
+    if already { return .None }
+
+    let ch_raw: Vec<u8> = try { std.sys.Random.bytes(24u64)? } catch {
+        std.os.Errno { .. } => {
+            let fb: Vec<u8> = Vec.with_capacity(24u64)
+            let uid = std.sync.next_unique_id()
+            for i in 0..24u64 { fb.push(((uid + i * 17u64) & 0xffu64).to_u8()) }
+            fb
+        },
+    }
+    let challenge = std.enc.base64_str(ch_raw.view_of(), std.enc.Base64.UrlNoPad)
+    let body = json_encode_compact(json_object([
+        ("type", json_str("verification")),
+        ("challenge", json_str(challenge)),
+    ]))
+    let hdrs = webhook_headers(target.sub_id, [target.secret.clone()], signers, new_webhook_id("verification"), body)
+    let resp = webhook_https_post(target.raw_url, hdrs, body, allow_priv, trust_store, timeout_ms)
+    if resp.err.len() > 0u64 {
+        return .Some(resp.err)
+    }
+    if resp.status >= 300u16 && resp.status < 400u16 {
+        return .Some("challenge_failed")
+    }
+    if resp.status < 200u16 || resp.status >= 300u16 {
+        return .Some(webhook_status_error(resp.status))
+    }
+    let .Some(parsed) = json_parse(resp.body) else {
+        return .Some("challenge_failed")
+    }
+    let .Some(answered) = json_get_str(parsed, "challenge") else {
+        return .Some("challenge_failed")
+    }
+    let ans_bytes = std.bytes.of_str(answered)
+    let exp_bytes = std.bytes.of_str(challenge)
+    if !std.crypto.ct_eq(ans_bytes.view_of(), exp_bytes.view_of()) {
+        return .Some("challenge_failed")
+    }
+    let is_closed_now = std.sync.Shared.with_mutex<WebhooksInner, bool>(w.state) { mut inner =>
+        if inner.closed {
+            true
+        } else {
+            let _ = inner.verified.insert(pair)
+            false
+        }
+    }
+    if is_closed_now {
+        return .Some("connection_refused")
+    }
+    .None
+}
+
+pub struct WebhookSubscribeResult {
+    pub outcome: Result<std.json.Value, RpcError>,
+    pub context_transferred: bool,
+}
+
+pub fn McpWebhooks.subscribe(
+    w: McpWebhooks,
+    principal: str,
+    params: std.json.Value,
+    open_info: PollOpenInfo,
+    move store_opt: Option<AttachmentStore>,
+    req_cancel: CancelToken,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    pump_ch: std.sync.Channel<WebhookPumpJob>,
+) -> WebhookSubscribeResult needs { AppBackend, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let read = match mcp_parse_subscription_params(params) {
+        .Ok(r) => r,
+        .Err(e) => {
+            if move store_opt is .Some(s) { s.release() }
+            return WebhookSubscribeResult { outcome: .Err(e), context_transferred: false }
+        },
+    }
+    let delivery_opt = json_get(params, "delivery")
+    let .Some(delivery) = delivery_opt else {
+        if move store_opt is .Some(s) { s.release() }
+        return WebhookSubscribeResult {
+            outcome: .Err(mcp_invalid_params_error("delivery must be { mode: \"webhook\", url, secret }.")),
+            context_transferred: false,
+        }
+    }
+    if !delivery.is_object() || json_get_str(delivery, "mode") != .Some("webhook") {
+        if move store_opt is .Some(s) { s.release() }
+        return WebhookSubscribeResult {
+            outcome: .Err(mcp_invalid_params_error("delivery must be { mode: \"webhook\", url, secret }.")),
+            context_transferred: false,
+        }
+    }
+    let raw_url = json_get_str(delivery, "url") ?? ""
+    let parsed_u: Option<std.url.Url> = try {
+        .Some(std.url.parse(raw_url)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let url_ok = match parsed_u {
+        .Some(u) => u.scheme == "https" && u.host.len() > 0u64,
+        .None => false,
+    }
+    if !url_ok {
+        if move store_opt is .Some(s) { s.release() }
+        return WebhookSubscribeResult {
+            outcome: .Err(mcp_invalid_params_error("delivery.url must be an https URL.")),
+            context_transferred: false,
+        }
+    }
+    let secret = json_get_str(delivery, "secret") ?? ""
+    if webhook_secret_bytes(secret) is .None {
+        if move store_opt is .Some(s) { s.release() }
+        return WebhookSubscribeResult {
+            outcome: .Err(mcp_invalid_params_error("delivery.secret must be whsec_ and the base64 of 24 to 64 bytes.")),
+            context_transferred: false,
+        }
+    }
+    let ttl_opt: Option<f64> = match json_get(params, "ttlMs") {
+        .None => .None,
+        .Some(.Null) => .None,
+        .Some(raw_ttl) => match json_as_f64(raw_ttl) {
+            .Some(f) => if std.f64.is_finite(f) && f >= 0.0 {
+                .Some(f)
+            } else {
+                if move store_opt is .Some(s) { s.release() }
+                return WebhookSubscribeResult {
+                    outcome: .Err(mcp_invalid_params_error("ttlMs must be a number of milliseconds or null.")),
+                    context_transferred: false,
+                }
+            },
+            .None => {
+                if move store_opt is .Some(s) { s.release() }
+                return WebhookSubscribeResult {
+                    outcome: .Err(mcp_invalid_params_error("ttlMs must be a number of milliseconds or null.")),
+                    context_transferred: false,
+                }
+            },
+        },
+    }
+
+    let key = mcp_canonical_json(json_array([
+        json_str(principal),
+        json_str(raw_url),
+        json_str(read.name),
+        read.input.clone(),
+    ]))
+
+    webhook_acquire_key_lock(w, key)
+
+    let (min_ttl, max_ttl, rot_grace) = std.sync.Shared.with_mutex<WebhooksInner, (u64, u64, u64)>(w.state) { mut inner =>
+        (inner.options.min_ttl_ms, inner.options.max_ttl_ms, inner.options.rotation_grace_ms)
+    }
+    let granted_ttl_ms = webhook_granted_ttl_ms(ttl_opt, min_ttl, max_ttl)
+    let now_ns = std.sys.Clock.now()
+    let expires_rfc = webhook_expires_at_rfc3339(granted_ttl_ms)
+
+    let renewed: Option<Result<std.json.Value, RpcError>> = std.sync.Shared.with_mutex<WebhooksInner, Option<Result<std.json.Value, RpcError>>>(w.state) { mut inner =>
+        let found: Option<Result<std.json.Value, RpcError>> = .None
+        for i in 0..inner.subscriptions.len() {
+            if inner.subscriptions[i].key == key {
+                if read.max_age.kind == McpMaxAgeKind.Invalid {
+                    found = .Some(.Err(mcp_invalid_params_error("maxAgeMs must be an integer that is 0 or more.")))
+                } else {
+                    if inner.subscriptions[i].secret != secret {
+                        inner.subscriptions[i].prev_secret = inner.subscriptions[i].secret.clone()
+                        inner.subscriptions[i].prev_until_ns = now_ns + rot_grace * 1_000_000u64
+                        inner.subscriptions[i].secret = secret.clone()
+                    }
+                    inner.subscriptions[i].expires_at_rfc3339 = expires_rfc.clone()
+                    inner.subscriptions[i].deadline_ns = now_ns + granted_ttl_ms * 1_000_000u64
+                    found = .Some(.Ok(webhook_entry_result_json(inner.subscriptions[i])))
+                }
+                break
+            }
+        }
+        found
+    }
+    if renewed is .Some(res) {
+        webhook_release_key_lock(w, key)
+        if move store_opt is .Some(s) { s.release() }
+        return WebhookSubscribeResult { outcome: res, context_transferred: false }
+    }
+
+    if webhook_admit(w, principal) is .Err(max_subs) {
+        webhook_release_key_lock(w, key)
+        if move store_opt is .Some(s) { s.release() }
+        return WebhookSubscribeResult {
+            outcome: .Err(RpcError.new(MCP_EVENT_ERR_RESOURCE_EXHAUSTED, "Too many webhook subscriptions.").with_data(json_object([
+                ("limit", json_str("subscriptions")),
+                ("max", json_uint(max_subs)),
+            ]))),
+            context_transferred: false,
+        }
+    }
+
+    let key_bytes = std.bytes.of_str(key)
+    let sum: [u8; 32] = std.crypto.sha256(key_bytes.view_of())
+    let id_hex = hex_encode(sum[0..8])
+    let sub_id = "sub_${id_hex}"
+
+    let sess_opts = SessionOptions {
+        backend_id: open_info.backend_id,
+        buffer_limit: open_info.buffer_limit,
+        attachment_owner: .Some(open_info.attachment_owner.clone()),
+        release_attachments_on_close: false,
+    }
+    let session = match move store_opt {
+        .Some(store) => Session.open_with_store(open_info.app, open_info.target, move store, sess_opts),
+        .None => Session.open(open_info.app, open_info.target, sess_opts),
+    }
+    let opened_res = session.subscribe(
+        req_cancel,
+        read.name,
+        read.input,
+        SubscribeOptions { cursor: read.cursor, max_age_ms: read.max_age.subscribe_option() },
+    )
+    let opened = match move opened_res {
+        .Ok(o) => o,
+        .Err(cf) => {
+            session.close()
+            session.release()
+            webhook_release_admit(w, principal)
+            webhook_release_key_lock(w, key)
+            return WebhookSubscribeResult {
+                outcome: .Err(mcp_subscribe_error(cf)),
+                context_transferred: false,
+            }
+        },
+    }
+
+    let verify_target = WebhookVerifyTarget {
+        principal: principal.clone(),
+        raw_url: raw_url.clone(),
+        sub_id: sub_id.clone(),
+        secret: secret.clone(),
+    }
+    if webhook_verify(w, verify_target) is .Some(reason) {
+        let (occ, runner_opt) = opened.into_parts()
+        occ.cancel()
+        session.close()
+        if move runner_opt is .Some(r) {
+            session.run_subscription(move r)
+        }
+        occ.release()
+        session.release()
+        webhook_release_admit(w, principal)
+        webhook_release_key_lock(w, key)
+        return WebhookSubscribeResult {
+            outcome: .Err(RpcError.new(MCP_EVENT_ERR_CALLBACK_ENDPOINT, "The callback endpoint did not agree to get deliveries.").with_data(json_object([
+                ("reason", json_str(reason)),
+            ]))),
+            context_transferred: false,
+        }
+    }
+
+    let (occurrences, runner_opt) = opened.into_parts()
+    if move runner_opt is .Some(runner) {
+        match sub_ch.try_send(ServerWorkJob.Sub { session: session.share(), runner }) {
+            .Ok(_) => {},
+            .Err(.Full { item }) | .Err(.Closed { item }) => {
+                item.release()
+                occurrences.cancel()
+                occurrences.release()
+                session.close()
+                session.release()
+                webhook_release_admit(w, principal)
+                webhook_release_key_lock(w, key)
+                return WebhookSubscribeResult {
+                    outcome: .Err(RpcError.new(MCP_EVENT_ERR_INTERNAL, "The server is closing.")),
+                    context_transferred: false,
+                }
+            },
+        }
+    }
+
+    let sub_cancel = CancelToken.new()
+    let fresh_now_ns = std.sys.Clock.now()
+    let fresh_exp = webhook_expires_at_rfc3339(granted_ttl_ms)
+    let entry = WebhookSubEntry {
+        id: sub_id.clone(),
+        key: key.clone(),
+        principal: principal.clone(),
+        raw_url: raw_url.clone(),
+        secret: secret.clone(),
+        prev_secret: "",
+        prev_until_ns: 0u64,
+        expires_at_rfc3339: fresh_exp,
+        deadline_ns: fresh_now_ns + granted_ttl_ms * 1_000_000u64,
+        watermark: .None,
+        last_delivery_at: .None,
+        last_error: .None,
+        cancel: sub_cancel.share(),
+    }
+    let result_json = webhook_entry_result_json(entry)
+    let committed = std.sync.Shared.with_mutex<WebhooksInner, bool>(w.state) { mut inner =>
+        let cur_adm = match inner.admitted.get_view(principal) {
+            .Some(v) => v.to_owned(),
+            .None => 0u64,
+        }
+        if cur_adm <= 1u64 {
+            let _ = inner.admitted.remove(principal)
+        } else {
+            inner.admitted.insert(principal.clone(), cur_adm - 1u64)
+        }
+        if inner.closed {
+            drop_webhook_sub_entry(move entry)
+            false
+        } else {
+            inner.subscriptions.push_linear(move entry)
+            true
+        }
+    }
+    webhook_release_key_lock(w, key)
+
+    if !committed {
+        sub_cancel.cancel()
+        sub_cancel.release()
+        occurrences.cancel()
+        occurrences.release()
+        session.close()
+        session.release()
+        return WebhookSubscribeResult {
+            outcome: .Err(RpcError.new(MCP_EVENT_ERR_CALLBACK_ENDPOINT, "The callback endpoint did not agree to get deliveries.").with_data(json_object([
+                ("reason", json_str("connection_refused")),
+            ]))),
+            context_transferred: false,
+        }
+    }
+
+    let job = WebhookPumpJob {
+        webhooks: w.share(),
+        key: key.clone(),
+        sub_id: sub_id.clone(),
+        raw_url: raw_url.clone(),
+        cancel: sub_cancel,
+        occurrences,
+        session,
+        route_id: open_info.route_id,
+        context_id: open_info.context_id,
+        has_context: open_info.has_context,
+    }
+    match pump_ch.try_send(move job) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => {
+            item.release()
+            webhook_end_sub_by_key(w, key)
+            return WebhookSubscribeResult {
+                outcome: .Err(RpcError.new(MCP_EVENT_ERR_INTERNAL, "The server is closing.")),
+                context_transferred: false,
+            }
+        },
+    }
+
+    WebhookSubscribeResult {
+        outcome: .Ok(result_json),
+        context_transferred: true,
+    }
+}
+
+pub fn McpWebhooks.unsubscribe(w: McpWebhooks, principal: str, params: std.json.Value) -> Result<std.json.Value, RpcError> {
+    let .Some(name) = json_get_str(params, "name") else {
+        return .Err(mcp_invalid_params_error("events/unsubscribe needs name and delivery.url."))
+    }
+    let .Some(delivery) = json_get(params, "delivery") else {
+        return .Err(mcp_invalid_params_error("events/unsubscribe needs name and delivery.url."))
+    }
+    let .Some(raw_url) = json_get_str(delivery, "url") else {
+        return .Err(mcp_invalid_params_error("events/unsubscribe needs name and delivery.url."))
+    }
+    let input = json_get(params, "arguments") ?? json_object([])
+    let key = mcp_canonical_json(json_array([
+        json_str(principal),
+        json_str(raw_url),
+        json_str(name),
+        input,
+    ]))
+    let removed = std.sync.Shared.with_mutex<WebhooksInner, Option<WebhookSubEntry>>(w.state) { mut inner =>
+        let old = std.mem.replace<Vec<WebhookSubEntry>>(mut inner.subscriptions, Vec.new_linear<WebhookSubEntry>())
+        let found: Option<WebhookSubEntry> = .None
+        std.Vec.drain_with<WebhookSubEntry>(move old) { move sub =>
+            if sub.key == key && found is .None {
+                let prev = std.mem.replace<Option<WebhookSubEntry>>(mut found, .Some(sub))
+                if move prev is .Some(p) { drop_webhook_sub_entry(move p) }
+            } else {
+                inner.subscriptions.push_linear(move sub)
+            }
+        }
+        found
+    }
+    let .Some(sub) = move removed else {
+        return .Err(RpcError.new(MCP_EVENT_ERR_NOT_FOUND, "There is no such subscription.").with_data(json_object([
+            ("kind", json_str("subscription")),
+        ])))
+    }
+    drop_webhook_sub_entry(move sub)
+    .Ok(json_object([]))
+}
+
+@derive(std.Eq, Copy)
+priv enum WebhookDeliverOutcome {
+    Delivered,
+    Abandoned,
+    Stopped,
+}
+
+priv fn webhook_retry_delay_ms(opts: McpWebhookOptions, attempt: u32) -> u64 {
+    if opts.fixed_retry_delay_ms is .Some(ms) {
+        return ms
+    }
+    let pow: u64 = 1u64
+    let i: u32 = 1u32
+    while i < attempt {
+        pow = pow * 3u64
+        i = i + 1u32
+    }
+    10_000u64 * pow
+}
+
+priv fn webhook_deliver_one(
+    w: McpWebhooks,
+    key: str,
+    sub_id: str,
+    raw_url: str,
+    sub_cancel: CancelToken,
+    webhook_id: str,
+    body: str,
+) -> WebhookDeliverOutcome needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let start_ns = std.sys.Clock.now()
+    let attempt: u32 = 1u32
+    loop {
+        if sub_cancel.is_cancelled() {
+            return WebhookDeliverOutcome.Stopped
+        }
+        let now_ns = std.sys.Clock.now()
+        let (secrets, signers, opts, trust_store, expired) = std.sync.Shared.with_mutex<WebhooksInner, (Vec<str>, Vec<McpWebhookSigner>, McpWebhookOptions, tls.TrustStore, bool)>(w.state) { mut inner =>
+            let secs: Vec<str> = []
+            let exp = true
+            for i in 0..inner.subscriptions.len() {
+                if inner.subscriptions[i].key == key {
+                    secs.push(inner.subscriptions[i].secret.clone())
+                    if inner.subscriptions[i].prev_secret.len() > 0u64 && now_ns < inner.subscriptions[i].prev_until_ns {
+                        secs.push(inner.subscriptions[i].prev_secret.clone())
+                    }
+                    exp = now_ns >= inner.subscriptions[i].deadline_ns
+                    break
+                }
+            }
+            (secs, inner.signers.clone(), inner.options.clone(), inner.trust_store.clone(), exp)
+        }
+        if expired || secrets.len() == 0u64 {
+            return WebhookDeliverOutcome.Stopped
+        }
+
+        let hdrs = webhook_headers(sub_id, secrets, signers, webhook_id, body)
+        let resp = webhook_https_post(raw_url, hdrs, body, opts.allow_private_networks, trust_store, opts.timeout_ms)
+        if resp.err.len() == 0u64 && resp.status >= 200u16 && resp.status < 300u16 {
+            let delivered_at = now_rfc3339()
+            std.sync.Shared.with_mutex<WebhooksInner, ()>(w.state) { mut inner =>
+                for i in 0..inner.subscriptions.len() {
+                    if inner.subscriptions[i].key == key {
+                        inner.subscriptions[i].last_delivery_at = .Some(delivered_at.clone())
+                        inner.subscriptions[i].last_error = .None
+                        break
+                    }
+                }
+            }
+            return WebhookDeliverOutcome.Delivered
+        }
+
+        let err_code = if resp.err.len() > 0u64 {
+            resp.err.clone()
+        } else {
+            webhook_status_error(resp.status)
+        }
+        std.sync.Shared.with_mutex<WebhooksInner, ()>(w.state) { mut inner =>
+            for i in 0..inner.subscriptions.len() {
+                if inner.subscriptions[i].key == key {
+                    inner.subscriptions[i].last_error = .Some(err_code.clone())
+                    break
+                }
+            }
+        }
+        if resp.err.len() == 0u64 && (resp.status == 410u16 || resp.status == 413u16) {
+            return WebhookDeliverOutcome.Abandoned
+        }
+
+        let delay_ms = webhook_retry_delay_ms(opts, attempt)
+        let elapsed_ms = (std.sys.Clock.now() - start_ns) / 1_000_000u64
+        if attempt >= opts.attempts || elapsed_ms + delay_ms > opts.retry_window_ms {
+            return WebhookDeliverOutcome.Abandoned
+        }
+        let _ = sub_cancel.wait_timeout(delay_ms * 1_000_000u64)
+        attempt = attempt + 1u32
+    }
+}
+
+pub fn run_webhook_pump_worker(
+    pump_ch: std.sync.Channel<WebhookPumpJob>,
+) needs { HttpRequestContext, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    loop {
+        let job_opt: Option<WebhookPumpJob> = try {
+            .Some(pump_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => .None,
+        }
+        let .Some(job) = move job_opt else { break }
+        let WebhookPumpJob { webhooks, key, sub_id, raw_url, cancel, occurrences, session, route_id, context_id, has_context } = move job
+
+        loop {
+            if cancel.is_cancelled() { break }
+            let now_ns = std.sys.Clock.now()
+            let expired = std.sync.Shared.with_mutex<WebhooksInner, bool>(webhooks.state) { mut inner =>
+                let found_active = false
+                for i in 0..inner.subscriptions.len() {
+                    if inner.subscriptions[i].key == key {
+                        found_active = now_ns < inner.subscriptions[i].deadline_ns
+                        break
+                    }
+                }
+                !found_active
+            }
+            if expired { break }
+
+            match occurrences.next_timeout(cancel, 25_000_000u64) {
+                .TimedOut => {},
+                .Ready { item } => match item {
+                    .Done => break,
+                    .Error { failure } => {
+                        let term_body = json_encode_compact(json_object([
+                            ("type", json_str("terminated")),
+                            ("error", json_object([
+                                ("code", json_int(MCP_EVENT_ERR_INTERNAL)),
+                                ("message", json_str(failure.message)),
+                            ])),
+                        ]))
+                        let _ = webhook_deliver_one(webhooks, key, sub_id, raw_url, cancel, new_webhook_id("terminated"), term_body)
+                        break
+                    },
+                    .Value { occurrence } => {
+                        let watermark = std.sync.Shared.with_mutex<WebhooksInner, Option<str>>(webhooks.state) { mut inner =>
+                            let wm: Option<str> = .None
+                            for i in 0..inner.subscriptions.len() {
+                                if inner.subscriptions[i].key == key {
+                                    wm = inner.subscriptions[i].watermark.clone()
+                                    break
+                                }
+                            }
+                            wm
+                        }
+                        if occurrence.truncated {
+                            let wm_val = match watermark {
+                                .Some(c) => json_str(c),
+                                .None => json_null(),
+                            }
+                            let gap_body = json_encode_compact(json_object([
+                                ("type", json_str("gap")),
+                                ("cursor", wm_val),
+                            ]))
+                            if webhook_deliver_one(webhooks, key, sub_id, raw_url, cancel, new_webhook_id("gap"), gap_body) == WebhookDeliverOutcome.Stopped {
+                                break
+                            }
+                        }
+                        let next_cursor: Option<str> = match occurrence.cursor {
+                            .Some(c) => if c.len() > 0u64 { .Some(c.clone()) } else { watermark.clone() },
+                            .None => watermark.clone(),
+                        }
+                        let body_obj = mcp_occurrence_without_truncated(occurrence)
+                        let final_obj = match next_cursor {
+                            .Some(c) => json_obj_set(body_obj, "cursor", json_str(c)),
+                            .None => json_obj_remove(body_obj, "cursor"),
+                        }
+                        let raw_body = json_encode_compact(final_obj)
+                        if webhook_deliver_one(webhooks, key, sub_id, raw_url, cancel, new_webhook_id(""), raw_body) == WebhookDeliverOutcome.Stopped {
+                            break
+                        }
+                        std.sync.Shared.with_mutex<WebhooksInner, ()>(webhooks.state) { mut inner =>
+                            for i in 0..inner.subscriptions.len() {
+                                if inner.subscriptions[i].key == key {
+                                    inner.subscriptions[i].watermark = next_cursor.clone()
+                                    break
+                                }
+                            }
+                        }
+                    },
+                },
+            }
+        }
+
+        webhook_end_sub_by_key(webhooks, key)
+        occurrences.cancel()
+        session.close()
+        if has_context {
+            HttpRequestContext.close(route_id, context_id)
+        }
+        occurrences.release()
+        session.release()
+        cancel.cancel()
+        cancel.release()
+        webhooks.release()
+    }
+}

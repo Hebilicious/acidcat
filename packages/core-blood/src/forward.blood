@@ -1,0 +1,179 @@
+namespace acidcat.core
+
+priv linear struct PendingForwardedStream {
+    id: u64,
+    stream: SseOpenStream,
+}
+
+priv fn drop_pending_stream(move p: PendingForwardedStream) needs { std.sys.Net } {
+    let PendingForwardedStream { id, stream } = move p
+    let _ = id
+    stream.close()
+}
+
+pub linear struct HttpProviderInner {
+    pub client: HttpClient,
+    priv next_sub_id: u64,
+    priv pending_streams: Vec<PendingForwardedStream>,
+}
+
+pub fn drop_http_provider_inner(move inner: HttpProviderInner) needs { std.sys.Net } {
+    let HttpProviderInner { client, next_sub_id, pending_streams } = move inner
+    let _ = client
+    let _ = next_sub_id
+    std.Vec.drain_with<PendingForwardedStream>(move pending_streams) { move p =>
+        drop_pending_stream(move p)
+    }
+}
+
+pub fn new_http_provider_state(client: HttpClient) -> std.sync.Shared<std.sync.Mutex<HttpProviderInner>> {
+    let inner = HttpProviderInner {
+        client: client.clone(),
+        next_sub_id: 0u64,
+        pending_streams: Vec.new_linear<PendingForwardedStream>(),
+    }
+    std.sync.Shared.new_mutex<HttpProviderInner>(move inner)
+}
+
+pub fn release_http_provider_state(move s: std.sync.Shared<std.sync.Mutex<HttpProviderInner>>) needs { std.sys.Net } {
+    std.sync.Shared.release_mutex_with<HttpProviderInner>(move s) { move inner =>
+        drop_http_provider_inner(move inner)
+    }
+}
+
+priv fn provider_get_client(state: std.sync.Shared<std.sync.Mutex<HttpProviderInner>>) -> HttpClient {
+    std.sync.Shared.with_mutex<HttpProviderInner, HttpClient>(state) { mut inner =>
+        inner.client.clone()
+    }
+}
+
+priv fn provider_store_stream(state: std.sync.Shared<std.sync.Mutex<HttpProviderInner>>, move stream: SseOpenStream) -> u64 {
+    std.sync.Shared.with_mutex<HttpProviderInner, u64>(state) { mut inner =>
+        inner.next_sub_id = inner.next_sub_id + 1u64
+        let id = inner.next_sub_id
+        inner.pending_streams.push_linear(PendingForwardedStream { id, stream })
+        id
+    }
+}
+
+priv fn provider_take_next_stream(state: std.sync.Shared<std.sync.Mutex<HttpProviderInner>>) -> Option<SseOpenStream> needs { std.sys.Net } {
+    std.sync.Shared.with_mutex<HttpProviderInner, Option<SseOpenStream>>(state) { mut inner =>
+        let keep = Vec.new_linear<PendingForwardedStream>()
+        let old = std.mem.replace<Vec<PendingForwardedStream>>(mut inner.pending_streams, move keep)
+        let taken: Option<SseOpenStream> = .None
+        std.Vec.drain_with<PendingForwardedStream>(move old) { move entry =>
+            if taken is .None {
+                let PendingForwardedStream { id, stream } = move entry
+                let _ = id
+                let prev = std.mem.replace<Option<SseOpenStream>>(mut taken, .Some(stream))
+                if move prev is .Some(p) { p.close() }
+            } else {
+                inner.pending_streams.push_linear(move entry)
+            }
+        }
+        taken
+    }
+}
+
+pub layer HttpProviderBackend(state: std.sync.Shared<std.sync.Mutex<HttpProviderInner>>): AppBackend needs { HttpClientHooks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    fn invoke(
+        _backend_id: u64,
+        _target: str,
+        id: str,
+        input: std.json.Value,
+        _attachments: SessionAttachments,
+        cancel: CallCancel,
+    ) -> HandlerOutcome {
+        let client = provider_get_client(state)
+        let tok = CancelToken.new()
+        let out = client.invoke(tok, id, input)
+        let was_cancelled = cancel.is_cancelled()
+        tok.release()
+        if was_cancelled {
+            return HandlerOutcome.call_failure(CallFailure.cancelled())
+        }
+        match out {
+            .Value { value, negative } => HandlerOutcome.Value { value, negative },
+            .Failure { error } => HandlerOutcome.Failure { error },
+            .CallFailure { failure } => HandlerOutcome.CallFailure { failure },
+        }
+    }
+
+    fn start_subscription(
+        _backend_id: u64,
+        ctx: SubContext,
+        id: str,
+        input: std.json.Value,
+        _emitter: OccurrenceEmitter,
+        cancel: CallCancel,
+    ) -> SubscribeStart {
+        let client = provider_get_client(state)
+        let open_cancel = cancel.caller_token()
+        if cancel.is_cancelled() {
+            open_cancel.cancel()
+        }
+        let max_age_f: Option<f64> = match ctx.max_age_ms {
+            .Some(u) => .Some(u.to_f64()),
+            .None => .None,
+        }
+        let res = client.open_event_sse(open_cancel, id, input, SubscribeOptions {
+            cursor: ctx.cursor.clone(),
+            max_age_ms: max_age_f,
+        })
+        open_cancel.release()
+        match move res {
+            .Ok(stream) => {
+                let _ = provider_store_stream(state, move stream)
+                SubscribeStart.NeedsRunner
+            },
+            .Err(cf) => SubscribeStart.Refused { failure: cf },
+        }
+    }
+
+    fn run_subscription(
+        _backend_id: u64,
+        _ctx: SubContext,
+        _id: str,
+        _input: std.json.Value,
+        emitter: OccurrenceEmitter,
+        cancel: CallCancel,
+    ) {
+        let .Some(stream) = provider_take_next_stream(state) else {
+            emitter.end_complete()
+            return
+        }
+        let pump_cancel = emitter.cancel_token()
+        if cancel.is_cancelled() {
+            pump_cancel.cancel()
+        }
+        pump_event_sse_with_cancel(move stream, emitter, pump_cancel)
+        pump_cancel.release()
+    }
+
+    fn availability(_backend_id: u64, _id: str) -> Option<AvailabilitySubscription> { .None }
+    fn state(_backend_id: u64, _id: str) -> Option<StateSubscription> { .None }
+    fn resolve_scope(_backend_id: u64, _scope: str) -> Option<CallFailure> { .None }
+    fn run_guards(_backend_id: u64, _id: str) -> Option<CallFailure> { .None }
+    fn on_defect(_backend_id: u64, _id: str, _message: str) {}
+    fn is_forwarded(_backend_id: u64, _id: str) -> bool { true }
+
+    fn forwarded_capabilities(_backend_id: u64, cancel: CancelToken) -> Result<Vec<CapabilityAvailability>, CallFailure> {
+        let client = provider_get_client(state)
+        client.capabilities(cancel)
+    }
+
+    fn forwarded_invoke(_backend_id: u64, cancel: CancelToken, id: str, input: std.json.Value) -> Outcome {
+        let client = provider_get_client(state)
+        client.invoke(cancel, id, input)
+    }
+
+    fn forwarded_attachment_store(_backend_id: u64, _id: str) -> Option<AttachmentStore> { .None }
+
+    fn forwarded_attachment_put(_backend_id: u64, _id: str, input: AttachmentPutInput) -> Option<Result<AttachmentMeta, AttachmentError>> {
+        let client = provider_get_client(state)
+        let cancel = CancelToken.new()
+        let res = client.upload_attachment(cancel, input)
+        cancel.release()
+        .Some(res)
+    }
+}

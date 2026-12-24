@@ -1,0 +1,182 @@
+namespace acidcat.core
+
+@derive(std.Eq, std.Copy)
+pub enum PagesKind {
+    NoLimit,
+    AnyLimit,
+    LimitUpTo,
+}
+
+@derive(std.Eq, std.Copy)
+pub struct Pages {
+    pub kind: PagesKind,
+    pub maximum: i64,
+}
+
+pub struct PageStep {
+    pub done: bool,
+    pub last: std.json.Value,
+    pub next_input: std.json.Value,
+    pub gathered: Vec<std.json.Value>,
+}
+
+priv fn properties_of_schema(schema: std.json.Value, defs: Map<str, std.json.Value>) -> std.json.Value {
+    let resolved = resolve_schema(schema, defs)
+    match json_get(resolved, "properties") {
+        .Some(props) => if props.is_object() { props } else { json_object([]) },
+        .None => json_object([]),
+    }
+}
+
+priv fn type_of_prop(props: std.json.Value, name: str, defs: Map<str, std.json.Value>) -> Option<str> {
+    let .Some(prop) = json_get(props, name) else { return .None }
+    if !prop.is_object() { return .None }
+    json_get_str(resolve_schema(prop, defs), "type")
+}
+
+priv fn positive_int(v: std.json.Value) -> Option<i64> {
+    let .Some(n) = json_as_i64(v) else { return .None }
+    if n >= 1i64 { .Some(n) } else { .None }
+}
+
+pub fn pages_of(
+    input: Option<std.json.Value>,
+    output: Option<std.json.Value>,
+    defs: Map<str, std.json.Value>,
+) -> Option<Pages> {
+    let .Some(in_schema) = input else { return .None }
+    let .Some(out_schema) = output else { return .None }
+    let properties = properties_of_schema(in_schema, defs)
+    let page = properties_of_schema(out_schema, defs)
+    let cursor_ok = match type_of_prop(properties, "cursor", defs) {
+        .Some(t) => t == "string",
+        .None => false,
+    }
+    let items_ok = match type_of_prop(page, "items", defs) {
+        .Some(t) => t == "array",
+        .None => false,
+    }
+    let has_next_cursor = page.get_view("nextCursor") is .Some(_)
+    if !cursor_ok || !items_ok || !has_next_cursor {
+        return .None
+    }
+    let .Some(limit_prop) = json_get(properties, "limit") else {
+        return .Some(Pages { kind: PagesKind.NoLimit, maximum: 0i64 })
+    }
+    if !limit_prop.is_object() {
+        return .Some(Pages { kind: PagesKind.NoLimit, maximum: 0i64 })
+    }
+    let limit_schema = resolve_schema(limit_prop, defs)
+    let limit_is_int = match json_get_str(limit_schema, "type") {
+        .Some(t) => t == "integer",
+        .None => false,
+    }
+    if !limit_is_int {
+        return .Some(Pages { kind: PagesKind.NoLimit, maximum: 0i64 })
+    }
+    if json_get(limit_schema, "maximum") is .Some(max_val) {
+        if positive_int(max_val) is .Some(m) {
+            return .Some(Pages { kind: PagesKind.LimitUpTo, maximum: m })
+        }
+    }
+    .Some(Pages { kind: PagesKind.AnyLimit, maximum: 0i64 })
+}
+
+priv fn page_input(p: Pages, input: std.json.Value, gathered: u64) -> std.json.Value {
+    if !input.is_object() {
+        return input.clone()
+    }
+    let limit_val: Option<std.json.Value> = match p.kind {
+        .NoLimit => .None,
+        .LimitUpTo => match json_get(input, "limit") {
+            .None => .Some(json_int(p.maximum)),
+            .Some(raw_wanted) => match json_as_i64(raw_wanted) {
+                .Some(w_int) => {
+                    let rem = w_int - gathered.to_i64()
+                    let capped = if rem > p.maximum { p.maximum } else { rem }
+                    .Some(json_int(capped))
+                },
+                .None => match json_as_f64(raw_wanted) {
+                    .Some(w_f) => {
+                        let rem = w_f - gathered.to_f64()
+                        let max_f = p.maximum.to_f64()
+                        let capped = if rem > max_f { max_f } else { rem }
+                        .Some(json_float(capped))
+                    },
+                    .None => .None,
+                },
+            },
+        },
+        .AnyLimit => match json_get(input, "limit") {
+            .None => .None,
+            .Some(raw_wanted) => match json_as_i64(raw_wanted) {
+                .Some(w_int) => .Some(json_int(w_int - gathered.to_i64())),
+                .None => match json_as_f64(raw_wanted) {
+                    .Some(w_f) => .Some(json_float(w_f - gathered.to_f64())),
+                    .None => .None,
+                },
+            },
+        },
+    }
+    match limit_val {
+        .Some(lv) => json_obj_set(input, "limit", move lv),
+        .None => input.clone(),
+    }
+}
+
+pub fn first_page(p: Pages, input: std.json.Value) -> std.json.Value {
+    page_input(p, input, 0u64)
+}
+
+pub fn after_page(
+    p: Pages,
+    input: std.json.Value,
+    items: Vec<std.json.Value>,
+    page: std.json.Value,
+) -> PageStep {
+    if !page.is_object() {
+        return PageStep {
+            done: true,
+            last: page.clone(),
+            next_input: json_null(),
+            gathered: [],
+        }
+    }
+    let gathered: Vec<std.json.Value> = items.clone()
+    if json_get(page, "items") is .Some(page_items) {
+        if page_items is .List { items: arr } {
+            for i in 0..arr.len() {
+                gathered.push(arr.get(i).clone())
+            }
+        }
+    }
+    let reached = false
+    if p.kind != PagesKind.NoLimit && input.is_object() {
+        if json_get(input, "limit") is .Some(lim) {
+            if json_as_f64(lim) is .Some(wanted) {
+                if gathered.len().to_f64() >= wanted {
+                    reached = true
+                }
+            }
+        }
+    }
+    if !reached {
+        if json_get_str(page, "nextCursor") is .Some(next_cursor) {
+            let next_in = page_input(p, input, gathered.len())
+            let with_cursor = json_obj_set(next_in, "cursor", json_str(next_cursor))
+            return PageStep {
+                done: false,
+                last: json_null(),
+                next_input: with_cursor,
+                gathered,
+            }
+        }
+    }
+    let final_page = json_obj_set(page, "items", json_array(move gathered))
+    PageStep {
+        done: true,
+        last: final_page,
+        next_input: json_null(),
+        gathered: [],
+    }
+}

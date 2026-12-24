@@ -1,0 +1,39 @@
+namespace acidcat.core
+
+priv struct ScopeCacheInner {
+    entries: Map<str, Option<CallFailure>>,
+}
+
+pub linear struct ScopeCache {
+    priv state: std.sync.Shared<std.sync.Mutex<ScopeCacheInner>>,
+}
+
+pub fn ScopeCache.new() -> ScopeCache {
+    ScopeCache {
+        state: std.sync.Shared.new_mutex<ScopeCacheInner>(ScopeCacheInner { entries: Map.new() }),
+    }
+}
+
+pub fn ScopeCache.share(c: ScopeCache) -> ScopeCache {
+    ScopeCache { state: c.state.share() }
+}
+
+pub fn ScopeCache.get(c: ScopeCache, name: str) -> Option<Option<CallFailure>> {
+    std.sync.Shared.with_mutex<ScopeCacheInner, Option<Option<CallFailure>>>(c.state) { mut inner =>
+        match inner.entries.get_view(name) {
+            .Some(v) => .Some(v.to_owned()),
+            .None => .None,
+        }
+    }
+}
+
+pub fn ScopeCache.put(c: ScopeCache, name: str, result: Option<CallFailure>) {
+    std.sync.Shared.with_mutex<ScopeCacheInner, ()>(c.state) { mut inner =>
+        inner.entries.insert(name.clone(), result.clone())
+    }
+}
+
+pub fn ScopeCache.release(move c: ScopeCache) {
+    let ScopeCache { state } = move c
+    std.sync.Shared.release_mutex<ScopeCacheInner>(move state)
+}

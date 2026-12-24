@@ -1,0 +1,433 @@
+namespace acidcat.core
+
+@derive(Copy)
+pub struct CliUi {
+    pub color: bool,
+}
+
+pub fn CliUi.new(color: bool) -> CliUi {
+    CliUi { color }
+}
+
+priv fn CliUi.style(u: CliUi, text: str, open: str, close: str) -> str {
+    if u.color {
+        "\u{1b}[${open}m${text}\u{1b}[${close}m"
+    } else {
+        text.clone()
+    }
+}
+
+pub fn CliUi.bold(u: CliUi, text: str) -> str {
+    u.style(text, "1", "22")
+}
+
+pub fn CliUi.dim(u: CliUi, text: str) -> str {
+    u.style(text, "2", "22")
+}
+
+pub fn CliUi.ok(u: CliUi, text: str) -> str {
+    u.style(text, "32", "39")
+}
+
+pub fn CliUi.warn(u: CliUi, text: str) -> str {
+    u.style(text, "33", "39")
+}
+
+pub fn CliUi.error(u: CliUi, text: str) -> str {
+    u.style(text, "31", "39")
+}
+
+pub fn CliUi.table(u: CliUi, header: Vec<str>, rows: Vec<Vec<str>>) -> str {
+    let _ = u
+    std.text.join(format_table(header, rows), "\n")
+}
+
+@derive(Copy, std.Eq)
+pub enum FormattedKind {
+    Value,
+    Failure,
+    FailureTag,
+    Payload,
+}
+
+pub shareable service CliFormatter {
+    fn format(kind: FormattedKind, id: str, value: std.json.Value, ui: CliUi) -> Option<str>
+}
+
+pub layer DefaultCliFormatter: CliFormatter {
+    fn format(_kind: FormattedKind, _id: str, _value: std.json.Value, _ui: CliUi) -> Option<str> {
+        .None
+    }
+}
+
+priv struct FormatDecl {
+    kind: FormattedKind,
+    id: str,
+}
+
+pub struct CliFormats {
+    entries: Vec<FormatDecl>,
+    problems: Vec<str>,
+}
+
+pub fn CliFormats.new() -> CliFormats {
+    CliFormats { entries: [], problems: [] }
+}
+
+priv fn CliFormats.add(mut f: CliFormats, kind: FormattedKind, id: str) {
+    for existing in f.entries {
+        if existing.kind == kind && existing.id == id {
+            let what = match kind {
+                .Value => "the value",
+                .Failure => "the failures",
+                .FailureTag => "the failure",
+                .Payload => "the payload",
+            }
+            f.problems.push("The command line has two formats for ${what} of ${id}.")
+            break
+        }
+    }
+    f.entries.push(FormatDecl { kind, id: id.clone() })
+}
+
+pub fn CliFormats.add_capability(mut f: CliFormats, id: str) {
+    f.add(FormattedKind.Value, id)
+}
+
+pub fn CliFormats.add_failure(mut f: CliFormats, id: str) {
+    f.add(FormattedKind.Failure, id)
+}
+
+pub fn CliFormats.add_failure_tag(mut f: CliFormats, tag: str) {
+    f.add(FormattedKind.FailureTag, tag)
+}
+
+pub fn CliFormats.add_event(mut f: CliFormats, id: str) {
+    f.add(FormattedKind.Payload, id)
+}
+
+pub fn CliFormats.problems(
+    f: CliFormats,
+    target: str,
+    capability_ids: Vec<str>,
+    event_ids: Vec<str>,
+    failure_tags: Vec<str>,
+) -> Vec<str> {
+    let out = f.problems.clone()
+    for entry in f.entries {
+        let (found, what) = match entry.kind {
+            .Payload => (event_ids.contains(entry.id), "an event"),
+            .FailureTag => (failure_tags.contains(entry.id), "a failure"),
+            .Value | .Failure => (capability_ids.contains(entry.id), "a capability"),
+        }
+        if !found {
+            out.push("The command line has a format for ${entry.id}, which is not ${what} in the catalog of the target ${target}.")
+        }
+    }
+    out
+}
+
+pub fn CliFormats.has(f: CliFormats, kind: FormattedKind, id: str) -> bool {
+    for entry in f.entries {
+        if entry.kind == kind && entry.id == id {
+            break true
+        }
+    } else {
+        false
+    }
+}
+
+pub fn CliFormats.render(
+    f: CliFormats,
+    kind: FormattedKind,
+    id: str,
+    value: std.json.Value,
+    ui: CliUi,
+) -> str needs { CliFormatter } {
+    if f.has(kind, id) {
+        if CliFormatter.format(kind, id, value, ui) is .Some(rendered) {
+            return rendered
+        }
+    }
+    if kind == FormattedKind.Failure {
+        if json_get_str(value, "_tag") is .Some(tag) {
+            if f.has(FormattedKind.FailureTag, tag) {
+                if CliFormatter.format(FormattedKind.FailureTag, tag, value, ui) is .Some(rendered) {
+                    return rendered
+                }
+            }
+        }
+    }
+    layout_value(value)
+}
+
+pub fn layout_value(value: std.json.Value) -> str {
+    if value is .Null {
+        return ""
+    }
+    std.text.join(layout_lines(value), "\n")
+}
+
+priv fn is_scalar(v: std.json.Value) -> bool {
+    match v {
+        .List { .. } | .Object { .. } => false,
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => true,
+    }
+}
+
+priv fn is_one_line(v: std.json.Value) -> bool {
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                if !is_scalar(items.get(i)) {
+                    return false
+                }
+            }
+            true
+        },
+        .Object { .. } => false,
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => true,
+    }
+}
+
+priv fn format_scalar(v: std.json.Value) -> str {
+    match v {
+        .Null => "null",
+        .Str { value } => value.clone(),
+        .Bool { value } => if value { "true" } else { "false" },
+        .Number { value } => try {
+            acidcat.catalog.canonical_json(std.json.Value.Number { value: value.clone() })?
+        } catch {
+            acidcat.catalog.CatalogError { .. } => v.encode(),
+        },
+        .List { .. } | .Object { .. } => v.encode(),
+    }
+}
+
+priv fn trim_right_spaces(s: str) -> str {
+    let end = s.len()
+    while end > 0u64 {
+        let b = s.byte(end - 1u64)
+        if b == 32u8 || b == 9u8 {
+            end = end - 1u64
+        } else {
+            break
+        }
+    }
+    s[0..end].clone()
+}
+
+priv fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0u64
+    for c: u32 in s.chars() {
+        if c > 0xffffu32 {
+            n = n + 2u64
+        } else {
+            n = n + 1u64
+        }
+    }
+    n
+}
+
+priv fn layout_lines(v: std.json.Value) -> Vec<str> {
+    match v {
+        .List { items } => {
+            let vec: Vec<std.json.Value> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                vec.push(items.get(i).clone())
+            }
+            array_lines(vec)
+        },
+        .Object { .. } => object_lines(v),
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => [format_scalar(v)],
+    }
+}
+
+priv fn array_lines(items: Vec<std.json.Value>) -> Vec<str> {
+    if items.len() == 0u64 {
+        return ["(none)"]
+    }
+    let all_scalar = for item in items {
+        if !is_scalar(item) {
+            break false
+        }
+    } else {
+        true
+    }
+    if all_scalar {
+        let parts: Vec<str> = Vec.with_capacity(items.len())
+        for item in items {
+            parts.push(format_scalar(item))
+        }
+        return [std.text.join(parts, ", ")]
+    }
+    let all_row_objects = true
+    let rows: Vec<Map<str, std.json.Value>> = Vec.with_capacity(items.len())
+    for item in items {
+        if !item.is_object() {
+            all_row_objects = false
+            break
+        }
+        let m = json_obj_to_map(item)
+        for k in m.keys_view() {
+            if m.get_view(k) is .Some(val) {
+                if !is_one_line(val.to_owned()) {
+                    all_row_objects = false
+                    break
+                }
+            }
+        }
+        if !all_row_objects { break }
+        rows.push(move m)
+    }
+    if all_row_objects {
+        let columns: Vec<str> = []
+        for row in rows {
+            for k in sorted_map_keys<std.json.Value>(row) {
+                if !columns.contains(k) {
+                    columns.push(k.clone())
+                }
+            }
+        }
+        let cells: Vec<Vec<str>> = Vec.with_capacity(rows.len())
+        for row in rows {
+            let line: Vec<str> = Vec.with_capacity(columns.len())
+            for col in columns {
+                let text = match row.get_view(col) {
+                    .Some(v) => std.text.join(layout_lines(v.to_owned()), "\n"),
+                    .None => "",
+                }
+                line.push(text)
+            }
+            cells.push(move line)
+        }
+        return format_table(columns, cells)
+    }
+    let out: Vec<str> = []
+    for item in items {
+        let lines = layout_lines(item)
+        for idx in 0..lines.len() {
+            let prefix = if idx == 0u64 { "- " } else { "  " }
+            if lines.get_view(idx) is .Some(l) {
+                out.push(trim_right_spaces("${prefix}${l}"))
+            }
+        }
+    }
+    out
+}
+
+priv fn object_lines(obj: std.json.Value) -> Vec<str> {
+    let members = json_obj_to_map(obj)
+    if members.len() == 0u64 {
+        return ["(empty)"]
+    }
+    let keys = sorted_map_keys<std.json.Value>(members)
+    let key_width: u64 = 0u64
+    for k in keys {
+        if members.get_view(k) is .Some(v) {
+            if is_one_line(v.to_owned()) {
+                let w = utf16_len(k)
+                if w > key_width {
+                    key_width = w
+                }
+            }
+        }
+    }
+    let result: Vec<str> = []
+    for k in keys {
+        let .Some(v_view) = members.get_view(k) else { continue }
+        let val = v_view.to_owned()
+        if is_one_line(val) {
+            let pad = std.text.repeat(" ", key_width - utf16_len(k))
+            let val_text = std.text.join(layout_lines(val), " ")
+            result.push(trim_right_spaces("${k}${pad}  ${val_text}"))
+        } else {
+            result.push("${k}:")
+            for line in layout_lines(val) {
+                result.push(trim_right_spaces("  ${line}"))
+            }
+        }
+    }
+    result
+}
+
+pub fn format_table(header: Vec<str>, rows: Vec<Vec<str>>) -> Vec<str> {
+    let all: Vec<Vec<str>> = Vec.with_capacity(rows.len() + 1u64)
+    all.push(header.clone())
+    for row in rows {
+        let n = std.num.min<u64>(row.len(), header.len())
+        let clipped: Vec<str> = Vec.with_capacity(n)
+        for i in 0..n {
+            if row.get_view(i) is .Some(c) {
+                clipped.push(c.to_owned())
+            }
+        }
+        all.push(move clipped)
+    }
+    align_rows(all)
+}
+
+pub fn align_rows(all: Vec<Vec<str>>) -> Vec<str> {
+    let cols: u64 = 0u64
+    for row in all {
+        if row.len() > cols {
+            cols = row.len()
+        }
+    }
+    let widths: Vec<u64> = Vec.with_capacity(cols)
+    for col in 0..cols {
+        let max_w: u64 = 0u64
+        for row in all {
+            if col < row.len() {
+                if row.get_view(col) is .Some(cell) {
+                    let w = utf16_len(cell.to_owned())
+                    if w > max_w { max_w = w }
+                }
+            }
+        }
+        widths.push(max_w)
+    }
+    let lines: Vec<str> = Vec.with_capacity(all.len())
+    for row in all {
+        let cells: Vec<str> = Vec.with_capacity(cols)
+        for col in 0..cols {
+            let cell = if col < row.len() {
+                match row.get_view(col) {
+                    .Some(c) => c.to_owned(),
+                    .None => "",
+                }
+            } else {
+                ""
+            }
+            let w = widths[col]
+            let cw = utf16_len(cell)
+            let pad = if w > cw { std.text.repeat(" ", w - cw) } else { "" }
+            cells.push("${cell}${pad}")
+        }
+        lines.push(trim_right_spaces(std.text.join(cells, "  ")))
+    }
+    lines
+}
+
+pub fn human_list(capabilities: Vec<(str, str)>, events: Vec<(str, str)>) -> str {
+    let lines: Vec<str> = []
+    lines.push("Capabilities")
+    let cap_rows: Vec<Vec<str>> = Vec.with_capacity(capabilities.len())
+    for r in capabilities {
+        cap_rows.push([r.0.clone(), r.1.clone()])
+    }
+    for line in align_rows(cap_rows) {
+        lines.push("  ${line}")
+    }
+    if events.len() > 0u64 {
+        lines.push("Events")
+        let ev_rows: Vec<Vec<str>> = Vec.with_capacity(events.len())
+        for r in events {
+            ev_rows.push([r.0.clone(), r.1.clone()])
+        }
+        for line in align_rows(ev_rows) {
+            lines.push("  ${line}")
+        }
+    }
+    std.text.join(lines, "\n")
+}

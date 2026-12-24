@@ -1,0 +1,115 @@
+namespace acidcat.core
+
+pub struct ViewChoice {
+    pub name: Option<str> = .None,
+    pub json: bool = false,
+}
+
+pub struct ViewArgsResult {
+    pub rest: Vec<str>,
+    pub choice: ViewChoice,
+}
+
+pub fn parse_view_args(
+    entry: std.json.Value,
+    args: Vec<str>,
+    value_flags: Vec<str>,
+    initial: ViewChoice,
+) -> Result<ViewArgsResult, CallFailure> {
+    let .Some(views) = json_get(entry, "views") else {
+        return .Ok(ViewArgsResult { rest: args.clone(), choice: initial.clone() })
+    }
+    if !views.is_object() {
+        return .Ok(ViewArgsResult { rest: args.clone(), choice: initial.clone() })
+    }
+    let stop: u64 = args.len()
+    for idx in 0..args.len() {
+        if args.get_view(idx) is .Some(a) {
+            if a == "--" {
+                stop = idx
+                break
+            }
+        }
+    }
+    let choice_name = initial.name.clone()
+    let choice_json = initial.json
+    let rest: Vec<str> = Vec.with_capacity(args.len())
+    let i: u64 = 0u64
+    while i < stop {
+        let arg = match args.get_view(i) {
+            .Some(v) => v.to_owned(),
+            .None => break,
+        }
+        if arg == "--json" {
+            choice_json = true
+        } else if arg == "--view" {
+            if choice_name is .Some(_) || i + 1u64 == stop {
+                return .Err(CallFailure.new(CallFailureKind.InvalidInput, "Give one view name after --view."))
+            }
+            i = i + 1u64
+            let vname = match args.get_view(i) {
+                .Some(v) => v.to_owned(),
+                .None => "",
+            }
+            if views.get_view(vname) is .None {
+                return .Err(CallFailure.new(CallFailureKind.InvalidInput, "Unknown view ${vname}."))
+            }
+            choice_name = .Some(vname)
+        } else {
+            rest.push(arg.clone())
+            if !arg.contains("=") && value_flags.contains(arg) && i + 1u64 < stop {
+                i = i + 1u64
+                if args.get_view(i) is .Some(v) {
+                    rest.push(v.to_owned())
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    if choice_name is .Some(_) && choice_json {
+        return .Err(CallFailure.new(CallFailureKind.InvalidInput, "Use either --json or --view."))
+    }
+    for j in stop..args.len() {
+        if args.get_view(j) is .Some(v) {
+            rest.push(v.to_owned())
+        }
+    }
+    .Ok(ViewArgsResult {
+        rest,
+        choice: ViewChoice { name: choice_name, json: choice_json },
+    })
+}
+
+pub struct ProjectedView {
+    pub value: std.json.Value,
+    pub media_type: str,
+}
+
+pub fn project_view(
+    choice: ViewChoice,
+    views: std.json.Value,
+    order: Vec<str>,
+    report: std.json.Value,
+) -> Result<ProjectedView, CallFailure> {
+    if choice.json {
+        return .Ok(ProjectedView { value: report.clone(), media_type: "application/json" })
+    }
+    let candidates: Vec<str> = match choice.name {
+        .Some(name) => [name.clone()],
+        .None => order.clone(),
+    }
+    for name in candidates {
+        if json_get(views, name) is .Some(view_obj) {
+            let selector = json_get_str(view_obj, "select") ?? ""
+            let media = json_get_str(view_obj, "contentMediaType") ?? "application/json"
+            let ov = acidcat.catalog.OutputView { select: selector, content_media_type: media.clone() }
+            if ov.project(report) is .Some(projected) {
+                return .Ok(ProjectedView { value: projected, media_type: media })
+            }
+        }
+    }
+    if choice.name is .Some(name) {
+        return .Err(CallFailure.new(CallFailureKind.InvalidInput, "View ${name} is unavailable."))
+    }
+    .Ok(ProjectedView { value: report.clone(), media_type: "application/json" })
+}

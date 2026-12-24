@@ -1,0 +1,60 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "capnp"
+      url: "https://github.com/Hebilicious/capnp-blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "65256b4c8325fe34e8e50b015d4ca647f5c5a449"
+      hash: "blake3:2bfd72f0e3d8d453916e0f350f26aa3b59c71ba7e781738f521a41249bf55bf0"
+    }
+    LockedDep {
+      name: "jsonschema"
+      url: "https://github.com/Hebilicious/jsonschema-blood.git"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "8d39fcc642343bd8e5dc1a6a4cc76fa771d67404"
+      hash: "blake3:01ee4f8a5d6f65f0fb1e6a96b554eb41f62aca677f3ab88d05300fc17011b6a3"
+      deps: ["regex"]
+    }
+    LockedDep {
+      name: "regex"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.21"
+      commit: "37743b769c9addf5c6ed0357caede6d6e8979992"
+      hash: "blake3:1600775bc9c6924a394a8f544fa6cff30806f789688640cd02c9d9d86bae07dd"
+      path: "pkg/regex"
+    }
+    LockedDep {
+      name: "tls"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.21"
+      commit: "37743b769c9addf5c6ed0357caede6d6e8979992"
+      hash: "blake3:12c50ad9d1261ebc4885e29dbe527d06834a53ca903b84920c37878ddfd6dd18"
+      path: "pkg/tls"
+      caps: [.Fs]
+    }
+    LockedDep {
+      name: "tls.io"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.21"
+      commit: "37743b769c9addf5c6ed0357caede6d6e8979992"
+      hash: "blake3:52055fb572a5348c14c58b588541f6b779dd2324ebf123060bd4049b35784eb4"
+      path: "pkg/tls/io"
+      deps: ["tls"]
+      caps: [.Fs, .Net]
+    }
+    LockedDep {
+      name: "yaml"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.21"
+      commit: "37743b769c9addf5c6ed0357caede6d6e8979992"
+      hash: "blake3:b3151d3f3880c8b948365ce64259f16db362a5e999a195a43d1534b8963ed3c5"
+      path: "pkg/yaml"
+    }
+  ]
+}

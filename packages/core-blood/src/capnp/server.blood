@@ -1,0 +1,2860 @@
+namespace acidcat.core
+
+pub const CAPNP_SERVER_POLL_BUSY_NS: u64 = 2_000_000u64
+pub const CAPNP_SERVER_POLL_IDLE_NS: u64 = 15_000_000u64
+pub const CAPNP_GRACEFUL_CLOSE_TIMEOUT_MS: u64 = 3_000u64
+
+@derive(std.Eq, Copy)
+pub enum CapnpMode {
+    Gate,
+    Direct,
+}
+
+pub enum CapnpAuthOutcome {
+    Allowed {
+        backend_id: u64,
+        context_id: u64,
+        attachment_owner: Option<str>,
+    },
+    Refused {
+        status: u16,
+        message: str,
+    },
+}
+
+pub shareable service CapnpAuthenticator {
+    fn authenticate(auth_id: u64, bearer_token: str, metadata: Vec<HttpHeader>) -> CapnpAuthOutcome
+    fn close(auth_id: u64, context_id: u64)
+}
+
+pub layer NoopCapnpAuthenticator: CapnpAuthenticator {
+    fn authenticate(auth_id: u64, bearer_token: str, metadata: Vec<HttpHeader>) -> CapnpAuthOutcome {
+        let _ = auth_id
+        let _ = bearer_token
+        let _ = metadata
+        CapnpAuthOutcome.Allowed {
+            backend_id: 0u64,
+            context_id: 0u64,
+            attachment_owner: .None,
+        }
+    }
+    fn close(auth_id: u64, context_id: u64) {
+        let _ = auth_id
+        let _ = context_id
+    }
+}
+
+priv fn monotonic_now_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000u64
+}
+
+pub struct CapnpServerOptions {
+    pub target: str = "api",
+    pub mode: CapnpMode = CapnpMode.Gate,
+    pub framing: FramingMode = FramingMode.Unpacked,
+    pub websocket: bool = false,
+    pub ws_path: str = "/capnp",
+    pub allowed_origins: Vec<str> = [],
+    pub bindings: Option<CapnpBindings> = .None,
+    pub limits: capnp.Limits = capnp.Limits.default(),
+    pub buffer_limit: u64 = CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
+    pub batch_limit: u64 = CAPNP_MAX_BATCH_SIZE,
+    pub auth_timeout_ms: u64 = CAPNP_AUTH_TIMEOUT_MS_DEFAULT,
+    pub disable_auth_timeout: bool = false,
+    pub chunk_bytes: u64 = CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
+    pub attachments_enabled: bool = false,
+    pub attachment_max_bytes: u64 = ATTACHMENT_MAX_BYTES_DEFAULT,
+    pub auth_id: u64 = 0u64,
+    pub backend_id: u64 = 0u64,
+}
+
+pub enum CapnpWsDecodeStep {
+    NeedMore,
+    Binary { payload: Vec<u8> },
+    Ping { payload: Vec<u8> },
+    Pong,
+    Close,
+    TextFrame,
+    TooBig,
+    BadFrame,
+}
+
+pub struct CapnpWsReader {
+    pub buf: std.bytes.Bytes,
+    pub max_bytes: u64,
+    pub require_masked: bool,
+    priv in_fragment: bool,
+    priv frag_data: Vec<u8>,
+}
+
+pub fn CapnpWsReader.new(initial: std.bytes.Bytes, max_bytes: u64, require_masked: bool) -> CapnpWsReader {
+    CapnpWsReader {
+        buf: initial.clone(),
+        max_bytes,
+        require_masked,
+        in_fragment: false,
+        frag_data: [],
+    }
+}
+
+pub fn CapnpWsReader.try_decode(mut r: CapnpWsReader) -> CapnpWsDecodeStep {
+    loop {
+        if r.buf.len() < 2u64 {
+            return CapnpWsDecodeStep.NeedMore
+        }
+        let b0 = r.buf.byte(0u64)
+        let b1 = r.buf.byte(1u64)
+        let fin = (b0 & 0x80u8) != 0u8
+        let rsv = b0 & 0x70u8
+        let opcode = b0 & 0x0fu8
+        let masked = (b1 & 0x80u8) != 0u8
+        let len7 = (b1 & 0x7fu8).to_u64()
+        if rsv != 0u8 {
+            return CapnpWsDecodeStep.BadFrame
+        }
+        if r.require_masked && !masked {
+            return CapnpWsDecodeStep.BadFrame
+        }
+        let header_len: u64 = 2u64
+        let payload_len: u64 = len7
+        if len7 == 126u64 {
+            if r.buf.len() < 4u64 { return CapnpWsDecodeStep.NeedMore }
+            let hi = r.buf.byte(2u64).to_u64()
+            let lo = r.buf.byte(3u64).to_u64()
+            payload_len = (hi << 8u64) | lo
+            header_len = 4u64
+        } else if len7 == 127u64 {
+            if r.buf.len() < 10u64 { return CapnpWsDecodeStep.NeedMore }
+            let acc: u64 = 0u64
+            for i in 0..8u64 {
+                acc = (acc << 8u64) | r.buf.byte(2u64 + i).to_u64()
+            }
+            if (acc & (1u64 << 63u64)) != 0u64 {
+                return CapnpWsDecodeStep.BadFrame
+            }
+            payload_len = acc
+            header_len = 10u64
+        }
+        let is_control = (opcode & 0x08u8) != 0u8
+        if is_control {
+            if !fin || payload_len > 125u64 {
+                return CapnpWsDecodeStep.BadFrame
+            }
+        } else {
+            if payload_len > r.max_bytes {
+                return CapnpWsDecodeStep.TooBig
+            }
+            if r.in_fragment && r.frag_data.len() > r.max_bytes - payload_len {
+                return CapnpWsDecodeStep.TooBig
+            }
+        }
+        let mask_len: u64 = if masked { 4u64 } else { 0u64 }
+        if header_len > u64.MAX - mask_len || (header_len + mask_len) > u64.MAX - payload_len {
+            return CapnpWsDecodeStep.TooBig
+        }
+        let total_frame = header_len + mask_len + payload_len
+        if r.buf.len() < total_frame {
+            return CapnpWsDecodeStep.NeedMore
+        }
+
+        let mask_key: [u8; 4] = if masked {
+            [
+                r.buf.byte(header_len),
+                r.buf.byte(header_len + 1u64),
+                r.buf.byte(header_len + 2u64),
+                r.buf.byte(header_len + 3u64),
+            ]
+        } else {
+            [0u8, 0u8, 0u8, 0u8]
+        }
+        let payload_start = header_len + mask_len
+        let payload: Vec<u8> = Vec.with_capacity(payload_len)
+        for i in 0..payload_len {
+            let raw_b = r.buf.byte(payload_start + i)
+            let b = if masked { raw_b ^ mask_key[i & 3u64] } else { raw_b }
+            payload.push(b)
+        }
+        bytes_consume_prefix(mut r.buf, total_frame)
+
+        if opcode == 0x8u8 {
+            return CapnpWsDecodeStep.Close
+        }
+        if opcode == 0x9u8 {
+            return CapnpWsDecodeStep.Ping { payload }
+        }
+        if opcode == 0xau8 {
+            return CapnpWsDecodeStep.Pong
+        }
+        if opcode == 0x1u8 {
+            return CapnpWsDecodeStep.TextFrame
+        }
+        if opcode == 0x2u8 {
+            if r.in_fragment { return CapnpWsDecodeStep.BadFrame }
+            if fin {
+                return CapnpWsDecodeStep.Binary { payload }
+            }
+            r.in_fragment = true
+            r.frag_data = payload
+            continue
+        }
+        if opcode == 0x0u8 {
+            if !r.in_fragment { return CapnpWsDecodeStep.BadFrame }
+            for b in payload {
+                r.frag_data.push(b)
+            }
+            if fin {
+                let complete = r.frag_data.clone()
+                r.in_fragment = false
+                r.frag_data = []
+                return CapnpWsDecodeStep.Binary { payload: complete }
+            }
+            continue
+        }
+        return CapnpWsDecodeStep.BadFrame
+    }
+}
+
+priv struct CapnpWireCodec {
+    websocket: bool,
+    frame_codec: FrameCodec,
+    ws_reader: CapnpWsReader,
+    max_message_bytes: u64,
+    ws_close_code: Option<u16>,
+    ws_close_reason: str,
+    closed: bool,
+}
+
+priv fn CapnpWireCodec.new(
+    framing: FramingMode,
+    websocket: bool,
+    initial_ws_bytes: std.bytes.Bytes,
+    max_message_bytes: u64,
+    require_masked: bool,
+) -> CapnpWireCodec {
+    let eff_mode = if websocket {
+        if framing == FramingMode.Packed {
+            FramingMode.Packed
+        } else {
+            FramingMode.Unpacked
+        }
+    } else {
+        framing
+    }
+    CapnpWireCodec {
+        websocket,
+        frame_codec: FrameCodec.new(eff_mode, max_message_bytes),
+        ws_reader: CapnpWsReader.new(initial_ws_bytes, max_message_bytes, require_masked),
+        max_message_bytes,
+        ws_close_code: .None,
+        ws_close_reason: "",
+        closed: false,
+    }
+}
+
+priv fn CapnpWireCodec.send_frame(
+    mut wc: CapnpWireCodec,
+    mut conn: ConnStream,
+    unpacked: [u8],
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    if wc.closed {
+        return false
+    }
+    let wire_res: Result<Vec<u8>, str> = try {
+        .Ok(wc.frame_codec.encode(unpacked)?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let wire = match wire_res {
+        .Ok(w) => w,
+        .Err(_) => return false,
+    }
+    if wc.websocket {
+        ws_send_binary(mut conn, wire.view_of())
+    } else {
+        conn.write_all(wire.view_of())
+    }
+}
+
+priv fn CapnpWireCodec.finish_write(
+    mut wc: CapnpWireCodec,
+    mut conn: ConnStream,
+) needs { std.sys.Net, std.sys.Poll } {
+    if wc.websocket {
+        let code = wc.ws_close_code ?? CAPNP_WS_CLOSE_NORMAL
+        let _ = ws_send_close(mut conn, code, wc.ws_close_reason)
+        return
+    }
+    let tail_res: Result<Vec<u8>, str> = try {
+        .Ok(wc.frame_codec.finish_write()?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    if tail_res is .Ok(tail) {
+        if tail.len() > 0u64 {
+            let _ = conn.write_all(tail.view_of())
+        }
+    }
+}
+
+pub enum CapnpReadStep {
+    Frames { frames: Vec<Vec<u8>> },
+    NoneYet,
+    Eof,
+    Error { close_code: u16, reason: str },
+}
+
+priv fn CapnpWireCodec.drain_ws_frames(
+    mut wc: CapnpWireCodec,
+    mut conn: ConnStream,
+) -> CapnpReadStep needs { std.sys.Net, std.sys.Poll } {
+    let out: Vec<Vec<u8>> = []
+    loop {
+        match wc.ws_reader.try_decode() {
+            .NeedMore => break,
+            .Ping { payload } => {
+                let _ = ws_send_pong_control(mut conn, payload.view_of())
+            },
+            .Pong => {},
+            .Close => {
+                wc.ws_close_code = .Some(CAPNP_WS_CLOSE_NORMAL)
+                wc.ws_close_reason = ""
+                wc.closed = true
+                if out.len() > 0u64 {
+                    return CapnpReadStep.Frames { frames: out }
+                }
+                return CapnpReadStep.Eof
+            },
+            .TextFrame => {
+                wc.ws_close_code = .Some(CAPNP_WS_CLOSE_UNSUPPORTED_DATA)
+                wc.ws_close_reason = "Text WebSocket frames are not supported."
+                wc.closed = true
+                return CapnpReadStep.Error {
+                    close_code: CAPNP_WS_CLOSE_UNSUPPORTED_DATA,
+                    reason: "Text WebSocket frames are not supported.",
+                }
+            },
+            .TooBig => {
+                wc.ws_close_code = .Some(CAPNP_WS_CLOSE_MESSAGE_TOO_BIG)
+                wc.ws_close_reason = "WebSocket message exceeds maxMessageBytes."
+                wc.closed = true
+                return CapnpReadStep.Error {
+                    close_code: CAPNP_WS_CLOSE_MESSAGE_TOO_BIG,
+                    reason: "WebSocket message exceeds maxMessageBytes.",
+                }
+            },
+            .BadFrame => {
+                wc.ws_close_code = .Some(CAPNP_WS_CLOSE_PROTOCOL_ERROR)
+                wc.ws_close_reason = "Malformed WebSocket frame."
+                wc.closed = true
+                return CapnpReadStep.Error {
+                    close_code: CAPNP_WS_CLOSE_PROTOCOL_ERROR,
+                    reason: "Malformed WebSocket frame.",
+                }
+            },
+            .Binary { payload } => {
+                if payload.len() == 0u64 {
+                    wc.ws_close_code = .Some(CAPNP_WS_CLOSE_PROTOCOL_ERROR)
+                    wc.ws_close_reason = "Empty Cap'n Proto WebSocket frame."
+                    wc.closed = true
+                    return CapnpReadStep.Error {
+                        close_code: CAPNP_WS_CLOSE_PROTOCOL_ERROR,
+                        reason: "Empty Cap'n Proto WebSocket frame.",
+                    }
+                }
+                let unpacked_res: Result<Vec<u8>, str> = if wc.frame_codec.mode == FramingMode.Packed {
+                    try {
+                        let unpacked = capnp.unpack_frame(payload.view_of(), wc.max_message_bytes)?
+                        let exp_opt = capnp.inspect_frame_len(unpacked.view_of(), wc.max_message_bytes)?
+                        match exp_opt {
+                            .Some(exp) => if exp == unpacked.len() { .Ok(unpacked) } else { .Err("Malformed packed frame.") },
+                            .None => .Err("Incomplete packed frame."),
+                        }
+                    } catch {
+                        err => .Err(err.message()),
+                    }
+                } else {
+                    try {
+                        let exp_opt = capnp.inspect_frame_len(payload.view_of(), wc.max_message_bytes)?
+                        match exp_opt {
+                            .Some(exp) => if exp == payload.len() { .Ok(payload.clone()) } else { .Err("Trailing bytes in WebSocket Cap'n Proto frame.") },
+                            .None => .Err("Incomplete WebSocket Cap'n Proto frame."),
+                        }
+                    } catch {
+                        err => .Err(err.message()),
+                    }
+                }
+                match unpacked_res {
+                    .Ok(frame) => out.push(frame),
+                    .Err(msg) => {
+                        let is_packed_too_big = wc.frame_codec.mode == FramingMode.Packed
+                            && (msg.contains("exceeds") || msg.contains("MessageTooBig"))
+                        let code = if is_packed_too_big { CAPNP_WS_CLOSE_MESSAGE_TOO_BIG } else { CAPNP_WS_CLOSE_PROTOCOL_ERROR }
+                        wc.ws_close_code = .Some(code)
+                        wc.ws_close_reason = msg.clone()
+                        wc.closed = true
+                        return CapnpReadStep.Error { close_code: code, reason: msg }
+                    },
+                }
+            },
+        }
+    }
+    if out.len() > 0u64 {
+        CapnpReadStep.Frames { frames: out }
+    } else {
+        CapnpReadStep.NoneYet
+    }
+}
+
+priv fn CapnpWireCodec.poll_frames(
+    mut wc: CapnpWireCodec,
+    mut conn: ConnStream,
+) -> CapnpReadStep needs { std.sys.Net, std.sys.Poll } {
+    if wc.closed {
+        return CapnpReadStep.Eof
+    }
+    let tmp = std.bytes.Bytes.new()
+    let got_eof = false
+    for _ in 0..8u64 {
+        match conn.try_read(mut tmp, 16_384u64) {
+            .Data { count } => {
+                let _ = count
+                if wc.websocket {
+                    wc.ws_reader.buf.push_bytes(tmp.view_of())
+                    tmp.clear()
+                } else {
+                    let push_res: Result<Vec<Vec<u8>>, str> = try {
+                        .Ok(wc.frame_codec.push_bytes(tmp.view_of())?)
+                    } catch {
+                        err => .Err(err.message()),
+                    }
+                    tmp.clear()
+                    match push_res {
+                        .Ok(frames) => {
+                            if frames.len() > 0u64 {
+                                return CapnpReadStep.Frames { frames }
+                            }
+                        },
+                        .Err(msg) => {
+                            wc.closed = true
+                            return CapnpReadStep.Error { close_code: CAPNP_WS_CLOSE_PROTOCOL_ERROR, reason: msg }
+                        },
+                    }
+                }
+            },
+            .WouldBlock => break,
+            .Eof | .Error => {
+                got_eof = true
+                break
+            },
+        }
+    }
+    if wc.websocket {
+        let step = wc.drain_ws_frames(mut conn)
+        if step is .NoneYet && got_eof {
+            wc.closed = true
+            return CapnpReadStep.Eof
+        }
+        return step
+    }
+    if got_eof {
+        wc.closed = true
+        CapnpReadStep.Eof
+    } else {
+        CapnpReadStep.NoneYet
+    }
+}
+
+@derive(Copy)
+priv struct CapnpWaitAnswer {
+    answer_id: u32,
+    send_results_to: capnp.RpcSendResultsTo,
+}
+
+priv linear struct CapnpActiveCall {
+    export_id: u32,
+    call_iface: u64,
+    is_direct_invoke: bool,
+    typed_result: Option<str>,
+    cancel: CancelToken,
+    result_slot: std.sync.Shared<std.sync.Mutex<Option<Outcome>>>,
+    completed: Option<Outcome>,
+    wait_answers: Vec<CapnpWaitAnswer>,
+    released: bool,
+}
+
+priv fn drop_active_call(move c: CapnpActiveCall) {
+    let CapnpActiveCall {
+        export_id, call_iface, is_direct_invoke, typed_result,
+        cancel, result_slot, completed, wait_answers, released,
+    } = move c
+    let _ = export_id
+    let _ = call_iface
+    let _ = is_direct_invoke
+    let _ = typed_result
+    let _ = completed
+    let _ = wait_answers
+    let _ = released
+    cancel.cancel()
+    cancel.release()
+    std.sync.Shared.release_mutex<Option<Outcome>>(move result_slot)
+}
+
+priv linear struct CapnpActiveSub {
+    handle_export_id: u32,
+    handle_iface: u64,
+    stream_id: u32,
+    sink_cap: capnp.RpcCapHandle,
+    sink_iface: u64,
+    typed_method: Option<CapnpBoundMethod>,
+    is_batch: bool,
+    batch_limit: u64,
+    occs: Occurrences,
+    cancel: CancelToken,
+    pending_chunks: Vec<Vec<u8>>,
+    graceful_stop: bool,
+    end_sent: bool,
+    end_question_id: Option<u32>,
+    done: bool,
+}
+
+priv fn drop_active_sub(move s: CapnpActiveSub) {
+    let CapnpActiveSub {
+        handle_export_id, handle_iface, stream_id, sink_cap, sink_iface,
+        typed_method, is_batch, batch_limit, occs, cancel, pending_chunks,
+        graceful_stop, end_sent, end_question_id, done,
+    } = move s
+    let _ = handle_export_id
+    let _ = handle_iface
+    let _ = stream_id
+    let _ = sink_cap
+    let _ = sink_iface
+    let _ = typed_method
+    let _ = is_batch
+    let _ = batch_limit
+    let _ = pending_chunks
+    let _ = graceful_stop
+    let _ = end_sent
+    let _ = end_question_id
+    let _ = done
+    cancel.cancel()
+    occs.cancel()
+    occs.release()
+    cancel.release()
+}
+
+priv linear struct CapnpActiveWatch {
+    handle_export_id: u32,
+    stream_id: u32,
+    sink_cap: capnp.RpcCapHandle,
+    watcher: CapabilityWatcher,
+    cancel: CancelToken,
+    pending_updates: Vec<CapnpWatchUpdate>,
+    graceful_stop: bool,
+    end_sent: bool,
+    end_question_id: Option<u32>,
+    done: bool,
+}
+
+priv fn drop_active_watch(move w: CapnpActiveWatch) {
+    let CapnpActiveWatch {
+        handle_export_id, stream_id, sink_cap, watcher, cancel,
+        pending_updates, graceful_stop, end_sent, end_question_id, done,
+    } = move w
+    let _ = handle_export_id
+    let _ = stream_id
+    let _ = sink_cap
+    let _ = pending_updates
+    let _ = graceful_stop
+    let _ = end_sent
+    let _ = end_question_id
+    let _ = done
+    cancel.cancel()
+    watcher.release()
+    cancel.release()
+}
+
+priv struct CapnpAttachmentWriterState {
+    export_id: u32,
+    name: str,
+    media_type: str,
+    expected_sha256: Option<str>,
+    max_bytes: u64,
+    data: Vec<u8>,
+    exceeded: bool,
+    finished: bool,
+    aborted: bool,
+}
+
+priv struct CapnpAttachmentReaderState {
+    export_id: u32,
+    meta: AttachmentMeta,
+    data: Vec<u8>,
+    offset: u64,
+}
+
+priv linear struct CapnpConnState {
+    app: App,
+    options: CapnpServerOptions,
+    store_opt: Option<AttachmentStore>,
+    session: Option<Session>,
+    gate_export_id: u32,
+    gate_authed: bool,
+    auth_context_id: u64,
+    auth_opened: bool,
+    session_export_id: u32,
+    session_closing: bool,
+    session_closed: bool,
+    close_started_ms: u64,
+    close_wait_answers: Vec<CapnpWaitAnswer>,
+    calls: Vec<CapnpActiveCall>,
+    subs: Vec<CapnpActiveSub>,
+    watches: Vec<CapnpActiveWatch>,
+    writers: Vec<CapnpAttachmentWriterState>,
+    readers: Vec<CapnpAttachmentReaderState>,
+    notify_wake: Wake,
+}
+
+priv fn drop_conn_state(move st: CapnpConnState) needs { CapnpAuthenticator } {
+    let CapnpConnState {
+        app, options, store_opt, session, gate_export_id, gate_authed,
+        auth_context_id, auth_opened, session_export_id, session_closing,
+        session_closed, close_started_ms, close_wait_answers, calls, subs,
+        watches, writers, readers, notify_wake,
+    } = move st
+    let _ = app
+    let _ = gate_export_id
+    let _ = gate_authed
+    let _ = session_export_id
+    let _ = session_closing
+    let _ = session_closed
+    let _ = close_started_ms
+    let _ = close_wait_answers
+    let _ = writers
+    let _ = readers
+    std.Vec.drain_with<CapnpActiveCall>(move calls) { move c => drop_active_call(move c) }
+    std.Vec.drain_with<CapnpActiveSub>(move subs) { move s => drop_active_sub(move s) }
+    std.Vec.drain_with<CapnpActiveWatch>(move watches) { move w => drop_active_watch(move w) }
+    if move session is .Some(s) {
+        s.close()
+        s.release()
+    }
+    if move store_opt is .Some(store) {
+        store.release()
+    }
+    if auth_opened {
+        CapnpAuthenticator.close(options.auth_id, auth_context_id)
+    }
+    notify_wake.release()
+}
+
+priv fn ws_protocol_list_contains(headers: Vec<HttpHeader>, wanted: str) -> bool {
+    for raw in headers_get_all(headers, "Sec-WebSocket-Protocol") {
+        for part in raw.split(",") {
+            if part.trim() == wanted {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn perform_capnp_ws_upgrade(
+    mut conn: ConnStream,
+    options: CapnpServerOptions,
+    server_closing: CancelToken,
+) -> Option<std.bytes.Bytes> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let read_buf = std.bytes.Bytes.new()
+    let req = match read_http_request_head(mut conn, mut read_buf, server_closing) {
+        .Head { head } => head,
+        .TooLarge | .BadRequest | .Eof => return .None,
+    }
+    if req.method != "GET" {
+        let _ = write_http_response(mut conn, WriteResponseOptions {
+            status: 405u16,
+            headers: [HttpHeader.new("Allow", "GET"), HttpHeader.new("Cache-Control", "no-store")],
+            keep_alive: false,
+        }, [])
+        return .None
+    }
+    let origins = headers_get_all(req.headers, "Origin")
+    if origins.len() > 0u64 {
+        let origin = match origins.get_view(0u64) { .Some(v) => v.to_owned(), .None => "" }
+        if origins.len() != 1u64 || !options.allowed_origins.contains(origin) {
+            let _ = write_http_response(mut conn, WriteResponseOptions {
+                status: 403u16,
+                headers: [HttpHeader.new("Cache-Control", "no-store")],
+                keep_alive: false,
+            }, [])
+            return .None
+        }
+    }
+    if options.ws_path.len() > 0u64 && req.raw_path != options.ws_path {
+        let _ = write_http_response(mut conn, WriteResponseOptions {
+            status: 404u16,
+            headers: [HttpHeader.new("Cache-Control", "no-store")],
+            keep_alive: false,
+        }, [])
+        return .None
+    }
+    if !is_ws_upgrade_request(req) {
+        let _ = write_http_response(mut conn, WriteResponseOptions {
+            status: 400u16,
+            headers: [HttpHeader.new("Cache-Control", "no-store")],
+            keep_alive: false,
+        }, [])
+        return .None
+    }
+    let key = (headers_get(req.headers, "Sec-WebSocket-Key") ?? "").trim()
+    let version = (headers_get(req.headers, "Sec-WebSocket-Version") ?? "").trim()
+    if key.len() == 0u64 || version != "13" {
+        let _ = write_http_response(mut conn, WriteResponseOptions {
+            status: 400u16,
+            headers: [HttpHeader.new("Cache-Control", "no-store")],
+            keep_alive: false,
+        }, [])
+        return .None
+    }
+    let offered_capnp = ws_protocol_list_contains(req.headers, CAPNP_WS_SUBPROTOCOL)
+    let has_proto_header = headers_has(req.headers, "Sec-WebSocket-Protocol")
+    if has_proto_header && !offered_capnp {
+        let _ = write_http_response(mut conn, WriteResponseOptions {
+            status: 400u16,
+            headers: [HttpHeader.new("Cache-Control", "no-store")],
+            keep_alive: false,
+        }, [])
+        return .None
+    }
+    let accept = ws_accept_key(key)
+    let lines: Vec<str> = [
+        "HTTP/1.1 101 Switching Protocols",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Accept: ${accept}",
+    ]
+    if offered_capnp {
+        lines.push("Sec-WebSocket-Protocol: ${CAPNP_WS_SUBPROTOCOL}")
+    }
+    let raw = "${std.text.join(lines, "\r\n")}\r\n\r\n"
+    let raw_bytes = std.bytes.of_str(raw)
+    if !conn.write_all(raw_bytes.view_of()) {
+        return .None
+    }
+    .Some(read_buf)
+}
+
+priv fn build_capnp_capability_infos(
+    app: App,
+    listed: Vec<CapabilityAvailability>,
+) -> Vec<CapnpCapabilityInfo> {
+    let out: Vec<CapnpCapabilityInfo> = Vec.with_capacity(listed.len())
+    for item in listed {
+        let meta = app.capability_meta(item.id) ?? CapabilityMeta {
+            has_state: false,
+            read_only: .None,
+            destructive: .None,
+            idempotent: .None,
+            finish_after_cancel: false,
+        }
+        out.push(CapnpCapabilityInfo {
+            id: item.id.clone(),
+            availability: item.availability.clone(),
+            has_state: meta.has_state,
+            read_only: meta.read_only,
+            destructive: meta.destructive,
+            idempotent: meta.idempotent,
+        })
+    }
+    out
+}
+
+priv fn open_capnp_session(
+    mut st: CapnpConnState,
+    backend_id: u64,
+    attachment_owner: Option<str>,
+) needs { std.sys.Random } {
+    let effective_bid = if backend_id != 0u64 { backend_id } else { st.options.backend_id }
+    let has_store = st.options.attachments_enabled && st.store_opt is .Some(_)
+    let eff_owner: Option<str> = if has_store {
+        match attachment_owner {
+            .Some(o) => if o.len() > 0u64 { .Some(o.clone()) } else { .Some("default") },
+            .None => .Some("default"),
+        }
+    } else {
+        attachment_owner.clone()
+    }
+    let sess_opts = SessionOptions {
+        backend_id: effective_bid,
+        buffer_limit: st.options.buffer_limit,
+        attachment_owner: eff_owner,
+        release_attachments_on_close: true,
+    }
+    let shared_store: Option<AttachmentStore> = match st.store_opt {
+        .Some(ref_s) => .Some(ref_s.share()),
+        .None => .None,
+    }
+    let sess = match move shared_store {
+        .Some(s) => Session.open_with_store(st.app, st.options.target, move s, sess_opts),
+        .None => Session.open(st.app, st.options.target, sess_opts),
+    }
+    let old = std.mem.replace<Option<Session>>(mut st.session, .Some(sess))
+    if move old is .Some(os) {
+        os.close()
+        os.release()
+    }
+}
+
+pub fn encode_empty_struct() -> Vec<u8> {
+    let mb = capnp.MessageBuilder.new()
+    let _ = try {
+        let _ = mb.init_root_struct(0u16, 0u16)?
+        true
+    } catch {
+        capnp.CapnpError.MessageTooBig { .. }
+        | capnp.CapnpError.MalformedFrame { .. }
+        | capnp.CapnpError.OutOfBounds { .. }
+        | capnp.CapnpError.TraversalLimitExceeded
+        | capnp.CapnpError.NestingLimitExceeded
+        | capnp.CapnpError.InvalidPointer { .. }
+        | capnp.CapnpError.InvalidUtf8 { .. }
+        | capnp.CapnpError.InvalidArgument { .. }
+        | capnp.CapnpError.IoError { .. }
+        | capnp.CapnpError.RpcError { .. } => false,
+    }
+    mb.to_bytes()
+}
+
+priv fn encode_subscribe_result_failure(cf: CallFailure) -> Result<Vec<u8>, str> {
+    let mb = capnp.MessageBuilder.new()
+    try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        let res = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
+        res.set_u16(mut mb, 0u64, 1u16)?
+        let cf_sb = res.init_struct(mut mb, 0u16, 2u16, 1u16)?
+        capnp_write_call_failure(mut mb, cf_sb, cf)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+}
+
+priv fn encode_subscribe_result_handle() -> Result<Vec<u8>, str> {
+    let mb = capnp.MessageBuilder.new()
+    try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        let res = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
+        res.set_u16(mut mb, 0u64, 0u16)?
+        res.set_cap(mut mb, 0u16, 0u32)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+}
+
+priv fn encode_wait_outcome(
+    bindings: Option<CapnpBindings>,
+    typed_result: Option<str>,
+    outcome: Outcome,
+) -> Result<Vec<u8>, str> {
+    let negative = match outcome {
+        .Value { negative: neg, .. } => neg,
+        .Failure { .. } | .CallFailure { .. } => false,
+    }
+    let mb = capnp.MessageBuilder.new()
+    match typed_result {
+        .Some(res_type) => {
+            let .Some(b) = bindings else { return .Err("Missing bindings for typed outcome.") }
+            let .Some(lv) = b.types.get_view(res_type) else {
+                return .Err("Missing outcome layout ${res_type}.")
+            }
+            let layout = lv.to_owned()
+            let root_res: Result<(capnp.StructBuilder, capnp.StructBuilder), str> = try {
+                let root = mb.init_root_struct(1u16, 1u16)?
+                root.set_bool(mut mb, 0u64, negative)?
+                let out_sb = root.init_struct(mut mb, 0u16, layout.words, layout.pointers)?
+                .Ok((root, out_sb))
+            } catch {
+                err => .Err(err.message()),
+            }
+            let (_, out_sb) = match root_res { .Ok(pair) => pair, .Err(e) => return .Err(e) }
+            match b.write_outcome_struct(mut mb, out_sb, res_type, outcome) {
+                .Ok(_) => .Ok(mb.to_bytes()),
+                .Err(e) => .Err(e),
+            }
+        },
+        .None => try {
+            let root = mb.init_root_struct(1u16, 1u16)?
+            root.set_bool(mut mb, 0u64, negative)?
+            let out_sb = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
+            capnp_write_outcome(mut mb, out_sb, outcome)?
+            .Ok(mb.to_bytes())
+        } catch {
+            err => .Err(err.message()),
+        },
+    }
+}
+
+priv fn encode_subscription_end(failure: Option<CallFailure>) -> Result<Vec<u8>, str> {
+    let mb = capnp.MessageBuilder.new()
+    try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        let end_sb = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
+        capnp_write_subscription_end(mut mb, end_sb, failure)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+}
+
+priv fn encode_typed_batch_chunks(
+    b: CapnpBindings,
+    method: CapnpBoundMethod,
+    items: Vec<Occurrence>,
+    max_bytes: u64,
+    mut out: Vec<Vec<u8>>,
+) -> Result<(), str> {
+    if items.len() == 0u64 {
+        return .Ok(())
+    }
+    let mb = capnp.MessageBuilder.new()
+    let root_res: Result<capnp.StructBuilder, str> = try {
+        .Ok(mb.init_root_struct(0u16, 1u16)?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let root = match root_res { .Ok(r) => r, .Err(e) => return .Err(e) }
+    match b.write_typed_occurrence_batch(mut mb, root, method, items) {
+        .Ok(_) => {
+            let bytes = mb.to_bytes()
+            if bytes.len() <= max_bytes || items.len() <= 1u64 {
+                out.push(bytes)
+                .Ok(())
+            } else {
+                let mid = items.len() / 2u64
+                let left: Vec<Occurrence> = Vec.with_capacity(mid)
+                let right: Vec<Occurrence> = Vec.with_capacity(items.len() - mid)
+                for i in 0..items.len() {
+                    if items.get_view(i) is .Some(v) {
+                        if i < mid { left.push(v.to_owned()) } else { right.push(v.to_owned()) }
+                    }
+                }
+                match encode_typed_batch_chunks(b, method, left, max_bytes, mut out) {
+                    .Ok(_) => encode_typed_batch_chunks(b, method, right, max_bytes, mut out),
+                    .Err(e) => .Err(e),
+                }
+            }
+        },
+        .Err(e) => .Err(e),
+    }
+}
+
+priv fn start_graceful_close(
+    mut st: CapnpConnState,
+) needs { std.sys.Clock } {
+    if st.session_closing {
+        return
+    }
+    st.session_closing = true
+    st.close_started_ms = monotonic_now_ms()
+    let si: u64 = 0u64
+    while si < st.subs.len() {
+        st.subs[si].graceful_stop = true
+        st.subs[si].cancel.cancel()
+        st.subs[si].occs.cancel()
+        si = si + 1u64
+    }
+    let wi: u64 = 0u64
+    while wi < st.watches.len() {
+        st.watches[wi].graceful_stop = true
+        st.watches[wi].cancel.cancel()
+        wi = wi + 1u64
+    }
+    let ci: u64 = 0u64
+    while ci < st.calls.len() {
+        st.calls[ci].cancel.cancel()
+        ci = ci + 1u64
+    }
+}
+
+priv fn dispatch_gate_call(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    answer_id: u32,
+    interface_id: u64,
+    method_id: u16,
+    params: Vec<u8>,
+    send_results_to: capnp.RpcSendResultsTo,
+) needs { AppBackend, CapnpAuthenticator, std.sys.Random } {
+    if interface_id != CAPNP_IFACE_GATE || method_id != CAPNP_GATE_AUTHENTICATE {
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Gate method."))?; true } catch { err => { let _ = err; false } }
+        return
+    }
+    if st.gate_authed {
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed("session already authenticated on this connection"))?; true } catch { err => { let _ = err; false } }
+        return
+    }
+    st.gate_authed = true
+
+    let parsed: Result<(str, Vec<HttpHeader>), str> = try {
+        let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+        let root = m.read_root_struct()?
+        let token = root.get_text(mut m, 0u16)?
+        let meta = capnp_read_headers(mut m, root, 1u16)?
+        .Ok((token, meta))
+    } catch {
+        err => .Err(err.message()),
+    }
+    let (token, metadata) = match parsed {
+        .Ok(pair) => pair,
+        .Err(msg) => {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+            return
+        },
+    }
+
+    match CapnpAuthenticator.authenticate(st.options.auth_id, token, metadata) {
+        .Refused { status, message } => {
+            let mb = capnp.MessageBuilder.new()
+            let res: Result<Vec<u8>, str> = try {
+                let root = mb.init_root_struct(1u16, 3u16)?
+                root.set_bool(mut mb, 0u64, true)?
+                let ref_sb = root.init_struct(mut mb, 1u16, 1u16, 1u16)?
+                ref_sb.set_u16(mut mb, 0u64, status)?
+                ref_sb.set_text(mut mb, 0u16, message)?
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            match res {
+                .Ok(content) => {
+                    let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                },
+                .Err(msg) => {
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                },
+            }
+        },
+        .Allowed { backend_id, context_id, attachment_owner } => {
+            st.auth_context_id = context_id
+            st.auth_opened = true
+            open_capnp_session(mut st, backend_id, attachment_owner)
+            let sess_export = ep.export_cap()
+            st.session_export_id = sess_export
+            let eff_bid = if backend_id != 0u64 { backend_id } else { st.options.backend_id }
+            let cancellable: Vec<str> = match st.options.bindings {
+                .Some(b) => b.cancellable_invokes(st.app, eff_bid),
+                .None => [],
+            }
+            let mb = capnp.MessageBuilder.new()
+            let res: Result<Vec<u8>, str> = try {
+                let root = mb.init_root_struct(1u16, 3u16)?
+                root.set_bool(mut mb, 0u64, false)?
+                root.set_cap(mut mb, 0u16, 0u32)?
+                if cancellable.len() > 0u64 {
+                    let list = root.init_list(mut mb, 2u16, capnp.ELEM_POINTER, cancellable.len().to_u32())?
+                    let idx: u32 = 0u32
+                    for id in cancellable {
+                        list.set_text(mut mb, idx, id)?
+                        idx = idx + 1u32
+                    }
+                }
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            match res {
+                .Ok(content) => {
+                    let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: sess_export }]
+                    let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
+                },
+                .Err(msg) => {
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                },
+            }
+        },
+    }
+}
+
+priv fn spawn_capnp_call(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    answer_id: u32,
+    send_results_to: capnp.RpcSendResultsTo,
+    cap_id: str,
+    input: std.json.Value,
+    pre_failure: Option<CallFailure>,
+    typed_result: Option<str>,
+    call_iface: u64,
+    is_direct_invoke: bool,
+) needs { AppBackend } {
+    let call_cancel = CancelToken.new()
+    let result_slot = std.sync.Shared.new_mutex<Option<Outcome>>(.None)
+
+    let immediate_fail: Option<CallFailure> = if st.session_closing || st.session_closed {
+        .Some(CallFailure.new(CallFailureKind.Cancelled, "Session is closing."))
+    } else if pre_failure is .Some(pf) {
+        let sess_opt: Option<CallFailure> = match st.session {
+            .Some(s) => before_body_decode_failure(s, false, cap_id),
+            .None => .Some(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
+        }
+        match sess_opt {
+            .Some(prior) => .Some(prior),
+            .None => .Some(pf.clone()),
+        }
+    } else if st.session is .None {
+        .Some(CallFailure.new(CallFailureKind.Cancelled, "Session is closed."))
+    } else {
+        .None
+    }
+
+    let completed_opt: Option<Outcome> = match immediate_fail {
+        .Some(cf) => .Some(Outcome.CallFailure { failure: cf }),
+        .None => {
+            if st.session is .Some(s) {
+                let job = ServerWorkJob.Invoke {
+                    session: s.share(),
+                    cancel: call_cancel.share(),
+                    id: cap_id.clone(),
+                    input: input.clone(),
+                    result_slot: result_slot.share(),
+                    done_wake: st.notify_wake.share(),
+                }
+                match sub_ch.try_send(move job) {
+                    .Ok(_) => .None,
+                    .Err(.Full { item }) | .Err(.Closed { item }) => {
+                        item.release()
+                        .Some(Outcome.CallFailure { failure: CallFailure.new(CallFailureKind.Unavailable, "Server worker queue is full.") })
+                    },
+                }
+            } else {
+                .Some(Outcome.CallFailure { failure: CallFailure.new(CallFailureKind.Cancelled, "Session is closed.") })
+            }
+        },
+    }
+
+    if is_direct_invoke {
+        if completed_opt is .Some(out) {
+            call_cancel.release()
+            std.sync.Shared.release_mutex<Option<Outcome>>(move result_slot)
+            match encode_wait_outcome(st.options.bindings, typed_result, out) {
+                .Ok(content) => {
+                    let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                },
+                .Err(msg) => {
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                },
+            }
+            return
+        }
+        let ac = CapnpActiveCall {
+            export_id: 0u32,
+            call_iface: 0u64,
+            is_direct_invoke: true,
+            typed_result: typed_result.clone(),
+            cancel: call_cancel,
+            result_slot,
+            completed: .None,
+            wait_answers: [CapnpWaitAnswer { answer_id, send_results_to }],
+            released: false,
+        }
+        st.calls.push_linear(move ac)
+        return
+    }
+
+    let export_id = ep.export_cap()
+    let eff_iface = if call_iface != 0u64 { call_iface } else { CAPNP_IFACE_ACTIVE_CALL }
+    let ac = CapnpActiveCall {
+        export_id,
+        call_iface: eff_iface,
+        is_direct_invoke: false,
+        typed_result: typed_result.clone(),
+        cancel: call_cancel,
+        result_slot,
+        completed: completed_opt,
+        wait_answers: [],
+        released: false,
+    }
+    st.calls.push_linear(move ac)
+
+    let mb = capnp.MessageBuilder.new()
+    let res: Result<Vec<u8>, str> = try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        root.set_cap(mut mb, 0u16, 0u32)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+    match res {
+        .Ok(content) => {
+            let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id }]
+            let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
+        },
+        .Err(msg) => {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+        },
+    }
+}
+
+priv fn start_capnp_subscribe(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    answer_id: u32,
+    send_results_to: capnp.RpcSendResultsTo,
+    event_id: str,
+    input: std.json.Value,
+    pre_failure: Option<CallFailure>,
+    cursor: str,
+    has_max_age: bool,
+    max_age_ms: i64,
+    sink_cap: capnp.RpcCapHandle,
+    typed_method: Option<CapnpBoundMethod>,
+) needs { AppBackend } {
+    let sink_valid = match sink_cap {
+        .Imported { .. } | .Promised { .. } => true,
+        .None | .Exported { .. } | .Broken { .. } => false,
+    }
+    let fail_cf: Option<CallFailure> = if st.session_closing || st.session_closed {
+        .Some(CallFailure.new(CallFailureKind.Cancelled, "Session is closing."))
+    } else if !sink_valid {
+        .Some(CallFailure.new(CallFailureKind.InvalidInput, "Missing EventSink capability."))
+    } else if pre_failure is .Some(pf) {
+        let sess_prior: Option<CallFailure> = match st.session {
+            .Some(s) => before_body_decode_failure(s, true, event_id),
+            .None => .Some(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
+        }
+        match sess_prior {
+            .Some(prior) => .Some(prior),
+            .None => .Some(pf.clone()),
+        }
+    } else if has_max_age && max_age_ms < 0i64 {
+        .Some(CallFailure.new(CallFailureKind.InvalidInput, "maxAgeMs must be a non-negative integer."))
+    } else {
+        .None
+    }
+
+    if fail_cf is .Some(cf) {
+        if sink_cap is .Imported { import_id } {
+            let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+        }
+        match encode_subscribe_result_failure(cf) {
+            .Ok(content) => {
+                let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            },
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+            },
+        }
+        return
+    }
+
+    let sub_cancel = CancelToken.new()
+    let cursor_opt: Option<str> = if cursor.len() > 0u64 { .Some(cursor.clone()) } else { .None }
+    let max_age_opt: Option<f64> = if has_max_age { .Some(max_age_ms.to_f64()) } else { .None }
+    let sub_opts = SubscribeOptions { cursor: cursor_opt, max_age_ms: max_age_opt }
+
+    let opened_res: Result<OpenedSubscription, CallFailure> = match st.session {
+        .Some(s) => s.subscribe(sub_cancel, event_id, input, sub_opts),
+        .None => .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
+    }
+    match move opened_res {
+        .Err(cf) => {
+            sub_cancel.release()
+            if sink_cap is .Imported { import_id } {
+                let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+            }
+            match encode_subscribe_result_failure(cf) {
+                .Ok(content) => {
+                    let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                },
+                .Err(msg) => {
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                },
+            }
+        },
+        .Ok(opened) => {
+            let (occs, runner_opt) = opened.into_parts()
+            if move runner_opt is .Some(runner) {
+                if st.session is .Some(s) {
+                    let job = ServerWorkJob.Sub { session: s.share(), runner }
+                    match sub_ch.try_send(move job) {
+                        .Ok(_) => {},
+                        .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+                    }
+                } else {
+                    runner.release()
+                }
+            }
+            let handle_export_id = ep.export_cap()
+            let stream_id = ep.new_stream()
+            let (handle_iface, sink_iface, typed_m, is_batch): (u64, u64, Option<CapnpBoundMethod>, bool) = match typed_method {
+                .Some(m) => {
+                    let h_if = match st.options.bindings {
+                        .Some(b) => if b.handle_id != 0u64 { b.handle_id } else { CAPNP_IFACE_SUBSCRIPTION_HANDLE },
+                        .None => CAPNP_IFACE_SUBSCRIPTION_HANDLE,
+                    }
+                    let s_if = if m.iface_id != 0u64 { m.iface_id } else { CAPNP_IFACE_EVENT_SINK }
+                    (h_if, s_if, .Some(m.clone()), m.kind == "batch")
+                },
+                .None => (CAPNP_IFACE_SUBSCRIPTION_HANDLE, CAPNP_IFACE_EVENT_SINK, .None, false),
+            }
+            let eff_batch_limit = if st.options.batch_limit == 0u64 || st.options.batch_limit > CAPNP_MAX_BATCH_SIZE {
+                CAPNP_MAX_BATCH_SIZE
+            } else {
+                st.options.batch_limit
+            }
+            let sub_entry = CapnpActiveSub {
+                handle_export_id,
+                handle_iface,
+                stream_id,
+                sink_cap: sink_cap.clone(),
+                sink_iface,
+                typed_method: typed_m,
+                is_batch,
+                batch_limit: eff_batch_limit,
+                occs,
+                cancel: sub_cancel,
+                pending_chunks: [],
+                graceful_stop: false,
+                end_sent: false,
+                end_question_id: .None,
+                done: false,
+            }
+            st.subs.push_linear(move sub_entry)
+
+            match encode_subscribe_result_handle() {
+                .Ok(content) => {
+                    let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: handle_export_id }]
+                    let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
+                },
+                .Err(msg) => {
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                },
+            }
+        },
+    }
+}
+
+priv fn dispatch_session_call(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    answer_id: u32,
+    interface_id: u64,
+    method_id: u16,
+    params: Vec<u8>,
+    param_caps: Vec<capnp.RpcCapHandle>,
+    send_results_to: capnp.RpcSendResultsTo,
+) needs { AppBackend, std.sys.Clock } {
+    if interface_id != CAPNP_IFACE_SESSION {
+        if st.options.bindings is .Some(b) {
+            if b.has_rpc && b.service_id == interface_id {
+                if b.method_by_ordinal(method_id) is .Some(m) {
+                    dispatch_typed_session_call(mut ep, mut st, sub_ch, answer_id, m, params, param_caps, send_results_to)
+                    return
+                }
+            }
+        }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Session method."))?; true } catch { err => { let _ = err; false } }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_LIST_CAPABILITIES {
+        let cancel = CancelToken.new()
+        let listed_res: Result<Vec<CapabilityAvailability>, CallFailure> = match st.session {
+            .Some(s) => s.capabilities(cancel),
+            .None => .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
+        }
+        cancel.release()
+        match listed_res {
+            .Err(cf) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(cf.message))?; true } catch { err => { let _ = err; false } }
+            },
+            .Ok(listed) => {
+                let infos = build_capnp_capability_infos(st.app, listed)
+                let mb = capnp.MessageBuilder.new()
+                let res: Result<Vec<u8>, str> = try {
+                    let root = mb.init_root_struct(0u16, 1u16)?
+                    capnp_write_capability_info_list(mut mb, root, 0u16, infos)?
+                    .Ok(mb.to_bytes())
+                } catch {
+                    err => .Err(err.message()),
+                }
+                match res {
+                    .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+                    .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                }
+            },
+        }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_LIST_EVENTS {
+        let ids: Vec<str> = match st.session {
+            .Some(s) => s.event_ids(),
+            .None => [],
+        }
+        let mb = capnp.MessageBuilder.new()
+        let res: Result<Vec<u8>, str> = try {
+            let root = mb.init_root_struct(0u16, 1u16)?
+            capnp_write_event_info_list(mut mb, root, 0u16, ids)?
+            .Ok(mb.to_bytes())
+        } catch {
+            err => .Err(err.message()),
+        }
+        match res {
+            .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+            .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+        }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_START_CALL {
+        let parsed: Result<(str, Vec<u8>), str> = try {
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = m.read_root_struct()?
+            let id = root.get_text(mut m, 0u16)?
+            let raw_in = root.get_data(mut m, 1u16)?
+            .Ok((id, raw_in))
+        } catch {
+            err => .Err(err.message()),
+        }
+        let (cap_id, raw_in) = match parsed {
+            .Ok(pair) => pair,
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        let (input, pre_cf): (std.json.Value, Option<CallFailure>) = match capnp_decode_json_input_bytes(raw_in.view_of()) {
+            .Ok(v) => (v, .None),
+            .Err(cf) => (json_object([]), .Some(cf)),
+        }
+        spawn_capnp_call(mut ep, mut st, sub_ch, answer_id, send_results_to, cap_id, input, pre_cf, .None, CAPNP_IFACE_ACTIVE_CALL, false)
+        return
+    }
+
+    if method_id == CAPNP_SESSION_SUBSCRIBE {
+        let parsed: Result<(str, Vec<u8>, str, bool, i64, Option<u32>), str> = try {
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = m.read_root_struct()?
+            let id = root.get_text(mut m, 0u16)?
+            let raw_in = root.get_data(mut m, 1u16)?
+            let cursor = root.get_text(mut m, 2u16)?
+            let has_max = root.get_bool(m, 0u64)?
+            let max_age = root.get_i64(m, 8u64)?
+            let cap_idx = root.get_cap(mut m, 3u16)?
+            .Ok((id, raw_in, cursor, has_max, max_age, cap_idx))
+        } catch {
+            err => .Err(err.message()),
+        }
+        let (event_id, raw_in, cursor, has_max, max_age, cap_idx_opt) = match parsed {
+            .Ok(t) => t,
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        let sink_cap: capnp.RpcCapHandle = match cap_idx_opt {
+            .Some(idx) => match param_caps.get_view(idx.to_u64()) {
+                .Some(v) => v.to_owned(),
+                .None => capnp.RpcCapHandle.None,
+            },
+            .None => capnp.RpcCapHandle.None,
+        }
+        let (input, pre_cf): (std.json.Value, Option<CallFailure>) = match capnp_decode_json_input_bytes(raw_in.view_of()) {
+            .Ok(v) => (v, .None),
+            .Err(cf) => (json_object([]), .Some(cf)),
+        }
+        start_capnp_subscribe(mut ep, mut st, sub_ch, answer_id, send_results_to, event_id, input, pre_cf, cursor, has_max, max_age, sink_cap, .None)
+        return
+    }
+
+    if method_id == CAPNP_SESSION_GET_STATE {
+        let id_res: Result<str, str> = try {
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = m.read_root_struct()?
+            .Ok(root.get_text(mut m, 0u16)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let cap_id = match id_res {
+            .Ok(s) => s,
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        let state_res: Result<std.json.Value, CallFailure> = if st.session_closing || st.session_closed {
+            .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closing."))
+        } else {
+            let cancel = CancelToken.new()
+            let r = match st.session {
+                .Some(s) => s.state_value(cancel, cap_id),
+                .None => .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
+            }
+            cancel.release()
+            r
+        }
+        let mb = capnp.MessageBuilder.new()
+        let enc: Result<Vec<u8>, str> = try {
+            let root = mb.init_root_struct(0u16, 1u16)?
+            let res_sb = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
+            match state_res {
+                .Ok(val) => {
+                    res_sb.set_u16(mut mb, 0u64, 0u16)?
+                    let raw = capnp_encode_json_bytes(val)
+                    res_sb.set_data(mut mb, 0u16, raw.view_of())?
+                },
+                .Err(cf) => {
+                    res_sb.set_u16(mut mb, 0u64, 1u16)?
+                    let cf_sb = res_sb.init_struct(mut mb, 0u16, 2u16, 1u16)?
+                    capnp_write_call_failure(mut mb, cf_sb, cf)?
+                },
+            }
+            .Ok(mb.to_bytes())
+        } catch {
+            err => .Err(err.message()),
+        }
+        match enc {
+            .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+            .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+        }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_WATCH_CAPABILITIES {
+        let cap_idx_res: Result<Option<u32>, str> = try {
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = m.read_root_struct()?
+            .Ok(root.get_cap(mut m, 0u16)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let cap_idx_opt = match cap_idx_res {
+            .Ok(opt) => opt,
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        let sink_cap: capnp.RpcCapHandle = match cap_idx_opt {
+            .Some(idx) => match param_caps.get_view(idx.to_u64()) {
+                .Some(v) => v.to_owned(),
+                .None => capnp.RpcCapHandle.None,
+            },
+            .None => capnp.RpcCapHandle.None,
+        }
+        let sink_valid = match sink_cap {
+            .Imported { .. } | .Promised { .. } => true,
+            .None | .Exported { .. } | .Broken { .. } => false,
+        }
+        if st.session_closing || st.session_closed {
+            if sink_cap is .Imported { import_id } {
+                let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+            }
+            if encode_subscribe_result_failure(CallFailure.new(CallFailureKind.Cancelled, "Session is closing.")) is .Ok(content) {
+                let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            }
+            return
+        }
+        if !sink_valid {
+            if encode_subscribe_result_failure(CallFailure.new(CallFailureKind.InvalidInput, "Missing CapabilityWatchSink capability.")) is .Ok(content) {
+                let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            }
+            return
+        }
+        let watch_cancel = CancelToken.new()
+        let initial_updates: Vec<CapnpWatchUpdate> = []
+        let watcher_opt: Option<CapabilityWatcher> = match st.session {
+            .Some(s) => {
+                match s.capabilities(watch_cancel) {
+                    .Ok(listed) => {
+                        initial_updates.push(CapnpWatchUpdate.Availability {
+                            capabilities: build_capnp_capability_infos(st.app, listed),
+                        })
+                    },
+                    .Err(_) => {},
+                }
+                let (init_states, cw) = s.watch_capabilities()
+                for pair in init_states {
+                    initial_updates.push(CapnpWatchUpdate.State {
+                        id: pair.0.clone(),
+                        value: pair.1.clone(),
+                    })
+                }
+                .Some(cw)
+            },
+            .None => .None,
+        }
+        let .Some(watcher) = move watcher_opt else {
+            watch_cancel.release()
+            if sink_cap is .Imported { import_id } {
+                let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+            }
+            if encode_subscribe_result_failure(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")) is .Ok(content) {
+                let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            }
+            return
+        }
+        let handle_export_id = ep.export_cap()
+        let stream_id = ep.new_stream()
+        let entry = CapnpActiveWatch {
+            handle_export_id,
+            stream_id,
+            sink_cap: sink_cap.clone(),
+            watcher,
+            cancel: watch_cancel,
+            pending_updates: initial_updates,
+            graceful_stop: false,
+            end_sent: false,
+            end_question_id: .None,
+            done: false,
+        }
+        st.watches.push_linear(move entry)
+        match encode_subscribe_result_handle() {
+            .Ok(content) => {
+                let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: handle_export_id }]
+                let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
+            },
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+            },
+        }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_REGISTER_ATTACHMENT {
+        let parsed: Result<(str, str, str), str> = try {
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = m.read_root_struct()?
+            let name = root.get_text(mut m, 0u16)?
+            let media_type = root.get_text(mut m, 1u16)?
+            let sha256 = root.get_text(mut m, 2u16)?
+            .Ok((name, media_type, sha256))
+        } catch {
+            err => .Err(err.message()),
+        }
+        let (raw_name, raw_media, raw_sha) = match parsed {
+            .Ok(t) => t,
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        let sha_trimmed = ascii_lower(raw_sha.trim())
+        let fail_cf: Option<CallFailure> = if st.session_closing || st.session_closed {
+            .Some(CallFailure.new(CallFailureKind.Cancelled, "Session is closing."))
+        } else if !st.options.attachments_enabled || st.store_opt is .None {
+            .Some(CallFailure.new(CallFailureKind.Unavailable, "Attachments are not enabled."))
+        } else if sha_trimmed.len() > 0u64 && !is_sha256_hex(sha_trimmed) {
+            .Some(CallFailure.new(CallFailureKind.InvalidInput, "sha256 must be 64 hexadecimal digits."))
+        } else {
+            .None
+        }
+        if fail_cf is .Some(cf) {
+            if encode_subscribe_result_failure(cf) is .Ok(content) {
+                let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            }
+            return
+        }
+        let writer_export = ep.export_cap()
+        let max_bytes = if st.options.attachment_max_bytes > 0u64 {
+            st.options.attachment_max_bytes
+        } else {
+            ATTACHMENT_MAX_BYTES_DEFAULT
+        }
+        let exp_sha: Option<str> = if sha_trimmed.len() > 0u64 { .Some(sha_trimmed) } else { .None }
+        st.writers.push(CapnpAttachmentWriterState {
+            export_id: writer_export,
+            name: sanitize_attachment_name(raw_name),
+            media_type: normalize_attachment_media_type(raw_media),
+            expected_sha256: exp_sha,
+            max_bytes,
+            data: [],
+            exceeded: false,
+            finished: false,
+            aborted: false,
+        })
+        if encode_subscribe_result_handle() is .Ok(content) {
+            let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: writer_export }]
+            let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
+        }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_OPEN_ATTACHMENT {
+        let handle_res: Result<str, str> = try {
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = m.read_root_struct()?
+            .Ok(root.get_text(mut m, 0u16)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let handle = match handle_res {
+            .Ok(h) => h,
+            .Err(msg) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        if st.session_closing || st.session_closed {
+            if encode_subscribe_result_failure(CallFailure.new(CallFailureKind.Cancelled, "Session is closing.")) is .Ok(content) {
+                let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            }
+            return
+        }
+        if !st.options.attachments_enabled || st.store_opt is .None {
+            if encode_subscribe_result_failure(CallFailure.new(CallFailureKind.Unavailable, "Attachments are not enabled.")) is .Ok(content) {
+                let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            }
+            return
+        }
+        let found: Option<Attachment> = match st.session {
+            .Some(s) => {
+                let att = s.attachments()
+                let res = att.get(handle)
+                att.release()
+                res
+            },
+            .None => .None,
+        }
+        match found {
+            .None => {
+                if encode_subscribe_result_failure(CallFailure.new(CallFailureKind.UnknownCapability, "Attachment not found.")) is .Ok(content) {
+                    let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                }
+            },
+            .Some(att) => {
+                let reader_export = ep.export_cap()
+                st.readers.push(CapnpAttachmentReaderState {
+                    export_id: reader_export,
+                    meta: att.meta,
+                    data: att.data,
+                    offset: 0u64,
+                })
+                if encode_subscribe_result_handle() is .Ok(content) {
+                    let caps: Vec<capnp.RpcCapHandle> = [capnp.RpcCapHandle.Exported { export_id: reader_export }]
+                    let _ = try { ep.return_results(answer_id, content, caps, send_results_to)?; true } catch { err => { let _ = err; false } }
+                }
+            },
+        }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_RELEASE_ATTACHMENT {
+        let handle_res: Result<str, str> = try {
+            let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = m.read_root_struct()?
+            .Ok(root.get_text(mut m, 0u16)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        if handle_res is .Ok(handle) {
+            if st.options.attachments_enabled && st.store_opt is .Some(_) {
+                if st.session is .Some(s) {
+                    let att = s.attachments()
+                    att.release_handle(handle, DeleteOptions { force: false })
+                    att.release()
+                }
+            }
+        }
+        let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+        return
+    }
+
+    if method_id == CAPNP_SESSION_CLOSE {
+        start_graceful_close(mut st)
+        st.close_wait_answers.push(CapnpWaitAnswer { answer_id, send_results_to })
+        return
+    }
+
+    let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Session method."))?; true } catch { err => { let _ = err; false } }
+}
+
+priv fn dispatch_typed_session_call(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+    answer_id: u32,
+    m: CapnpBoundMethod,
+    params: Vec<u8>,
+    param_caps: Vec<capnp.RpcCapHandle>,
+    send_results_to: capnp.RpcSendResultsTo,
+) needs { AppBackend } {
+    let .Some(b) = st.options.bindings else {
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed("Cap'n Proto bindings not configured."))?; true } catch { err => { let _ = err; false } }
+        return
+    }
+
+    if m.kind == "state" {
+        let state_res: Result<std.json.Value, CallFailure> = if st.session_closing || st.session_closed {
+            .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closing."))
+        } else {
+            let cancel = CancelToken.new()
+            let r = match st.session {
+                .Some(s) => s.state_value(cancel, m.id),
+                .None => .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
+            }
+            cancel.release()
+            r
+        }
+        let outcome = match state_res {
+            .Ok(v) => Outcome.Value { value: v, negative: false },
+            .Err(cf) => Outcome.CallFailure { failure: cf },
+        }
+        let .Some(lv) = b.types.get_view(m.result) else {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed("Missing state result layout."))?; true } catch { err => { let _ = err; false } }
+            return
+        }
+        let layout = lv.to_owned()
+        let mb = capnp.MessageBuilder.new()
+        let root_res: Result<capnp.StructBuilder, str> = try {
+            let root = mb.init_root_struct(0u16, 1u16)?
+            .Ok(root.init_struct(mut mb, 0u16, layout.words, layout.pointers)?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        match root_res {
+            .Ok(out_sb) => match b.write_outcome_struct(mut mb, out_sb, m.result, outcome) {
+                .Ok(_) => { let _ = try { ep.return_results(answer_id, mb.to_bytes(), [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+            },
+            .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+        }
+        return
+    }
+
+    if m.kind == "call" || m.kind == "invoke" {
+        let (input, pre_cf): (std.json.Value, Option<CallFailure>) = if m.input.len() == 0u64 {
+            (json_object([]), .None)
+        } else {
+            let msg_res: Result<(capnp.Message, capnp.StructReader), str> = try {
+                let msg = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+                let root = msg.read_root_struct()?
+                .Ok((msg, root))
+            } catch {
+                err => .Err(err.message()),
+            }
+            match msg_res {
+                .Ok((msg, root)) => match b.read_field(mut msg, root, m.input, 0u32) {
+                    .Ok(v) => (v, .None),
+                    .Err(e) => (json_object([]), .Some(CallFailure.new(CallFailureKind.InvalidInput, e))),
+                },
+                .Err(e) => (json_object([]), .Some(CallFailure.new(CallFailureKind.InvalidInput, e))),
+            }
+        }
+        let is_invoke = m.kind == "invoke"
+        spawn_capnp_call(mut ep, mut st, sub_ch, answer_id, send_results_to, m.id, input, pre_cf, .Some(m.result.clone()), m.iface_id, is_invoke)
+        return
+    }
+
+    if m.kind == "event" || m.kind == "batch" {
+        let inputs_ptr: u16 = if m.input.len() > 0u64 { 1u16 } else { 0u16 }
+        let msg_res: Result<(capnp.Message, capnp.StructReader), str> = try {
+            let msg = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+            let root = msg.read_root_struct()?
+            .Ok((msg, root))
+        } catch {
+            err => .Err(err.message()),
+        }
+        let (msg, root) = match msg_res {
+            .Ok(pair) => pair,
+            .Err(e) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(e))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        let (input, pre_cf): (std.json.Value, Option<CallFailure>) = if m.input.len() == 0u64 {
+            (json_object([]), .None)
+        } else {
+            match b.read_field(mut msg, root, m.input, 0u32) {
+                .Ok(v) => (v, .None),
+                .Err(e) => (json_object([]), .Some(CallFailure.new(CallFailureKind.InvalidInput, e))),
+            }
+        }
+        let meta_res: Result<(str, bool, i64, Option<u32>), str> = try {
+            let cursor = root.get_text(mut msg, inputs_ptr)?
+            let has_max = root.get_bool(msg, 0u64)?
+            let max_age = root.get_i64(msg, 8u64)?
+            let cap_idx = root.get_cap(mut msg, inputs_ptr + 1u16)?
+            .Ok((cursor, has_max, max_age, cap_idx))
+        } catch {
+            err => .Err(err.message()),
+        }
+        let (cursor, has_max, max_age, cap_idx_opt) = match meta_res {
+            .Ok(t) => t,
+            .Err(e) => {
+                let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(e))?; true } catch { err => { let _ = err; false } }
+                return
+            },
+        }
+        let sink_cap: capnp.RpcCapHandle = match cap_idx_opt {
+            .Some(idx) => match param_caps.get_view(idx.to_u64()) {
+                .Some(v) => v.to_owned(),
+                .None => capnp.RpcCapHandle.None,
+            },
+            .None => capnp.RpcCapHandle.None,
+        }
+        start_capnp_subscribe(mut ep, mut st, sub_ch, answer_id, send_results_to, m.id, input, pre_cf, cursor, has_max, max_age, sink_cap, .Some(m.clone()))
+        return
+    }
+
+    let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown typed method kind."))?; true } catch { err => { let _ = err; false } }
+}
+
+priv fn dispatch_active_call_method(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    export_id: u32,
+    answer_id: u32,
+    interface_id: u64,
+    method_id: u16,
+    send_results_to: capnp.RpcSendResultsTo,
+) -> bool {
+    for i in 0..st.calls.len() {
+        if st.calls[i].export_id != export_id || st.calls[i].is_direct_invoke { continue }
+        if interface_id != st.calls[i].call_iface && interface_id != CAPNP_IFACE_ACTIVE_CALL {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown ActiveCall interface."))?; true } catch { err => { let _ = err; false } }
+            return true
+        }
+        if method_id == CAPNP_ACTIVE_CALL_WAIT {
+            if st.calls[i].completed is .Some(out) {
+                match encode_wait_outcome(st.options.bindings, st.calls[i].typed_result, out) {
+                    .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+                    .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+                }
+            } else {
+                st.calls[i].wait_answers.push(CapnpWaitAnswer { answer_id, send_results_to })
+            }
+            return true
+        }
+        if method_id == CAPNP_ACTIVE_CALL_CANCEL {
+            st.calls[i].cancel.cancel()
+            let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            return true
+        }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown ActiveCall method."))?; true } catch { err => { let _ = err; false } }
+        return true
+    }
+    false
+}
+
+priv fn dispatch_sub_or_watch_handle(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    export_id: u32,
+    answer_id: u32,
+    interface_id: u64,
+    method_id: u16,
+    send_results_to: capnp.RpcSendResultsTo,
+) -> bool {
+    for i in 0..st.subs.len() {
+        if st.subs[i].handle_export_id != export_id { continue }
+        if (interface_id != st.subs[i].handle_iface && interface_id != CAPNP_IFACE_SUBSCRIPTION_HANDLE) || method_id != CAPNP_SUBSCRIPTION_HANDLE_CANCEL {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown SubscriptionHandle method."))?; true } catch { err => { let _ = err; false } }
+            return true
+        }
+        st.subs[i].cancel.cancel()
+        st.subs[i].occs.cancel()
+        st.subs[i].done = true
+        if st.subs[i].sink_cap is .Imported { import_id } {
+            let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+            st.subs[i].sink_cap = capnp.RpcCapHandle.None
+        }
+        let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+        return true
+    }
+    for i in 0..st.watches.len() {
+        if st.watches[i].handle_export_id != export_id { continue }
+        if interface_id != CAPNP_IFACE_SUBSCRIPTION_HANDLE || method_id != CAPNP_SUBSCRIPTION_HANDLE_CANCEL {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown SubscriptionHandle method."))?; true } catch { err => { let _ = err; false } }
+            return true
+        }
+        st.watches[i].cancel.cancel()
+        st.watches[i].done = true
+        if st.watches[i].sink_cap is .Imported { import_id } {
+            let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+            st.watches[i].sink_cap = capnp.RpcCapHandle.None
+        }
+        let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+        return true
+    }
+    false
+}
+
+priv fn dispatch_attachment_call(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    export_id: u32,
+    answer_id: u32,
+    interface_id: u64,
+    method_id: u16,
+    params: Vec<u8>,
+    send_results_to: capnp.RpcSendResultsTo,
+) -> bool needs { std.sys.Random } {
+    for i in 0..st.writers.len() {
+        if st.writers[i].export_id != export_id { continue }
+        if interface_id != CAPNP_IFACE_ATTACHMENT_WRITER {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown AttachmentWriter interface."))?; true } catch { err => { let _ = err; false } }
+            return true
+        }
+        if method_id == CAPNP_ATTACHMENT_WRITER_WRITE {
+            let chunk_res: Result<Vec<u8>, str> = try {
+                let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+                let root = m.read_root_struct()?
+                .Ok(root.get_data(mut m, 0u16)?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            match chunk_res {
+                .Ok(chunk) => {
+                    if !st.writers[i].finished && !st.writers[i].aborted && !st.writers[i].exceeded {
+                        if chunk.len() > st.writers[i].max_bytes || st.writers[i].data.len() > st.writers[i].max_bytes - chunk.len() {
+                            st.writers[i].exceeded = true
+                            st.writers[i].data.clear()
+                        } else {
+                            st.writers[i].data.push_bytes(chunk.view_of())
+                        }
+                    }
+                    let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                },
+                .Err(msg) => {
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                },
+            }
+            return true
+        }
+        if method_id == CAPNP_ATTACHMENT_WRITER_ABORT {
+            st.writers[i].aborted = true
+            st.writers[i].data.clear()
+            let _ = try { ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+            return true
+        }
+        if method_id == CAPNP_ATTACHMENT_WRITER_FINISH {
+            let already_finished = st.writers[i].finished
+            st.writers[i].finished = true
+            let result_meta: Result<AttachmentMeta, CallFailure> = if st.writers[i].exceeded {
+                .Err(CallFailure.new(CallFailureKind.InvalidInput, "Attachment exceeds ${u64_to_str(st.writers[i].max_bytes)} bytes."))
+            } else if st.writers[i].aborted {
+                .Err(CallFailure.new(CallFailureKind.Cancelled, "Attachment upload aborted."))
+            } else if already_finished {
+                .Err(CallFailure.new(CallFailureKind.InvalidInput, "Attachment upload already finished."))
+            } else {
+                let put_data = st.writers[i].data.clone()
+                st.writers[i].data.clear()
+                let put_input = AttachmentPutInput {
+                    name: st.writers[i].name.clone(),
+                    media_type: st.writers[i].media_type.clone(),
+                    data: put_data,
+                    max_bytes: .Some(st.writers[i].max_bytes),
+                    expected_sha256: st.writers[i].expected_sha256.clone(),
+                }
+                match st.session {
+                    .Some(s) => {
+                        let att = s.attachments()
+                        let r = att.put(put_input)
+                        att.release()
+                        match r {
+                            .Ok(meta) => .Ok(meta),
+                            .Err(err) => if err.kind == AttachmentErrorKind.TooLarge || err.kind == AttachmentErrorKind.Sha256Mismatch {
+                                .Err(CallFailure.new(CallFailureKind.InvalidInput, err.message))
+                            } else {
+                                .Err(CallFailure.new(CallFailureKind.Internal, "Failed to store attachment."))
+                            },
+                        }
+                    },
+                    .None => .Err(CallFailure.new(CallFailureKind.Cancelled, "Session is closed.")),
+                }
+            }
+            let mb = capnp.MessageBuilder.new()
+            let enc: Result<Vec<u8>, str> = try {
+                let root = mb.init_root_struct(0u16, 1u16)?
+                let mr = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
+                match result_meta {
+                    .Ok(meta) => {
+                        mr.set_u16(mut mb, 0u64, 0u16)?
+                        let msb = mr.init_struct(mut mb, 0u16, 1u16, 5u16)?
+                        capnp_write_attachment_meta(mut mb, msb, meta)?
+                    },
+                    .Err(cf) => {
+                        mr.set_u16(mut mb, 0u64, 1u16)?
+                        let cf_sb = mr.init_struct(mut mb, 0u16, 2u16, 1u16)?
+                        capnp_write_call_failure(mut mb, cf_sb, cf)?
+                    },
+                }
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            match enc {
+                .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+            }
+            return true
+        }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown AttachmentWriter method."))?; true } catch { err => { let _ = err; false } }
+        return true
+    }
+
+    for i in 0..st.readers.len() {
+        if st.readers[i].export_id != export_id { continue }
+        if interface_id != CAPNP_IFACE_ATTACHMENT {
+            let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Attachment interface."))?; true } catch { err => { let _ = err; false } }
+            return true
+        }
+        if method_id == CAPNP_ATTACHMENT_META {
+            let mb = capnp.MessageBuilder.new()
+            let enc: Result<Vec<u8>, str> = try {
+                let root = mb.init_root_struct(0u16, 1u16)?
+                let msb = root.init_struct(mut mb, 0u16, 1u16, 5u16)?
+                capnp_write_attachment_meta(mut mb, msb, st.readers[i].meta)?
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            match enc {
+                .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+            }
+            return true
+        }
+        if method_id == CAPNP_ATTACHMENT_READ {
+            let max_req: u64 = try {
+                let m = capnp.Message.from_bytes(params.view_of(), st.options.limits)?
+                let root = m.read_root_struct()?
+                root.get_u32(m, 0u64)?.to_u64()
+            } catch {
+                err => { let _ = err; 0u64 },
+            }
+            let chunk_limit = if max_req > 0u64 {
+                max_req
+            } else if st.options.chunk_bytes > 0u64 {
+                st.options.chunk_bytes
+            } else {
+                CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT
+            }
+            let max_msg_cap = if st.options.limits.max_message_bytes > 1024u64 {
+                st.options.limits.max_message_bytes - 1024u64
+            } else {
+                65_536u64
+            }
+            let eff_limit = if chunk_limit > max_msg_cap { max_msg_cap } else { chunk_limit }
+            let start = st.readers[i].offset
+            let total = st.readers[i].data.len()
+            let end = if start >= total {
+                total
+            } else if eff_limit > total - start {
+                total
+            } else {
+                start + eff_limit
+            }
+            st.readers[i].offset = end
+            let is_done = end >= total
+            let mb = capnp.MessageBuilder.new()
+            let enc: Result<Vec<u8>, str> = try {
+                let root = mb.init_root_struct(1u16, 1u16)?
+                root.set_data(mut mb, 0u16, st.readers[i].data.view_of()[start..end])?
+                root.set_bool(mut mb, 0u64, is_done)?
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            match enc {
+                .Ok(content) => { let _ = try { ep.return_results(answer_id, content, [], send_results_to)?; true } catch { err => { let _ = err; false } } },
+                .Err(msg) => { let _ = try { ep.return_exception(answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } } },
+            }
+            return true
+        }
+        let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown Attachment method."))?; true } catch { err => { let _ = err; false } }
+        return true
+    }
+    false
+}
+
+priv fn handle_rpc_events(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) needs { AppBackend, CapnpAuthenticator, std.sys.Clock, std.sys.Random } {
+    let events = ep.take_events()
+    for ev in events {
+        match ev {
+            .IncomingCall { answer_id, export_id, interface_id, method_id, params, param_caps, send_results_to } => {
+                if st.gate_export_id != 0u32 && export_id == st.gate_export_id {
+                    dispatch_gate_call(mut ep, mut st, answer_id, interface_id, method_id, params, send_results_to)
+                } else if st.session_export_id != 0u32 && export_id == st.session_export_id {
+                    dispatch_session_call(mut ep, mut st, sub_ch, answer_id, interface_id, method_id, params, param_caps, send_results_to)
+                } else if dispatch_active_call_method(mut ep, mut st, export_id, answer_id, interface_id, method_id, send_results_to) {
+                    ()
+                } else if dispatch_sub_or_watch_handle(mut ep, mut st, export_id, answer_id, interface_id, method_id, send_results_to) {
+                    ()
+                } else if dispatch_attachment_call(mut ep, mut st, export_id, answer_id, interface_id, method_id, params, send_results_to) {
+                    ()
+                } else {
+                    let _ = try { ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown capability export."))?; true } catch { err => { let _ = err; false } }
+                }
+            },
+            .AnswerCanceled { answer_id } => {
+                for i in 0..st.calls.len() {
+                    let kept: Vec<CapnpWaitAnswer> = []
+                    let matched = false
+                    for w in st.calls[i].wait_answers {
+                        if w.answer_id == answer_id {
+                            matched = true
+                        } else {
+                            kept.push(w)
+                        }
+                    }
+                    if matched {
+                        st.calls[i].wait_answers = kept
+                        if st.calls[i].is_direct_invoke {
+                            st.calls[i].cancel.cancel()
+                            st.calls[i].released = true
+                        }
+                        let _ = try { ep.return_canceled(answer_id)?; true } catch { err => { let _ = err; false } }
+                    }
+                }
+                let kept_close: Vec<CapnpWaitAnswer> = []
+                for w in st.close_wait_answers {
+                    if w.answer_id == answer_id {
+                        let _ = try { ep.return_canceled(answer_id)?; true } catch { err => { let _ = err; false } }
+                    } else {
+                        kept_close.push(w)
+                    }
+                }
+                st.close_wait_answers = kept_close
+            },
+            .ExportReleased { export_id } => {
+                for i in 0..st.calls.len() {
+                    if st.calls[i].export_id == export_id && !st.calls[i].is_direct_invoke {
+                        st.calls[i].released = true
+                        st.calls[i].cancel.cancel()
+                    }
+                }
+                for i in 0..st.subs.len() {
+                    if st.subs[i].handle_export_id == export_id {
+                        st.subs[i].cancel.cancel()
+                        st.subs[i].occs.cancel()
+                        st.subs[i].done = true
+                        if st.subs[i].sink_cap is .Imported { import_id } {
+                            let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+                            st.subs[i].sink_cap = capnp.RpcCapHandle.None
+                        }
+                    }
+                }
+                for i in 0..st.watches.len() {
+                    if st.watches[i].handle_export_id == export_id {
+                        st.watches[i].cancel.cancel()
+                        st.watches[i].done = true
+                        if st.watches[i].sink_cap is .Imported { import_id } {
+                            let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+                            st.watches[i].sink_cap = capnp.RpcCapHandle.None
+                        }
+                    }
+                }
+                let kept_writers: Vec<CapnpAttachmentWriterState> = []
+                for w in st.writers {
+                    if w.export_id != export_id { kept_writers.push(w.clone()) }
+                }
+                st.writers = kept_writers
+                let kept_readers: Vec<CapnpAttachmentReaderState> = []
+                for r in st.readers {
+                    if r.export_id != export_id { kept_readers.push(r.clone()) }
+                }
+                st.readers = kept_readers
+            },
+            .StreamAck { stream_id, error, .. } => {
+                if error is .Some(_) {
+                    for i in 0..st.subs.len() {
+                        if st.subs[i].stream_id == stream_id {
+                            st.subs[i].cancel.cancel()
+                            st.subs[i].occs.cancel()
+                            st.subs[i].done = true
+                            if st.subs[i].sink_cap is .Imported { import_id } {
+                                let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+                                st.subs[i].sink_cap = capnp.RpcCapHandle.None
+                            }
+                        }
+                    }
+                    for i in 0..st.watches.len() {
+                        if st.watches[i].stream_id == stream_id {
+                            st.watches[i].cancel.cancel()
+                            st.watches[i].done = true
+                            if st.watches[i].sink_cap is .Imported { import_id } {
+                                let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+                                st.watches[i].sink_cap = capnp.RpcCapHandle.None
+                            }
+                        }
+                    }
+                }
+            },
+            .QuestionReturned { question_id, .. } => {
+                let _ = try { ep.finish_question(question_id, true)?; true } catch { err => { let _ = err; false } }
+                for i in 0..st.subs.len() {
+                    if st.subs[i].end_question_id is .Some(qid) {
+                        if qid == question_id {
+                            st.subs[i].done = true
+                            if st.subs[i].sink_cap is .Imported { import_id } {
+                                let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+                                st.subs[i].sink_cap = capnp.RpcCapHandle.None
+                            }
+                        }
+                    }
+                }
+                for i in 0..st.watches.len() {
+                    if st.watches[i].end_question_id is .Some(qid) {
+                        if qid == question_id {
+                            st.watches[i].done = true
+                            if st.watches[i].sink_cap is .Imported { import_id } {
+                                let _ = try { ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+                                st.watches[i].sink_cap = capnp.RpcCapHandle.None
+                            }
+                        }
+                    }
+                }
+            },
+            .PromiseResolved { .. } | .DisembargoCompleted { .. } | .Aborted { .. } => {},
+        }
+    }
+}
+
+priv fn poll_active_work(
+    mut ep: capnp.RpcEndpoint,
+    mut st: CapnpConnState,
+) -> bool needs { AppBackend, std.sys.Clock } {
+    let any_progress = false
+
+    for i in 0..st.calls.len() {
+        if st.calls[i].completed is .None {
+            let done_opt: Option<Outcome> = std.sync.Shared.with_mutex<Option<Outcome>, Option<Outcome>>(st.calls[i].result_slot) { mut slot =>
+                slot.clone()
+            }
+            if done_opt is .Some(out) {
+                st.calls[i].completed = .Some(out)
+                any_progress = true
+            }
+        }
+        if st.calls[i].completed is .Some(out) {
+            if st.calls[i].wait_answers.len() > 0u64 {
+                let answers = st.calls[i].wait_answers.clone()
+                st.calls[i].wait_answers.clear()
+                match encode_wait_outcome(st.options.bindings, st.calls[i].typed_result, out) {
+                    .Ok(content) => {
+                        for w in answers {
+                            let _ = try { ep.return_results(w.answer_id, content, [], w.send_results_to)?; true } catch { err => { let _ = err; false } }
+                        }
+                    },
+                    .Err(msg) => {
+                        for w in answers {
+                            let _ = try { ep.return_exception(w.answer_id, capnp.RpcException.failed(msg))?; true } catch { err => { let _ = err; false } }
+                        }
+                    },
+                }
+                if st.calls[i].is_direct_invoke {
+                    st.calls[i].released = true
+                }
+                any_progress = true
+            }
+        }
+    }
+
+    let has_removable_call = for i in 0..st.calls.len() {
+        if st.calls[i].released && st.calls[i].completed is .Some(_) { break true }
+    } else {
+        false
+    }
+    if has_removable_call {
+        let old_calls = std.mem.replace<Vec<CapnpActiveCall>>(mut st.calls, Vec.new_linear<CapnpActiveCall>())
+        std.Vec.drain_with<CapnpActiveCall>(move old_calls) { move c =>
+            if c.released && c.completed is .Some(_) {
+                drop_active_call(move c)
+            } else {
+                st.calls.push_linear(move c)
+            }
+        }
+    }
+
+    let max_batch_bytes = if st.options.limits.max_message_bytes < 65_536u64 {
+        st.options.limits.max_message_bytes
+    } else {
+        65_536u64
+    }
+    for i in 0..st.subs.len() {
+        if st.subs[i].done || st.subs[i].end_sent { continue }
+        if ep.stream_in_flight(st.subs[i].stream_id) > 0u64 { continue }
+
+        if st.subs[i].pending_chunks.len() > 0u64 {
+            let chunk_opt: Option<Vec<u8>> = match st.subs[i].pending_chunks.get_view(0u64) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+            if chunk_opt is .Some(chunk) {
+                let rest: Vec<Vec<u8>> = Vec.with_capacity(st.subs[i].pending_chunks.len() - 1u64)
+                for j in 1..st.subs[i].pending_chunks.len() {
+                    if st.subs[i].pending_chunks.get_view(j) is .Some(v) { rest.push(v.to_owned()) }
+                }
+                st.subs[i].pending_chunks = rest
+                let _ = try {
+                    let _ = ep.call_stream(st.subs[i].stream_id, st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_OCCURRENCES, chunk, [])?
+                    true
+                } catch {
+                    err => { let _ = err; false },
+                }
+                any_progress = true
+            }
+            continue
+        }
+
+        if st.subs[i].graceful_stop {
+            if encode_subscription_end(.None) is .Ok(end_bytes) {
+                let qid_opt: Option<u32> = try {
+                    .Some(ep.call(st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_END, end_bytes, [])?)
+                } catch {
+                    err => { let _ = err; .None },
+                }
+                st.subs[i].end_sent = true
+                st.subs[i].end_question_id = qid_opt
+                if qid_opt is .None { st.subs[i].done = true }
+                any_progress = true
+            }
+            continue
+        }
+
+        if st.subs[i].is_batch {
+            match st.subs[i].occs.try_next_batch(st.subs[i].batch_limit, st.subs[i].cancel) {
+                .Items { occurrences } => {
+                    if st.options.bindings is .Some(b) {
+                        if st.subs[i].typed_method is .Some(tm) {
+                            let chunks: Vec<Vec<u8>> = []
+                            match encode_typed_batch_chunks(b, tm, occurrences, max_batch_bytes, mut chunks) {
+                                .Ok(_) => {
+                                    if chunks.len() > 0u64 {
+                                        let first = match chunks.get_view(0u64) { .Some(v) => v.to_owned(), .None => [] }
+                                        for j in 1..chunks.len() {
+                                            if chunks.get_view(j) is .Some(v) { st.subs[i].pending_chunks.push(v.to_owned()) }
+                                        }
+                                        let _ = try {
+                                            let _ = ep.call_stream(st.subs[i].stream_id, st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_OCCURRENCES, first, [])?
+                                            true
+                                        } catch {
+                                            err => { let _ = err; false },
+                                        }
+                                        any_progress = true
+                                    }
+                                },
+                                .Err(msg) => {
+                                    if encode_subscription_end(.Some(CallFailure.new(CallFailureKind.Internal, msg))) is .Ok(end_bytes) {
+                                        let qid_opt: Option<u32> = try {
+                                            .Some(ep.call(st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_END, end_bytes, [])?)
+                                        } catch {
+                                            err => { let _ = err; .None },
+                                        }
+                                        st.subs[i].end_sent = true
+                                        st.subs[i].end_question_id = qid_opt
+                                        if qid_opt is .None { st.subs[i].done = true }
+                                        any_progress = true
+                                    }
+                                },
+                            }
+                        }
+                    }
+                },
+                .Done => {
+                    if encode_subscription_end(.None) is .Ok(end_bytes) {
+                        let qid_opt: Option<u32> = try {
+                            .Some(ep.call(st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_END, end_bytes, [])?)
+                        } catch {
+                            err => { let _ = err; .None },
+                        }
+                        st.subs[i].end_sent = true
+                        st.subs[i].end_question_id = qid_opt
+                        if qid_opt is .None { st.subs[i].done = true }
+                        any_progress = true
+                    }
+                },
+                .Error { failure } => {
+                    if encode_subscription_end(.Some(failure)) is .Ok(end_bytes) {
+                        let qid_opt: Option<u32> = try {
+                            .Some(ep.call(st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_END, end_bytes, [])?)
+                        } catch {
+                            err => { let _ = err; .None },
+                        }
+                        st.subs[i].end_sent = true
+                        st.subs[i].end_question_id = qid_opt
+                        if qid_opt is .None { st.subs[i].done = true }
+                        any_progress = true
+                    }
+                },
+                .Empty => {},
+            }
+        } else {
+            match st.subs[i].occs.try_next(st.subs[i].cancel) {
+                .Ready { item } => match item {
+                    .Value { occurrence } => {
+                        let enc_res: Result<Vec<u8>, str> = match st.subs[i].typed_method {
+                            .Some(tm) => match st.options.bindings {
+                                .Some(b) => {
+                                    let mb = capnp.MessageBuilder.new()
+                                    let r_res: Result<capnp.StructBuilder, str> = try {
+                                        .Ok(mb.init_root_struct(0u16, 1u16)?)
+                                    } catch {
+                                        err => .Err(err.message()),
+                                    }
+                                    match r_res {
+                                        .Ok(root_sb) => match b.write_typed_occurrence(mut mb, root_sb, tm, occurrence) {
+                                            .Ok(_) => .Ok(mb.to_bytes()),
+                                            .Err(e) => .Err(e),
+                                        },
+                                        .Err(e) => .Err(e),
+                                    }
+                                },
+                                .None => .Err("Missing bindings."),
+                            },
+                            .None => {
+                                let mb = capnp.MessageBuilder.new()
+                                try {
+                                    let root = mb.init_root_struct(0u16, 1u16)?
+                                    let occ_sb = root.init_struct(mut mb, 0u16, 1u16, 5u16)?
+                                    capnp_write_occurrence(mut mb, occ_sb, occurrence)?
+                                    .Ok(mb.to_bytes())
+                                } catch {
+                                    err => .Err(err.message()),
+                                }
+                            },
+                        }
+                        match enc_res {
+                            .Ok(occ_bytes) => {
+                                let _ = try {
+                                    let _ = ep.call_stream(st.subs[i].stream_id, st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_OCCURRENCE, occ_bytes, [])?
+                                    true
+                                } catch {
+                                    err => { let _ = err; false },
+                                }
+                                any_progress = true
+                            },
+                            .Err(msg) => {
+                                if encode_subscription_end(.Some(CallFailure.new(CallFailureKind.Internal, msg))) is .Ok(end_bytes) {
+                                    let qid_opt: Option<u32> = try {
+                                        .Some(ep.call(st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_END, end_bytes, [])?)
+                                    } catch {
+                                        err => { let _ = err; .None },
+                                    }
+                                    st.subs[i].end_sent = true
+                                    st.subs[i].end_question_id = qid_opt
+                                    if qid_opt is .None { st.subs[i].done = true }
+                                    any_progress = true
+                                }
+                            },
+                        }
+                    },
+                    .Done => {
+                        if encode_subscription_end(.None) is .Ok(end_bytes) {
+                            let qid_opt: Option<u32> = try {
+                                .Some(ep.call(st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_END, end_bytes, [])?)
+                            } catch {
+                                err => { let _ = err; .None },
+                            }
+                            st.subs[i].end_sent = true
+                            st.subs[i].end_question_id = qid_opt
+                            if qid_opt is .None { st.subs[i].done = true }
+                            any_progress = true
+                        }
+                    },
+                    .Error { failure } => {
+                        if encode_subscription_end(.Some(failure)) is .Ok(end_bytes) {
+                            let qid_opt: Option<u32> = try {
+                                .Some(ep.call(st.subs[i].sink_cap, st.subs[i].sink_iface, CAPNP_EVENT_SINK_END, end_bytes, [])?)
+                            } catch {
+                                err => { let _ = err; .None },
+                            }
+                            st.subs[i].end_sent = true
+                            st.subs[i].end_question_id = qid_opt
+                            if qid_opt is .None { st.subs[i].done = true }
+                            any_progress = true
+                        }
+                    },
+                },
+                .TimedOut => {},
+            }
+        }
+    }
+
+    let has_done_sub = for i in 0..st.subs.len() {
+        if st.subs[i].done { break true }
+    } else {
+        false
+    }
+    if has_done_sub {
+        let old_subs = std.mem.replace<Vec<CapnpActiveSub>>(mut st.subs, Vec.new_linear<CapnpActiveSub>())
+        std.Vec.drain_with<CapnpActiveSub>(move old_subs) { move s =>
+            if s.done {
+                drop_active_sub(move s)
+            } else {
+                st.subs.push_linear(move s)
+            }
+        }
+    }
+
+    for i in 0..st.watches.len() {
+        if st.watches[i].done || st.watches[i].end_sent { continue }
+        if ep.stream_in_flight(st.watches[i].stream_id) > 0u64 { continue }
+
+        if st.watches[i].graceful_stop {
+            if encode_subscription_end(.None) is .Ok(end_bytes) {
+                let qid_opt: Option<u32> = try {
+                    .Some(ep.call(st.watches[i].sink_cap, CAPNP_IFACE_CAPABILITY_WATCH_SINK, CAPNP_WATCH_SINK_END, end_bytes, [])?)
+                } catch {
+                    err => { let _ = err; .None },
+                }
+                st.watches[i].end_sent = true
+                st.watches[i].end_question_id = qid_opt
+                if qid_opt is .None { st.watches[i].done = true }
+                any_progress = true
+            }
+            continue
+        }
+
+        if st.watches[i].pending_updates.len() == 0u64 {
+            match st.watches[i].watcher.try_poll(st.watches[i].cancel) {
+                .Closed => {
+                    if encode_subscription_end(.None) is .Ok(end_bytes) {
+                        let qid_opt: Option<u32> = try {
+                            .Some(ep.call(st.watches[i].sink_cap, CAPNP_IFACE_CAPABILITY_WATCH_SINK, CAPNP_WATCH_SINK_END, end_bytes, [])?)
+                        } catch {
+                            err => { let _ = err; .None },
+                        }
+                        st.watches[i].end_sent = true
+                        st.watches[i].end_question_id = qid_opt
+                        if qid_opt is .None { st.watches[i].done = true }
+                        any_progress = true
+                    }
+                    continue
+                },
+                .Changed { avail_changed, changed_states } => {
+                    if avail_changed {
+                        if st.session is .Some(s) {
+                            match s.capabilities(st.watches[i].cancel) {
+                                .Ok(listed) => {
+                                    st.watches[i].pending_updates.push(CapnpWatchUpdate.Availability {
+                                        capabilities: build_capnp_capability_infos(st.app, listed),
+                                    })
+                                },
+                                .Err(_) => {},
+                            }
+                        }
+                    }
+                    for pair in changed_states {
+                        st.watches[i].pending_updates.push(CapnpWatchUpdate.State {
+                            id: pair.0.clone(),
+                            value: pair.1.clone(),
+                        })
+                    }
+                },
+                .TimedOut => {},
+            }
+        }
+
+        if st.watches[i].pending_updates.len() > 0u64 {
+            let upd_opt: Option<CapnpWatchUpdate> = match st.watches[i].pending_updates.get_view(0u64) {
+                .Some(v) => .Some(v.to_owned()),
+                .None => .None,
+            }
+            if upd_opt is .Some(upd) {
+                let rest: Vec<CapnpWatchUpdate> = Vec.with_capacity(st.watches[i].pending_updates.len() - 1u64)
+                for j in 1..st.watches[i].pending_updates.len() {
+                    if st.watches[i].pending_updates.get_view(j) is .Some(v) { rest.push(v.to_owned()) }
+                }
+                st.watches[i].pending_updates = rest
+                let mb = capnp.MessageBuilder.new()
+                let enc: Result<Vec<u8>, str> = try {
+                    let root = mb.init_root_struct(0u16, 1u16)?
+                    let up_sb = root.init_struct(mut mb, 0u16, 1u16, 1u16)?
+                    capnp_write_capability_update(mut mb, up_sb, upd)?
+                    .Ok(mb.to_bytes())
+                } catch {
+                    err => .Err(err.message()),
+                }
+                if enc is .Ok(up_bytes) {
+                    let _ = try {
+                        let _ = ep.call_stream(st.watches[i].stream_id, st.watches[i].sink_cap, CAPNP_IFACE_CAPABILITY_WATCH_SINK, CAPNP_WATCH_SINK_UPDATE, up_bytes, [])?
+                        true
+                    } catch {
+                        err => { let _ = err; false },
+                    }
+                    any_progress = true
+                }
+            }
+        }
+    }
+
+    let has_done_watch = for i in 0..st.watches.len() {
+        if st.watches[i].done { break true }
+    } else {
+        false
+    }
+    if has_done_watch {
+        let old_w = std.mem.replace<Vec<CapnpActiveWatch>>(mut st.watches, Vec.new_linear<CapnpActiveWatch>())
+        std.Vec.drain_with<CapnpActiveWatch>(move old_w) { move w =>
+            if w.done {
+                drop_active_watch(move w)
+            } else {
+                st.watches.push_linear(move w)
+            }
+        }
+    }
+
+    if st.session_closing && !st.session_closed {
+        let pending_calls = for i in 0..st.calls.len() {
+            if st.calls[i].completed is .None { break true }
+        } else {
+            false
+        }
+        let timed_out = monotonic_now_ms() >= st.close_started_ms + CAPNP_GRACEFUL_CLOSE_TIMEOUT_MS
+        if (!pending_calls && st.subs.len() == 0u64 && st.watches.len() == 0u64) || timed_out {
+            st.session_closed = true
+            if st.session is .Some(s) {
+                s.close()
+            }
+            let wait_ans = std.mem.take<Vec<CapnpWaitAnswer>>(mut st.close_wait_answers)
+            for w in wait_ans {
+                let _ = try { ep.return_results(w.answer_id, encode_empty_struct(), [], w.send_results_to)?; true } catch { err => { let _ = err; false } }
+            }
+            any_progress = true
+        }
+    }
+
+    any_progress
+}
+
+pub fn serve_capnp_conn(
+    move conn: ConnStream,
+    app: App,
+    options: CapnpServerOptions,
+    move store_opt: Option<AttachmentStore>,
+    server_closing: CancelToken,
+    sub_ch: std.sync.Channel<ServerWorkJob>,
+) needs { AppBackend, CapnpAuthenticator, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let initial_ws = std.bytes.Bytes.new()
+    if options.websocket {
+        match perform_capnp_ws_upgrade(mut conn, options, server_closing) {
+            .Some(buf) => initial_ws = buf,
+            .None => {
+                if move store_opt is .Some(s) { s.release() }
+                conn.shutdown_and_close()
+                return
+            },
+        }
+    }
+
+    let wire = CapnpWireCodec.new(options.framing, options.websocket, initial_ws, options.limits.max_message_bytes, true)
+    let ep = capnp.RpcEndpoint.new(options.limits)
+    let st = CapnpConnState {
+        app: app.clone(),
+        options: options.clone(),
+        store_opt,
+        session: .None,
+        gate_export_id: 0u32,
+        gate_authed: false,
+        auth_context_id: 0u64,
+        auth_opened: false,
+        session_export_id: 0u32,
+        session_closing: false,
+        session_closed: false,
+        close_started_ms: 0u64,
+        close_wait_answers: [],
+        calls: Vec.new_linear<CapnpActiveCall>(),
+        subs: Vec.new_linear<CapnpActiveSub>(),
+        watches: Vec.new_linear<CapnpActiveWatch>(),
+        writers: [],
+        readers: [],
+        notify_wake: Wake.new(),
+    }
+
+    match options.mode {
+        .Gate => {
+            let gid = ep.export_cap()
+            st.gate_export_id = gid
+            ep.set_bootstrap(gid)
+        },
+        .Direct => {
+            open_capnp_session(mut st, options.backend_id, .None)
+            let sid = ep.export_cap()
+            st.session_export_id = sid
+            ep.set_bootstrap(sid)
+        },
+    }
+
+    let auth_deadline_ms: u64 = if options.mode == CapnpMode.Gate && !options.disable_auth_timeout {
+        let timeout = if options.auth_timeout_ms > 0u64 { options.auth_timeout_ms } else { CAPNP_AUTH_TIMEOUT_MS_DEFAULT }
+        monotonic_now_ms() + timeout
+    } else {
+        0u64
+    }
+
+    loop {
+        if server_closing.is_cancelled() && !st.session_closing {
+            start_graceful_close(mut st)
+        }
+
+        if auth_deadline_ms > 0u64 && !st.gate_authed && monotonic_now_ms() >= auth_deadline_ms {
+            ep.send_abort(capnp.RpcException.failed("Authentication timed out."))
+            for frame in ep.take_outgoing() {
+                let _ = wire.send_frame(mut conn, frame.view_of())
+            }
+            break
+        }
+
+        let got_input = false
+        match wire.poll_frames(mut conn) {
+            .Frames { frames } => {
+                got_input = true
+                for frame in frames {
+                    ep.receive_frame(frame.view_of())
+                    handle_rpc_events(mut ep, mut st, sub_ch)
+                }
+            },
+            .NoneYet => {},
+            .Eof => {
+                break
+            },
+            .Error { .. } => {
+                if !wire.websocket {
+                    ep.send_abort(capnp.RpcException.failed("Cap'n Proto framing error."))
+                    for frame in ep.take_outgoing() {
+                        let _ = wire.send_frame(mut conn, frame.view_of())
+                    }
+                }
+                break
+            },
+        }
+
+        handle_rpc_events(mut ep, mut st, sub_ch)
+        let work_progress = poll_active_work(mut ep, mut st)
+
+        let outgoing = ep.take_outgoing()
+        let write_ok = for frame in outgoing {
+            if !wire.send_frame(mut conn, frame.view_of()) {
+                break false
+            }
+        } else {
+            true
+        }
+        if !write_ok || ep.is_closed() {
+            break
+        }
+        if server_closing.is_cancelled() && st.session_closed {
+            break
+        }
+
+        if !got_input && !work_progress {
+            let has_active = st.calls.len() > 0u64 || st.subs.len() > 0u64 || st.watches.len() > 0u64 || st.session_closing
+            let wait_ns = if has_active { CAPNP_SERVER_POLL_BUSY_NS } else { CAPNP_SERVER_POLL_IDLE_NS }
+            conn.poll_wait(wait_ns)
+        }
+    }
+
+    wire.finish_write(mut conn)
+    drop_conn_state(move st)
+    conn.shutdown_and_close()
+}

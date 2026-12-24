@@ -1,0 +1,1889 @@
+namespace acidcat.core
+
+priv const CAPNP_CLIENT_POLL_SLICE_NS: u64 = 5_000_000u64
+
+pub enum CapnpDialTarget {
+    Tcp { host: str, port: u16 },
+    Unix { path: str },
+    Tls {
+        host: str,
+        port: u16,
+        server_name: str,
+        ca_pems: Vec<str>,
+        handshake_timeout_ms: u64,
+    },
+    WebSocket {
+        url: str,
+        ca_pems: Vec<str>,
+        handshake_timeout_ms: u64,
+    },
+}
+
+pub struct CapnpDialOptions {
+    pub target: CapnpDialTarget,
+    pub mode: CapnpMode = CapnpMode.Gate,
+    pub framing: FramingMode = FramingMode.Unpacked,
+    pub bearer_token: str = "",
+    pub metadata: Vec<HttpHeader> = [],
+    pub bindings: Option<CapnpBindings> = .None,
+    pub limits: capnp.Limits = capnp.Limits.default(),
+    pub chunk_bytes: u64 = CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
+    pub timeout_ms: u64 = 10_000u64,
+}
+
+pub struct CapnpPendingCall {
+    pub cap: capnp.RpcCapHandle,
+    pub call_iface: u64,
+    pub typed_result: Option<str>,
+}
+
+pub enum CapnpSubNext {
+    Occurrence { occurrence: Occurrence },
+    Done,
+    Error { failure: CallFailure },
+    TimedOut,
+}
+
+pub enum CapnpWatchNext {
+    Update { update: CapnpWatchUpdate },
+    Done,
+    Error { failure: CallFailure },
+    TimedOut,
+}
+
+priv struct CapnpClientSubState {
+    sink_export_id: u32,
+    handle_cap: capnp.RpcCapHandle,
+    handle_iface: u64,
+    sink_iface: u64,
+    typed_method: Option<CapnpBoundMethod>,
+    queue: Vec<Occurrence>,
+    ended: bool,
+    end_failure: Option<CallFailure>,
+}
+
+priv struct CapnpClientWatchState {
+    sink_export_id: u32,
+    handle_cap: capnp.RpcCapHandle,
+    queue: Vec<CapnpWatchUpdate>,
+    ended: bool,
+    end_failure: Option<CallFailure>,
+}
+
+priv struct CapnpReturnedQuestion {
+    outcome: capnp.RpcReturnOutcome,
+}
+
+priv struct CapnpClientWire {
+    websocket: bool,
+    frame_codec: FrameCodec,
+    ws_reader: CapnpWsReader,
+    max_message_bytes: u64,
+    closed: bool,
+}
+
+priv fn ws_send_masked_frame(
+    mut conn: ConnStream,
+    opcode: u8,
+    payload: [u8],
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let mask_key: [u8; 4] = [0x12u8, 0x34u8, 0x56u8, 0x78u8]
+    let rand_res: Option<Vec<u8>> = try { .Some(std.sys.Random.bytes(4u64)?) } catch { std.os.Errno { .. } => .None }
+    if rand_res is .Some(rb) {
+        if rb.len() >= 4u64 {
+            mask_key[0] = rb[0]
+            mask_key[1] = rb[1]
+            mask_key[2] = rb[2]
+            mask_key[3] = rb[3]
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(payload.len + 14u64)
+    out.push_byte(0x80u8 | (opcode & 0x0fu8))
+    if payload.len < 126u64 {
+        out.push_byte(0x80u8 | payload.len.to_u8())
+    } else if payload.len < 65_536u64 {
+        out.push_byte(0x80u8 | 126u8)
+        out.push_byte(((payload.len >> 8u64) & 0xffu64).to_u8())
+        out.push_byte((payload.len & 0xffu64).to_u8())
+    } else {
+        out.push_byte(0x80u8 | 127u8)
+        for shift_i in 0..8u64 {
+            let shift = (7u64 - shift_i) * 8u64
+            out.push_byte(((payload.len >> shift) & 0xffu64).to_u8())
+        }
+    }
+    out.push_byte(mask_key[0])
+    out.push_byte(mask_key[1])
+    out.push_byte(mask_key[2])
+    out.push_byte(mask_key[3])
+    for i in 0..payload.len {
+        out.push_byte(payload[i] ^ mask_key[i & 3u64])
+    }
+    conn.write_all(out.view_of())
+}
+
+priv fn CapnpClientWire.send_frame(
+    mut wc: CapnpClientWire,
+    mut conn: ConnStream,
+    unpacked: [u8],
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if wc.closed {
+        return false
+    }
+    let wire_res: Result<Vec<u8>, str> = try {
+        .Ok(wc.frame_codec.encode(unpacked)?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let wire = match wire_res {
+        .Ok(w) => w,
+        .Err(_) => return false,
+    }
+    if wc.websocket {
+        ws_send_masked_frame(mut conn, 0x2u8, wire.view_of())
+    } else {
+        conn.write_all(wire.view_of())
+    }
+}
+
+priv fn CapnpClientWire.finish_write(
+    mut wc: CapnpClientWire,
+    mut conn: ConnStream,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if wc.websocket {
+        let close_payload: [u8; 2] = [0x03u8, 0xe8u8]
+        let _ = ws_send_masked_frame(mut conn, 0x8u8, close_payload[0..2])
+        return
+    }
+    let tail_res: Result<Vec<u8>, str> = try {
+        .Ok(wc.frame_codec.finish_write()?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    if tail_res is .Ok(tail) {
+        if tail.len() > 0u64 {
+            let _ = conn.write_all(tail.view_of())
+        }
+    }
+}
+
+priv fn CapnpClientWire.poll_frames(
+    mut wc: CapnpClientWire,
+    mut conn: ConnStream,
+) -> CapnpReadStep needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if wc.closed {
+        return CapnpReadStep.Eof
+    }
+    let tmp = std.bytes.Bytes.new()
+    let got_eof = false
+    for _ in 0..8u64 {
+        match conn.try_read(mut tmp, 16_384u64) {
+            .Data { count } => {
+                let _ = count
+                if wc.websocket {
+                    wc.ws_reader.buf.push_bytes(tmp.view_of())
+                    tmp.clear()
+                } else {
+                    let push_res: Result<Vec<Vec<u8>>, str> = try {
+                        .Ok(wc.frame_codec.push_bytes(tmp.view_of())?)
+                    } catch {
+                        err => .Err(err.message()),
+                    }
+                    tmp.clear()
+                    match push_res {
+                        .Ok(frames) => if frames.len() > 0u64 {
+                            return CapnpReadStep.Frames { frames }
+                        },
+                        .Err(msg) => {
+                            wc.closed = true
+                            return CapnpReadStep.Error { close_code: CAPNP_WS_CLOSE_PROTOCOL_ERROR, reason: msg }
+                        },
+                    }
+                }
+            },
+            .WouldBlock => break,
+            .Eof | .Error => {
+                got_eof = true
+                break
+            },
+        }
+    }
+    if wc.websocket {
+        let out: Vec<Vec<u8>> = []
+        loop {
+            match wc.ws_reader.try_decode() {
+                .NeedMore => break,
+                .Ping { payload } => {
+                    let _ = ws_send_masked_frame(mut conn, 0xau8, payload.view_of())
+                },
+                .Pong => {},
+                .Close => {
+                    wc.closed = true
+                    if out.len() > 0u64 { return CapnpReadStep.Frames { frames: out } }
+                    return CapnpReadStep.Eof
+                },
+                .TextFrame | .TooBig | .BadFrame => {
+                    wc.closed = true
+                    return CapnpReadStep.Error { close_code: CAPNP_WS_CLOSE_PROTOCOL_ERROR, reason: "Invalid server WebSocket frame." }
+                },
+                .Binary { payload } => {
+                    let unpacked_res: Result<Vec<u8>, str> = if wc.frame_codec.mode == FramingMode.Packed {
+                        try {
+                            .Ok(capnp.unpack_frame(payload.view_of(), wc.max_message_bytes)?)
+                        } catch {
+                            err => .Err(err.message()),
+                        }
+                    } else {
+                        .Ok(payload)
+                    }
+                    match unpacked_res {
+                        .Ok(f) => out.push(f),
+                        .Err(msg) => {
+                            wc.closed = true
+                            return CapnpReadStep.Error { close_code: CAPNP_WS_CLOSE_PROTOCOL_ERROR, reason: msg }
+                        },
+                    }
+                },
+            }
+        }
+        if out.len() > 0u64 { return CapnpReadStep.Frames { frames: out } }
+        if got_eof { wc.closed = true; return CapnpReadStep.Eof }
+        return CapnpReadStep.NoneYet
+    }
+    if got_eof {
+        wc.closed = true
+        CapnpReadStep.Eof
+    } else {
+        CapnpReadStep.NoneYet
+    }
+}
+
+priv struct ParsedWsUrl {
+    tls: bool,
+    host: str,
+    port: u16,
+    path: str,
+}
+
+priv fn parse_capnp_ws_url(url: str) -> Result<ParsedWsUrl, str> {
+    let is_tls = if url.starts_with("wss://") {
+        true
+    } else if url.starts_with("ws://") {
+        false
+    } else {
+        return .Err("WebSocket URL must start with ws:// or wss://")
+    }
+    let rest = if is_tls { url[6..url.len()].clone() } else { url[5..url.len()].clone() }
+    let slash_pos: Option<u64> = try { .Some(rest.find("/")?) } catch { std.NotFound { .. } => .None }
+    let (authority, path): (str, str) = match slash_pos {
+        .Some(idx) => (rest[0..idx].clone(), rest[idx..rest.len()].clone()),
+        .None => (rest, "/"),
+    }
+    let colon_pos: Option<u64> = try { .Some(authority.rfind(":")?) } catch { std.NotFound { .. } => .None }
+    let (host, port): (str, u16) = match colon_pos {
+        .Some(idx) => {
+            let h = authority[0..idx].clone()
+            let p_str = authority[(idx + 1u64)..authority.len()].clone()
+            let p_opt: Option<u64> = try { .Some(std.num.parse_u64(p_str)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+            let .Some(p_u64) = p_opt else { return .Err("Invalid WebSocket port.") }
+            if p_u64 > 65_535u64 { return .Err("WebSocket port out of range.") }
+            (h, p_u64.to_u16())
+        },
+        .None => (authority, if is_tls { 443u16 } else { 80u16 }),
+    }
+    .Ok(ParsedWsUrl { tls: is_tls, host, port, path })
+}
+
+priv fn dial_tcp_fd(host: str, port: u16) -> Result<std.os.Fd, str> needs { std.sys.Net, std.sys.Dns } {
+    let addr_res: Result<std.sys.SocketAddr, str> = try {
+        .Ok(std.sys.SocketAddr.parse_ip(host, port)?)
+    } catch {
+        std.Malformed { .. } => {
+            let ips: Result<Vec<str>, str> = try {
+                .Ok(std.sys.Dns.resolve(host)?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            match ips {
+                .Err(e) => .Err(e),
+                .Ok(list) => if list.len() == 0u64 {
+                    .Err("No DNS addresses for ${host}")
+                } else {
+                    match list.get_view(0u64) {
+                        .Some(ip) => try {
+                            .Ok(std.sys.SocketAddr.parse_ip(ip.to_owned(), port)?)
+                        } catch {
+                            std.Malformed { .. } => .Err("Invalid resolved IP for ${host}"),
+                        },
+                        .None => .Err("No DNS addresses for ${host}"),
+                    }
+                },
+            }
+        },
+    }
+    let addr = match addr_res { .Ok(a) => a, .Err(e) => return .Err(e) }
+    let fd_res: Result<std.os.Fd, str> = try {
+        .Ok(std.sys.Net.connect(addr, .None)?)
+    } catch {
+        err => .Err(std.text.show(err)),
+    }
+    let fd = match move fd_res { .Ok(f) => f, .Err(e) => return .Err(e) }
+    let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+    .Ok(fd)
+}
+
+priv fn perform_client_ws_upgrade(
+    mut conn: ConnStream,
+    host: str,
+    port: u16,
+    path: str,
+    timeout_ms: u64,
+) -> Result<std.bytes.Bytes, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let nonce: Vec<u8> = try {
+        std.sys.Random.bytes(16u64)?
+    } catch {
+        std.os.Errno { .. } => [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8],
+    }
+    let key = std.enc.base64_str(nonce.view_of(), std.enc.Base64.Standard)
+    let expected_accept = ws_accept_key(key)
+    let port_str = u64_to_str(port.to_u64())
+    let req_lines: Vec<str> = [
+        "GET ${path} HTTP/1.1",
+        "Host: ${host}:${port_str}",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Key: ${key}",
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Protocol: ${CAPNP_WS_SUBPROTOCOL}",
+    ]
+    let raw_req = "${std.text.join(req_lines, "\r\n")}\r\n\r\n"
+    let raw_bytes = std.bytes.of_str(raw_req)
+    if !conn.write_all(raw_bytes.view_of()) {
+        return .Err("Failed to send WebSocket upgrade request.")
+    }
+
+    let buf = std.bytes.Bytes.new()
+    let cancel = CancelToken.new()
+    let deadline_ns = std.sys.Clock.now() + timeout_ms * 1_000_000u64
+    let header_end: Option<u64> = .None
+    loop {
+        if find_header_end_in_bytes(buf) is .Some(pos) {
+            header_end = .Some(pos)
+            break
+        }
+        let now_ns = std.sys.Clock.now()
+        if now_ns >= deadline_ns {
+            cancel.release()
+            return .Err("WebSocket upgrade timed out.")
+        }
+        match conn.read_some(mut buf, 4096u64, cancel, .Some(deadline_ns - now_ns)) {
+            .Data { .. } => {},
+            .Eof | .Error | .TimedOut | .Cancelled => {
+                cancel.release()
+                return .Err("WebSocket upgrade failed before response.")
+            },
+        }
+    }
+    cancel.release()
+    let .Some(end_pos) = header_end else { return .Err("Missing WebSocket upgrade response.") }
+    let head_text: str = try {
+        std.text.from_utf8_slice(buf.view_of()[0..end_pos])?
+    } catch {
+        std.Malformed { .. } => return .Err("Invalid UTF-8 in WebSocket upgrade response."),
+    }
+    bytes_consume_prefix(mut buf, end_pos + 4u64)
+    let lines = head_text.split("\r\n")
+    let status_line = match lines.get_view(0u64) { .Some(v) => v.to_owned(), .None => "" }
+    if !status_line.contains(" 101 ") {
+        return .Err("WebSocket upgrade rejected: ${status_line}")
+    }
+    let got_accept = ""
+    for i in 1..lines.len() {
+        let line = match lines.get_view(i) { .Some(v) => v.to_owned(), .None => continue }
+        let colon_opt: Option<u64> = try { .Some(line.find(":")?) } catch { std.NotFound { .. } => .None }
+        if colon_opt is .Some(ci) {
+            let hname = line[0..ci].trim()
+            let hval = line[(ci + 1u64)..line.len()].trim()
+            if ascii_eq_ignore_case(hname, "Sec-WebSocket-Accept") {
+                got_accept = hval
+            }
+        }
+    }
+    if got_accept != expected_accept {
+        return .Err("Invalid Sec-WebSocket-Accept header.")
+    }
+    .Ok(buf)
+}
+
+priv fn find_header_end_in_bytes(buf: std.bytes.Bytes) -> Option<u64> {
+    let n = buf.len()
+    if n < 4u64 { return .None }
+    let slice = buf.view_of()
+    let i: u64 = 0u64
+    while i + 3u64 < n {
+        if slice[i] == 13u8 && slice[i + 1u64] == 10u8 && slice[i + 2u64] == 13u8 && slice[i + 3u64] == 10u8 {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+pub linear struct CapnpClient {
+    priv conn: ConnStream,
+    priv wire: CapnpClientWire,
+    priv ep: capnp.RpcEndpoint,
+    priv bindings: Option<CapnpBindings>,
+    priv limits: capnp.Limits,
+    priv chunk_bytes: u64,
+    priv timeout_ms: u64,
+    priv boot_qid: u32,
+    priv auth_qid: Option<u32>,
+    priv auth_done: bool,
+    priv auth_refusal: Option<(u16, str)>,
+    priv cancellable_invokes: Vec<str>,
+    priv session_cap: capnp.RpcCapHandle,
+    priv returned: Map<u32, CapnpReturnedQuestion>,
+    priv subs: Vec<CapnpClientSubState>,
+    priv watches: Vec<CapnpClientWatchState>,
+}
+
+pub fn CapnpClient.dial(opts: CapnpDialOptions) -> Result<CapnpClient, str> needs { std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let is_ws = opts.target is .WebSocket { .. }
+    let fopts = FramingOptions {
+        packed: opts.framing == FramingMode.Packed,
+        zstd: opts.framing == FramingMode.Zstd,
+        zstd_stream: opts.framing == FramingMode.ZstdStream,
+        websocket: is_ws,
+    }
+    let mode_res: Result<FramingMode, str> = try {
+        .Ok(validate_framing_config(fopts)?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let framing_mode = match mode_res { .Ok(m) => m, .Err(e) => return .Err(e) }
+
+    let initial_ws = std.bytes.Bytes.new()
+    let conn_res: Result<ConnStream, str> = match opts.target {
+        .Tcp { host, port } => match dial_tcp_fd(host, port) {
+            .Ok(fd) => .Ok(ConnStream.plain(move fd)),
+            .Err(e) => .Err(e),
+        },
+        .Unix { path } => {
+            let fd_res: Result<std.os.Fd, str> = try {
+                .Ok(std.sys.Unix.connect(path)?)
+            } catch {
+                err => .Err(std.text.show(err)),
+            }
+            match move fd_res {
+                .Ok(fd) => {
+                    let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { std.sys.IoError { .. } => false }
+                    .Ok(ConnStream.plain(move fd))
+                },
+                .Err(e) => .Err(e),
+            }
+        },
+        .Tls { host, port, server_name, ca_pems, handshake_timeout_ms } => {
+            let roots = match build_tls_trust_store(ca_pems) {
+                .Ok(r) => r,
+                .Err(e) => return .Err(e),
+            }
+            let fd = match dial_tcp_fd(host, port) {
+                .Ok(f) => f,
+                .Err(e) => return .Err(e),
+            }
+            let sni_raw = if server_name.len() > 0u64 { server_name } else { host }
+            let sn_res: Result<tls.ServerName, str> = try {
+                .Ok(tls.ServerName.parse(sni_raw)?)
+            } catch {
+                err => .Err("Invalid TLS server name: ${std.text.show(err)}"),
+            }
+            let sn = match sn_res {
+                .Ok(s) => s,
+                .Err(e) => {
+                    std.sys.Net.close_quiet(move fd)
+                    return .Err(e)
+                },
+            }
+            let cfg = tls.ClientConfig {
+                server_name: sn,
+                roots,
+                alpn: [CAPNP_TLS_ALPN],
+            }
+            let cancel = CancelToken.new()
+            let stream_res = tls_client_handshake(cfg, move fd, handshake_timeout_ms, cancel)
+            cancel.release()
+            match move stream_res {
+                .Ok(s) => .Ok(ConnStream.tls(move s)),
+                .Err(e) => .Err(e),
+            }
+        },
+        .WebSocket { url, ca_pems, handshake_timeout_ms } => {
+            let parsed = match parse_capnp_ws_url(url) {
+                .Ok(p) => p,
+                .Err(e) => return .Err(e),
+            }
+            let fd = match dial_tcp_fd(parsed.host, parsed.port) {
+                .Ok(f) => f,
+                .Err(e) => return .Err(e),
+            }
+            let base_conn: ConnStream = if parsed.tls {
+                let roots = match build_tls_trust_store(ca_pems) {
+                    .Ok(r) => r,
+                    .Err(e) => {
+                        std.sys.Net.close_quiet(move fd)
+                        return .Err(e)
+                    },
+                }
+                let sn_res: Result<tls.ServerName, str> = try {
+                    .Ok(tls.ServerName.parse(parsed.host)?)
+                } catch {
+                    err => .Err("Invalid TLS server name: ${std.text.show(err)}"),
+                }
+                let sn = match sn_res {
+                    .Ok(s) => s,
+                    .Err(e) => {
+                        std.sys.Net.close_quiet(move fd)
+                        return .Err(e)
+                    },
+                }
+                let cfg = tls.ClientConfig {
+                    server_name: sn,
+                    roots,
+                    alpn: ["http/1.1"],
+                }
+                let cancel = CancelToken.new()
+                let s_res = tls_client_handshake(cfg, move fd, handshake_timeout_ms, cancel)
+                cancel.release()
+                match move s_res {
+                    .Ok(s) => ConnStream.tls(move s),
+                    .Err(e) => return .Err(e),
+                }
+            } else {
+                ConnStream.plain(move fd)
+            }
+            match perform_client_ws_upgrade(mut base_conn, parsed.host, parsed.port, parsed.path, opts.timeout_ms) {
+                .Ok(leftover) => {
+                    initial_ws = leftover
+                    .Ok(base_conn)
+                },
+                .Err(e) => {
+                    base_conn.close()
+                    .Err(e)
+                },
+            }
+        },
+    }
+
+    let conn = match move conn_res {
+        .Ok(c) => c,
+        .Err(e) => return .Err(e),
+    }
+
+    let ep = capnp.RpcEndpoint.new(opts.limits)
+    let boot_res: Result<(u32, capnp.RpcCapHandle), str> = try {
+        .Ok(ep.bootstrap()?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let (boot_qid, boot_cap) = match boot_res {
+        .Ok(pair) => pair,
+        .Err(e) => {
+            conn.close()
+            return .Err(e)
+        },
+    }
+
+    let (auth_qid, auth_done, session_cap): (Option<u32>, bool, capnp.RpcCapHandle) = match opts.mode {
+        .Direct => (.None, true, boot_cap),
+        .Gate => {
+            let mb = capnp.MessageBuilder.new()
+            let params_res: Result<Vec<u8>, str> = try {
+                let root = mb.init_root_struct(0u16, 2u16)?
+                root.set_text(mut mb, 0u16, opts.bearer_token)?
+                capnp_write_headers(mut mb, root, 1u16, opts.metadata)?
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            let auth_params = match params_res {
+                .Ok(p) => p,
+                .Err(e) => {
+                    conn.close()
+                    return .Err(e)
+                },
+            }
+            let qid_res: Result<u32, str> = try {
+                .Ok(ep.call(boot_cap, CAPNP_IFACE_GATE, CAPNP_GATE_AUTHENTICATE, auth_params, [])?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            let qid = match qid_res {
+                .Ok(q) => q,
+                .Err(e) => {
+                    conn.close()
+                    return .Err(e)
+                },
+            }
+            (.Some(qid), false, capnp.RpcEndpoint.pipeline(qid, 0u16))
+        },
+    }
+
+    let wire = CapnpClientWire {
+        websocket: is_ws,
+        frame_codec: FrameCodec.new(framing_mode, opts.limits.max_message_bytes),
+        ws_reader: CapnpWsReader.new(initial_ws, opts.limits.max_message_bytes, false),
+        max_message_bytes: opts.limits.max_message_bytes,
+        closed: false,
+    }
+    let client = CapnpClient {
+        conn,
+        wire,
+        ep,
+        bindings: opts.bindings.clone(),
+        limits: opts.limits,
+        chunk_bytes: if opts.chunk_bytes > 0u64 { opts.chunk_bytes } else { CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT },
+        timeout_ms: if opts.timeout_ms > 0u64 { opts.timeout_ms } else { 10_000u64 },
+        boot_qid,
+        auth_qid,
+        auth_done,
+        auth_refusal: .None,
+        cancellable_invokes: [],
+        session_cap,
+        returned: Map.new(),
+        subs: [],
+        watches: [],
+    }
+    if !client.flush_outgoing() {
+        client.close()
+        return .Err("Failed to flush initial Cap'n Proto messages.")
+    }
+    .Ok(client)
+}
+
+priv fn CapnpClient.flush_outgoing(mut c: CapnpClient) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let frames = c.ep.take_outgoing()
+    for frame in frames {
+        if !c.wire.send_frame(mut c.conn, frame.view_of()) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn CapnpClient.process_events(mut c: CapnpClient) {
+    let events = c.ep.take_events()
+    for ev in events {
+        match ev {
+            .QuestionReturned { question_id, outcome } => {
+                if question_id == c.boot_qid && c.auth_qid is .None {
+                    if outcome is .Results { caps, .. } {
+                        if caps.get_view(0u64) is .Some(cap_v) {
+                            c.session_cap = cap_v.to_owned()
+                        }
+                    }
+                }
+                if c.auth_qid is .Some(aq) {
+                    if question_id == aq && !c.auth_done {
+                        c.auth_done = true
+                        if outcome is .Results { content, caps } {
+                            let parsed: Result<(bool, u16, str, Option<u32>, Vec<str>), str> = try {
+                                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                                let root = m.read_root_struct()?
+                                let refused = root.get_bool(m, 0u64)?
+                                let ref_status: u16 = 0u16
+                                let ref_msg = ""
+                                if refused {
+                                    let rs = root.get_struct(mut m, 1u16)?
+                                    ref_status = rs.get_u16(m, 0u64)?
+                                    ref_msg = rs.get_text(mut m, 0u16)?
+                                }
+                                let sess_idx = root.get_cap(mut m, 0u16)?
+                                let ci_list: Vec<str> = []
+                                let lr = root.get_list(mut m, 2u16, capnp.ELEM_POINTER)?
+                                for i in 0u32..lr.count {
+                                    ci_list.push(lr.get_text(mut m, i)?)
+                                }
+                                .Ok((refused, ref_status, ref_msg, sess_idx, ci_list))
+                            } catch {
+                                err => .Err(err.message()),
+                            }
+                            if parsed is .Ok((refused, ref_status, ref_msg, sess_idx, ci_list)) {
+                                if refused {
+                                    c.auth_refusal = .Some((ref_status, ref_msg))
+                                } else {
+                                    c.cancellable_invokes = ci_list
+                                    if sess_idx is .Some(idx) {
+                                        if caps.get_view(idx.to_u64()) is .Some(cap_v) {
+                                            c.session_cap = cap_v.to_owned()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let _ = try { c.ep.finish_question(question_id, false)?; true } catch { err => { let _ = err; false } }
+                    }
+                }
+                c.returned.insert(question_id, CapnpReturnedQuestion { outcome: outcome.clone() })
+            },
+            .IncomingCall { answer_id, export_id, method_id, params, send_results_to, .. } => {
+                let handled = false
+                for i in 0..c.subs.len() {
+                    if c.subs[i].sink_export_id != export_id { continue }
+                    handled = true
+                    if method_id == CAPNP_EVENT_SINK_OCCURRENCE {
+                        let dec_res: Result<Occurrence, str> = match c.subs[i].typed_method {
+                            .Some(tm) => match c.bindings {
+                                .Some(b) => try {
+                                    let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                    let root = m.read_root_struct()?
+                                    let occ_sr = root.get_struct(mut m, 0u16)?
+                                    match b.read_typed_occurrence(mut m, occ_sr, tm) {
+                                        .Ok(o) => .Ok(o),
+                                        .Err(e) => .Err(e),
+                                    }
+                                } catch {
+                                    err => .Err(err.message()),
+                                },
+                                .None => .Err("missing bindings"),
+                            },
+                            .None => try {
+                                let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                let root = m.read_root_struct()?
+                                let occ_sr = root.get_struct(mut m, 0u16)?
+                                .Ok(capnp_read_occurrence(mut m, occ_sr)?)
+                            } catch {
+                                err => .Err(err.message()),
+                            },
+                        }
+                        if dec_res is .Ok(occ) {
+                            c.subs[i].queue.push(occ)
+                        }
+                        let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                    } else if method_id == CAPNP_EVENT_SINK_OCCURRENCES {
+                        if c.subs[i].typed_method is .Some(tm) {
+                            if c.bindings is .Some(b) {
+                                let batch_res: Result<Vec<Occurrence>, str> = try {
+                                    let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                    let root = m.read_root_struct()?
+                                    b.read_typed_occurrence_batch(mut m, root, tm)
+                                } catch {
+                                    err => .Err(err.message()),
+                                }
+                                if batch_res is .Ok(items) {
+                                    for item in items {
+                                        c.subs[i].queue.push(item.clone())
+                                    }
+                                }
+                            }
+                        }
+                        let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                    } else if method_id == CAPNP_EVENT_SINK_END {
+                        let end_res: Result<Option<CallFailure>, str> = try {
+                            let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
+                            let root = m.read_root_struct()?
+                            let esr = root.get_struct(mut m, 0u16)?
+                            .Ok(capnp_read_subscription_end(mut m, esr)?)
+                        } catch {
+                            err => .Err(err.message()),
+                        }
+                        c.subs[i].ended = true
+                        if end_res is .Ok(fail_opt) {
+                            c.subs[i].end_failure = fail_opt
+                        }
+                        let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                    } else {
+                        let _ = try { c.ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown EventSink method."))?; true } catch { err => { let _ = err; false } }
+                    }
+                    break
+                }
+                if !handled {
+                    for i in 0..c.watches.len() {
+                        if c.watches[i].sink_export_id != export_id { continue }
+                        handled = true
+                        if method_id == CAPNP_WATCH_SINK_UPDATE {
+                            let upd_res: Result<CapnpWatchUpdate, str> = try {
+                                let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                let root = m.read_root_struct()?
+                                let usr = root.get_struct(mut m, 0u16)?
+                                .Ok(capnp_read_capability_update(mut m, usr)?)
+                            } catch {
+                                err => .Err(err.message()),
+                            }
+                            if upd_res is .Ok(u) {
+                                c.watches[i].queue.push(u)
+                            }
+                            let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                        } else if method_id == CAPNP_WATCH_SINK_END {
+                            let end_res: Result<Option<CallFailure>, str> = try {
+                                let m = capnp.Message.from_bytes(params.view_of(), c.limits)?
+                                let root = m.read_root_struct()?
+                                let esr = root.get_struct(mut m, 0u16)?
+                                .Ok(capnp_read_subscription_end(mut m, esr)?)
+                            } catch {
+                                err => .Err(err.message()),
+                            }
+                            c.watches[i].ended = true
+                            if end_res is .Ok(fail_opt) {
+                                c.watches[i].end_failure = fail_opt
+                            }
+                            let _ = try { c.ep.return_results(answer_id, encode_empty_struct(), [], send_results_to)?; true } catch { err => { let _ = err; false } }
+                        } else {
+                            let _ = try { c.ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown CapabilityWatchSink method."))?; true } catch { err => { let _ = err; false } }
+                        }
+                        break
+                    }
+                }
+                if !handled {
+                    let _ = try { c.ep.return_exception(answer_id, capnp.RpcException.unimplemented("Unknown client capability."))?; true } catch { err => { let _ = err; false } }
+                }
+            },
+            .AnswerCanceled { .. } | .ExportReleased { .. } | .StreamAck { .. } | .PromiseResolved { .. } | .DisembargoCompleted { .. } | .Aborted { .. } => {},
+        }
+    }
+}
+
+priv fn CapnpClient.pump_once(mut c: CapnpClient, wait_ns: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if !c.flush_outgoing() {
+        return false
+    }
+    match c.wire.poll_frames(mut c.conn) {
+        .Frames { frames } => {
+            for frame in frames {
+                c.ep.receive_frame(frame.view_of())
+                c.process_events()
+            }
+            let _ = c.flush_outgoing()
+            true
+        },
+        .NoneYet => {
+            if wait_ns > 0u64 {
+                c.conn.poll_wait(wait_ns)
+            }
+            true
+        },
+        .Eof | .Error { .. } => false,
+    }
+}
+
+priv fn CapnpClient.wait_question(
+    mut c: CapnpClient,
+    question_id: u32,
+    release_result_caps: bool,
+) -> Result<capnp.RpcReturnOutcome, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let deadline_ns = std.sys.Clock.now() + c.timeout_ms * 1_000_000u64
+    loop {
+        if c.returned.get_cloned(question_id) is .Some(rq) {
+            let _ = c.returned.remove(question_id)
+            let _ = try { c.ep.finish_question(question_id, release_result_caps)?; true } catch { err => { let _ = err; false } }
+            let _ = c.flush_outgoing()
+            return .Ok(rq.outcome)
+        }
+        if c.ep.is_closed() {
+            return .Err("Cap'n Proto connection closed.")
+        }
+        if std.sys.Clock.now() >= deadline_ns {
+            return .Err("Cap'n Proto RPC timed out.")
+        }
+        if !c.pump_once(CAPNP_CLIENT_POLL_SLICE_NS) {
+            if c.returned.get_cloned(question_id) is .Some(rq) {
+                let _ = c.returned.remove(question_id)
+                return .Ok(rq.outcome)
+            }
+            return .Err("Cap'n Proto connection disconnected.")
+        }
+    }
+}
+
+pub fn CapnpClient.ensure_authenticated(mut c: CapnpClient) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if c.auth_done {
+        if c.auth_refusal is .Some((status, msg)) {
+            return .Err("Authentication refused (${u64_to_str(status.to_u64())}): ${msg}")
+        }
+        return .Ok(())
+    }
+    let .Some(aq) = c.auth_qid else { return .Ok(()) }
+    match c.wait_question(aq, false) {
+        .Ok(.Results { .. }) => {
+            if c.auth_refusal is .Some((status, msg)) {
+                .Err("Authentication refused (${u64_to_str(status.to_u64())}): ${msg}")
+            } else {
+                .Ok(())
+            }
+        },
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Err("Authentication canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected authentication return."),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.auth_refusal(c: CapnpClient) -> Option<(u16, str)> {
+    c.auth_refusal.clone()
+}
+
+pub fn CapnpClient.cancellable_invokes(c: CapnpClient) -> Vec<str> {
+    c.cancellable_invokes.clone()
+}
+
+pub fn CapnpClient.list_capabilities(mut c: CapnpClient) -> Result<Vec<CapnpCapabilityInfo>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_LIST_CAPABILITIES, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, true) {
+        .Ok(.Results { content, .. }) => try {
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let root = m.read_root_struct()?
+            .Ok(capnp_read_capability_info_list(mut m, root, 0u16)?)
+        } catch {
+            err => .Err(err.message()),
+        },
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Err("listCapabilities canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected return."),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.list_events(mut c: CapnpClient) -> Result<Vec<str>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_LIST_EVENTS, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, true) {
+        .Ok(.Results { content, .. }) => try {
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let root = m.read_root_struct()?
+            .Ok(capnp_read_event_info_list(mut m, root, 0u16)?)
+        } catch {
+            err => .Err(err.message()),
+        },
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Err("listEvents canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected return."),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.start_call(
+    mut c: CapnpClient,
+    id: str,
+    input: std.json.Value,
+) -> Result<CapnpPendingCall, str> needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if c.bindings is .Some(b) {
+        if b.has_rpc {
+            if b.find_method("call", id) is .Some(tm) {
+                let mb = capnp.MessageBuilder.new()
+                let root_res: Result<capnp.StructBuilder, str> = try {
+                    .Ok(mb.init_root_struct(0u16, tm.input_ptr_count())?)
+                } catch {
+                    err => .Err(err.message()),
+                }
+                let root = match root_res { .Ok(r) => r, .Err(e) => return .Err(e) }
+                if tm.input.len() > 0u64 {
+                    if b.write_field(mut mb, root, tm.input, 0u32, input) is .Err(e) {
+                        return .Err(e)
+                    }
+                }
+                let qid_res: Result<u32, str> = try {
+                    .Ok(c.ep.call(c.session_cap, b.service_id, tm.ordinal, mb.to_bytes(), [])?)
+                } catch {
+                    err => .Err(err.message()),
+                }
+                let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+                let _ = c.flush_outgoing()
+                return .Ok(CapnpPendingCall {
+                    cap: capnp.RpcEndpoint.pipeline(qid, 0u16),
+                    call_iface: if tm.iface_id != 0u64 { tm.iface_id } else { CAPNP_IFACE_ACTIVE_CALL },
+                    typed_result: .Some(tm.result.clone()),
+                })
+            }
+        }
+    }
+
+    let mb = capnp.MessageBuilder.new()
+    let params_res: Result<Vec<u8>, str> = try {
+        let root = mb.init_root_struct(0u16, 2u16)?
+        root.set_text(mut mb, 0u16, id)?
+        let raw = capnp_encode_json_bytes(input)
+        root.set_data(mut mb, 1u16, raw.view_of())?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+    let params = match params_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_START_CALL, params, [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    let _ = c.flush_outgoing()
+    .Ok(CapnpPendingCall {
+        cap: capnp.RpcEndpoint.pipeline(qid, 0u16),
+        call_iface: CAPNP_IFACE_ACTIVE_CALL,
+        typed_result: .None,
+    })
+}
+
+priv fn CapnpClient.decode_wait_outcome(
+    c: CapnpClient,
+    typed_result: Option<str>,
+    content: [u8],
+) -> Result<Outcome, str> {
+    let parsed_res: Result<(capnp.Message, capnp.StructReader, bool), str> = try {
+        let m = capnp.Message.from_bytes(content, c.limits)?
+        let root = m.read_root_struct()?
+        let neg = root.get_bool(m, 0u64)?
+        let out_sr = root.get_struct(mut m, 0u16)?
+        .Ok((m, out_sr, neg))
+    } catch {
+        err => .Err(err.message()),
+    }
+    let (m, out_sr, neg) = match parsed_res { .Ok(t) => t, .Err(e) => return .Err(e) }
+    match typed_result {
+        .Some(res_type) => match c.bindings {
+            .Some(b) => .Ok(b.read_outcome_struct(mut m, out_sr, res_type, neg)),
+            .None => .Err("Missing bindings for typed outcome."),
+        },
+        .None => try {
+            .Ok(capnp_read_outcome(mut m, out_sr, neg)?)
+        } catch {
+            err => .Err(err.message()),
+        },
+    }
+}
+
+priv fn CapnpClient.resolve_cap(c: CapnpClient, cap: capnp.RpcCapHandle) -> capnp.RpcCapHandle {
+    let .Promised { question_id, transform } = cap else {
+        return cap.clone()
+    }
+    let .Some(rq) = c.returned.get_cloned(question_id) else {
+        return cap.clone()
+    }
+    match rq.outcome {
+        .Results { content, caps } => {
+            if transform.len() == 0u64 {
+                if caps.get_view(0u64) is .Some(v) {
+                    return v.to_owned()
+                }
+                return capnp.RpcCapHandle.None
+            }
+            let res: Option<capnp.RpcCapHandle> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let loc = capnp.PointerLoc { segment_id: 0u32, byte_offset: 0u64 }
+                let depth = c.limits.nesting_limit
+                for i in 0u64..transform.len() {
+                    let field_idx = transform.get(i)?
+                    let resolved = m.follow_pointer(loc, depth)?
+                    let .Struct { reader } = resolved else { return .None }
+                    let .Some(next_loc) = reader.ptr_loc(field_idx) else { return .None }
+                    loc = next_loc
+                    depth = reader.depth
+                }
+                let leaf = m.follow_pointer(loc, depth)?
+                let .Capability { index } = leaf else { return .None }
+                let .Some(found) = caps.get_view(index.to_u64()) else { return .None }
+                .Some(found.to_owned())
+            } catch {
+                std.NotFound { .. }
+                | capnp.CapnpError.MessageTooBig { .. }
+                | capnp.CapnpError.MalformedFrame { .. }
+                | capnp.CapnpError.OutOfBounds { .. }
+                | capnp.CapnpError.TraversalLimitExceeded
+                | capnp.CapnpError.NestingLimitExceeded
+                | capnp.CapnpError.InvalidPointer { .. }
+                | capnp.CapnpError.InvalidUtf8 { .. }
+                | capnp.CapnpError.InvalidArgument { .. }
+                | capnp.CapnpError.IoError { .. }
+                | capnp.CapnpError.RpcError { .. } => .None,
+            }
+            res ?? capnp.RpcCapHandle.None
+        },
+        .Exception { exception } => capnp.RpcCapHandle.Broken { exception },
+        .Canceled => capnp.RpcCapHandle.Broken { exception: capnp.RpcException.failed("call canceled") },
+        .ResultsSentElsewhere | .TakeFromOtherQuestion { .. } => cap.clone(),
+    }
+}
+
+pub fn CapnpClient.wait_call(
+    mut c: CapnpClient,
+    call: CapnpPendingCall,
+) -> Result<Outcome, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let target_cap = c.resolve_cap(call.cap)
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(target_cap, call.call_iface, CAPNP_ACTIVE_CALL_WAIT, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, true) {
+        .Ok(.Results { content, .. }) => c.decode_wait_outcome(call.typed_result, content.view_of()),
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Ok(Outcome.CallFailure { failure: CallFailure.cancelled() }),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected wait return."),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.cancel_call(
+    mut c: CapnpClient,
+    call: CapnpPendingCall,
+) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let target_cap = c.resolve_cap(call.cap)
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(target_cap, call.call_iface, CAPNP_ACTIVE_CALL_CANCEL, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, true) {
+        .Ok(.Results { .. }) | .Ok(.Canceled) => .Ok(()),
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Ok(()),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.invoke(
+    mut c: CapnpClient,
+    id: str,
+    input: std.json.Value,
+) -> Result<Outcome, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if c.bindings is .Some(b) {
+        if b.has_rpc {
+            if b.find_method("invoke", id) is .Some(tm) {
+                let mb = capnp.MessageBuilder.new()
+                let root_res: Result<capnp.StructBuilder, str> = try {
+                    .Ok(mb.init_root_struct(0u16, tm.input_ptr_count())?)
+                } catch {
+                    err => .Err(err.message()),
+                }
+                let root = match root_res { .Ok(r) => r, .Err(e) => return .Err(e) }
+                if tm.input.len() > 0u64 {
+                    if b.write_field(mut mb, root, tm.input, 0u32, input) is .Err(e) {
+                        return .Err(e)
+                    }
+                }
+                let qid_res: Result<u32, str> = try {
+                    .Ok(c.ep.call(c.session_cap, b.service_id, tm.ordinal, mb.to_bytes(), [])?)
+                } catch {
+                    err => .Err(err.message()),
+                }
+                let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+                return match c.wait_question(qid, true) {
+                    .Ok(.Results { content, .. }) => c.decode_wait_outcome(.Some(tm.result.clone()), content.view_of()),
+                    .Ok(.Exception { exception }) => .Err(exception.reason),
+                    .Ok(.Canceled) => .Ok(Outcome.CallFailure { failure: CallFailure.cancelled() }),
+                    .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected invoke return."),
+                    .Err(e) => .Err(e),
+                }
+            }
+        }
+    }
+    let call = match c.start_call(id, input) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    c.wait_call(call)
+}
+
+pub fn CapnpClient.get_state(
+    mut c: CapnpClient,
+    id: str,
+) -> Result<Result<std.json.Value, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if c.bindings is .Some(b) {
+        if b.has_rpc {
+            if b.find_method("state", id) is .Some(tm) {
+                let qid_res: Result<u32, str> = try {
+                    .Ok(c.ep.call(c.session_cap, b.service_id, tm.ordinal, encode_empty_struct(), [])?)
+                } catch {
+                    err => .Err(err.message()),
+                }
+                let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+                return match c.wait_question(qid, true) {
+                    .Ok(.Results { content, .. }) => {
+                        let parsed: Result<(capnp.Message, capnp.StructReader), str> = try {
+                            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                            let root = m.read_root_struct()?
+                            let sr = root.get_struct(mut m, 0u16)?
+                            .Ok((m, sr))
+                        } catch {
+                            err => .Err(err.message()),
+                        }
+                        match parsed {
+                            .Ok((m, sr)) => match b.read_outcome_struct(mut m, sr, tm.result, false) {
+                                .Value { value, .. } => .Ok(.Ok(value)),
+                                .CallFailure { failure } => .Ok(.Err(failure)),
+                                .Failure { .. } => .Err("Unexpected failure in state result."),
+                            },
+                            .Err(e) => .Err(e),
+                        }
+                    },
+                    .Ok(.Exception { exception }) => .Err(exception.reason),
+                    .Ok(.Canceled) => .Err("getState canceled."),
+                    .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected return."),
+                    .Err(e) => .Err(e),
+                }
+            }
+        }
+    }
+
+    let mb = capnp.MessageBuilder.new()
+    let params_res: Result<Vec<u8>, str> = try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        root.set_text(mut mb, 0u16, id)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+    let params = match params_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_GET_STATE, params, [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, true) {
+        .Ok(.Results { content, .. }) => try {
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let root = m.read_root_struct()?
+            let res_sr = root.get_struct(mut m, 0u16)?
+            let tag = res_sr.get_u16(m, 0u64)?
+            if tag == 0u16 {
+                let raw = res_sr.get_data(mut m, 0u16)?
+                match capnp_decode_json_value_bytes(raw.view_of()) {
+                    .Ok(v) => .Ok(.Ok(v)),
+                    .Err(e) => .Err(e),
+                }
+            } else {
+                let cf_sr = res_sr.get_struct(mut m, 0u16)?
+                .Ok(.Err(capnp_read_call_failure(mut m, cf_sr)?))
+            }
+        } catch {
+            err => .Err(err.message()),
+        },
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Err("getState canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected return."),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.subscribe(
+    mut c: CapnpClient,
+    id: str,
+    input: std.json.Value,
+    opts: SubscribeOptions,
+) -> Result<Result<u32, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let sink_export_id = c.ep.export_cap()
+    let sink_cap = capnp.RpcCapHandle.Exported { export_id: sink_export_id }
+
+    let typed_opt: Option<CapnpBoundMethod> = match c.bindings {
+        .Some(b) => if b.has_rpc {
+            match b.find_method("batch", id) {
+                .Some(bm) => .Some(bm),
+                .None => b.find_method("event", id),
+            }
+        } else {
+            .None
+        },
+        .None => .None,
+    }
+
+    let (target_iface, target_ordinal, params, handle_iface, sink_iface): (u64, u16, Vec<u8>, u64, u64) = match typed_opt {
+        .Some(tm) => {
+            let .Some(b) = c.bindings else { return .Err("Missing bindings.") }
+            let inputs_ptr = tm.input_ptr_count()
+            let mb = capnp.MessageBuilder.new()
+            let root_res: Result<capnp.StructBuilder, str> = try {
+                .Ok(mb.init_root_struct(2u16, inputs_ptr + 2u16)?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            let root = match root_res { .Ok(r) => r, .Err(e) => return .Err(e) }
+            if tm.input.len() > 0u64 {
+                if b.write_field(mut mb, root, tm.input, 0u32, input) is .Err(e) {
+                    return .Err(e)
+                }
+            }
+            let enc: Result<Vec<u8>, str> = try {
+                if opts.cursor is .Some(cur) { root.set_text(mut mb, inputs_ptr, cur)? }
+                if opts.max_age_ms is .Some(ma) {
+                    root.set_bool(mut mb, 0u64, true)?
+                    root.set_i64(mut mb, 8u64, ma.to_i64())?
+                }
+                root.set_cap(mut mb, inputs_ptr + 1u16, 0u32)?
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            let p = match enc { .Ok(bytes) => bytes, .Err(e) => return .Err(e) }
+            let h_if = if b.handle_id != 0u64 { b.handle_id } else { CAPNP_IFACE_SUBSCRIPTION_HANDLE }
+            let s_if = if tm.iface_id != 0u64 { tm.iface_id } else { CAPNP_IFACE_EVENT_SINK }
+            (b.service_id, tm.ordinal, p, h_if, s_if)
+        },
+        .None => {
+            let mb = capnp.MessageBuilder.new()
+            let enc: Result<Vec<u8>, str> = try {
+                let root = mb.init_root_struct(2u16, 4u16)?
+                root.set_text(mut mb, 0u16, id)?
+                let raw = capnp_encode_json_bytes(input)
+                root.set_data(mut mb, 1u16, raw.view_of())?
+                if opts.cursor is .Some(cur) { root.set_text(mut mb, 2u16, cur)? }
+                if opts.max_age_ms is .Some(ma) {
+                    root.set_bool(mut mb, 0u64, true)?
+                    root.set_i64(mut mb, 8u64, ma.to_i64())?
+                }
+                root.set_cap(mut mb, 3u16, 0u32)?
+                .Ok(mb.to_bytes())
+            } catch {
+                err => .Err(err.message()),
+            }
+            let p = match enc { .Ok(bytes) => bytes, .Err(e) => return .Err(e) }
+            (CAPNP_IFACE_SESSION, CAPNP_SESSION_SUBSCRIBE, p, CAPNP_IFACE_SUBSCRIPTION_HANDLE, CAPNP_IFACE_EVENT_SINK)
+        },
+    }
+
+    c.subs.push(CapnpClientSubState {
+        sink_export_id,
+        handle_cap: capnp.RpcCapHandle.None,
+        handle_iface,
+        sink_iface,
+        typed_method: typed_opt,
+        queue: [],
+        ended: false,
+        end_failure: .None,
+    })
+
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, target_iface, target_ordinal, params, [sink_cap])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, false) {
+        .Ok(.Results { content, caps }) => {
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let root = m.read_root_struct()?
+                let sr = root.get_struct(mut m, 0u16)?
+                let tag = sr.get_u16(m, 0u64)?
+                if tag == 0u16 {
+                    let hcap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                        .Some(idx) => match caps.get_view(idx.to_u64()) {
+                            .Some(v) => v.to_owned(),
+                            .None => capnp.RpcCapHandle.None,
+                        },
+                        .None => capnp.RpcCapHandle.None,
+                    }
+                    .Ok(.Ok(hcap))
+                } else {
+                    let cf_sr = sr.get_struct(mut m, 0u16)?
+                    .Ok(.Err(capnp_read_call_failure(mut m, cf_sr)?))
+                }
+            } catch {
+                err => .Err(err.message()),
+            }
+            match parsed {
+                .Ok(.Ok(hcap)) => {
+                    for i in 0..c.subs.len() {
+                        if c.subs[i].sink_export_id == sink_export_id {
+                            c.subs[i].handle_cap = hcap.clone()
+                        }
+                    }
+                    .Ok(.Ok(sink_export_id))
+                },
+                .Ok(.Err(cf)) => .Ok(.Err(cf)),
+                .Err(e) => .Err(e),
+            }
+        },
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Err("subscribe canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected return."),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.subscribe_next(
+    mut c: CapnpClient,
+    sub_id: u32,
+    timeout_ms: u64,
+) -> CapnpSubNext needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let deadline_ns = std.sys.Clock.now() + timeout_ms * 1_000_000u64
+    loop {
+        for i in 0..c.subs.len() {
+            if c.subs[i].sink_export_id != sub_id { continue }
+            if c.subs[i].queue.len() > 0u64 {
+                let first = match c.subs[i].queue.get_view(0u64) {
+                    .Some(v) => v.to_owned(),
+                    .None => continue,
+                }
+                let rest: Vec<Occurrence> = Vec.with_capacity(c.subs[i].queue.len() - 1u64)
+                for j in 1..c.subs[i].queue.len() {
+                    if c.subs[i].queue.get_view(j) is .Some(v) { rest.push(v.to_owned()) }
+                }
+                c.subs[i].queue = rest
+                return CapnpSubNext.Occurrence { occurrence: first }
+            }
+            if c.subs[i].ended {
+                return match c.subs[i].end_failure.clone() {
+                    .Some(f) => CapnpSubNext.Error { failure: f },
+                    .None => CapnpSubNext.Done,
+                }
+            }
+        }
+        if std.sys.Clock.now() >= deadline_ns {
+            return CapnpSubNext.TimedOut
+        }
+        if !c.pump_once(CAPNP_CLIENT_POLL_SLICE_NS) {
+            return CapnpSubNext.Done
+        }
+    }
+}
+
+pub fn CapnpClient.cancel_subscription(
+    mut c: CapnpClient,
+    sub_id: u32,
+) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let target: Option<(capnp.RpcCapHandle, u64)> = .None
+    for s in c.subs {
+        if s.sink_export_id == sub_id {
+            target = .Some((s.handle_cap.clone(), s.handle_iface))
+            break
+        }
+    }
+    let .Some((hcap, h_if)) = target else { return .Ok(()) }
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(hcap, h_if, CAPNP_SUBSCRIPTION_HANDLE_CANCEL, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, true) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.watch_capabilities(
+    mut c: CapnpClient,
+) -> Result<Result<u32, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let sink_export_id = c.ep.export_cap()
+    let sink_cap = capnp.RpcCapHandle.Exported { export_id: sink_export_id }
+    let mb = capnp.MessageBuilder.new()
+    let params_res: Result<Vec<u8>, str> = try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        root.set_cap(mut mb, 0u16, 0u32)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+    let params = match params_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+
+    c.watches.push(CapnpClientWatchState {
+        sink_export_id,
+        handle_cap: capnp.RpcCapHandle.None,
+        queue: [],
+        ended: false,
+        end_failure: .None,
+    })
+
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_WATCH_CAPABILITIES, params, [sink_cap])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, false) {
+        .Ok(.Results { content, caps }) => {
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let root = m.read_root_struct()?
+                let sr = root.get_struct(mut m, 0u16)?
+                let tag = sr.get_u16(m, 0u64)?
+                if tag == 0u16 {
+                    let hcap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                        .Some(idx) => match caps.get_view(idx.to_u64()) {
+                            .Some(v) => v.to_owned(),
+                            .None => capnp.RpcCapHandle.None,
+                        },
+                        .None => capnp.RpcCapHandle.None,
+                    }
+                    .Ok(.Ok(hcap))
+                } else {
+                    let cf_sr = sr.get_struct(mut m, 0u16)?
+                    .Ok(.Err(capnp_read_call_failure(mut m, cf_sr)?))
+                }
+            } catch {
+                err => .Err(err.message()),
+            }
+            match parsed {
+                .Ok(.Ok(hcap)) => {
+                    for i in 0..c.watches.len() {
+                        if c.watches[i].sink_export_id == sink_export_id {
+                            c.watches[i].handle_cap = hcap.clone()
+                        }
+                    }
+                    .Ok(.Ok(sink_export_id))
+                },
+                .Ok(.Err(cf)) => .Ok(.Err(cf)),
+                .Err(e) => .Err(e),
+            }
+        },
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Err("watchCapabilities canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected return."),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.watch_next(
+    mut c: CapnpClient,
+    watch_id: u32,
+    timeout_ms: u64,
+) -> CapnpWatchNext needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let deadline_ns = std.sys.Clock.now() + timeout_ms * 1_000_000u64
+    loop {
+        for i in 0..c.watches.len() {
+            if c.watches[i].sink_export_id != watch_id { continue }
+            if c.watches[i].queue.len() > 0u64 {
+                let first = match c.watches[i].queue.get_view(0u64) {
+                    .Some(v) => v.to_owned(),
+                    .None => continue,
+                }
+                let rest: Vec<CapnpWatchUpdate> = Vec.with_capacity(c.watches[i].queue.len() - 1u64)
+                for j in 1..c.watches[i].queue.len() {
+                    if c.watches[i].queue.get_view(j) is .Some(v) { rest.push(v.to_owned()) }
+                }
+                c.watches[i].queue = rest
+                return CapnpWatchNext.Update { update: first }
+            }
+            if c.watches[i].ended {
+                return match c.watches[i].end_failure.clone() {
+                    .Some(f) => CapnpWatchNext.Error { failure: f },
+                    .None => CapnpWatchNext.Done,
+                }
+            }
+        }
+        if std.sys.Clock.now() >= deadline_ns {
+            return CapnpWatchNext.TimedOut
+        }
+        if !c.pump_once(CAPNP_CLIENT_POLL_SLICE_NS) {
+            return CapnpWatchNext.Done
+        }
+    }
+}
+
+pub fn CapnpClient.register_attachment(
+    mut c: CapnpClient,
+    name: str,
+    media_type: str,
+    data: [u8],
+    expected_sha256: Option<str>,
+) -> Result<Result<AttachmentMeta, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let mb = capnp.MessageBuilder.new()
+    let params_res: Result<Vec<u8>, str> = try {
+        let root = mb.init_root_struct(0u16, 3u16)?
+        root.set_text(mut mb, 0u16, name)?
+        root.set_text(mut mb, 1u16, media_type)?
+        if expected_sha256 is .Some(sha) {
+            root.set_text(mut mb, 2u16, sha)?
+        }
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+    let params = match params_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_REGISTER_ATTACHMENT, params, [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    let writer_cap = match c.wait_question(qid, false) {
+        .Ok(.Results { content, caps }) => {
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let root = m.read_root_struct()?
+                let sr = root.get_struct(mut m, 0u16)?
+                let tag = sr.get_u16(m, 0u64)?
+                if tag == 0u16 {
+                    let wcap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                        .Some(idx) => match caps.get_view(idx.to_u64()) {
+                            .Some(v) => v.to_owned(),
+                            .None => capnp.RpcCapHandle.None,
+                        },
+                        .None => capnp.RpcCapHandle.None,
+                    }
+                    .Ok(.Ok(wcap))
+                } else {
+                    let cf_sr = sr.get_struct(mut m, 0u16)?
+                    .Ok(.Err(capnp_read_call_failure(mut m, cf_sr)?))
+                }
+            } catch {
+                err => .Err(err.message()),
+            }
+            match parsed {
+                .Ok(.Ok(w)) => w,
+                .Ok(.Err(cf)) => return .Ok(.Err(cf)),
+                .Err(e) => return .Err(e),
+            }
+        },
+        .Ok(.Exception { exception }) => return .Err(exception.reason),
+        .Ok(.Canceled) => return .Err("registerAttachment canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => return .Err("Unexpected return."),
+        .Err(e) => return .Err(e),
+    }
+
+    let offset: u64 = 0u64
+    let stream_id = c.ep.new_stream()
+    let write_qids: Vec<u32> = []
+    while offset < data.len {
+        let end = if c.chunk_bytes > data.len - offset { data.len } else { offset + c.chunk_bytes }
+        let wmb = capnp.MessageBuilder.new()
+        let wparams_res: Result<Vec<u8>, str> = try {
+            let root = wmb.init_root_struct(0u16, 1u16)?
+            root.set_data(mut wmb, 0u16, data[offset..end])?
+            .Ok(wmb.to_bytes())
+        } catch {
+            err => .Err(err.message()),
+        }
+        let wparams = match wparams_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+        let wqid_res: Result<u32, str> = try {
+            .Ok(c.ep.call_stream(stream_id, writer_cap, CAPNP_IFACE_ATTACHMENT_WRITER, CAPNP_ATTACHMENT_WRITER_WRITE, wparams, [])?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let wqid = match wqid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+        write_qids.push(wqid)
+        offset = end
+    }
+    let _ = c.flush_outgoing()
+    for wqid in write_qids {
+        let _ = c.wait_question(wqid, true)
+    }
+
+    let fqid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(writer_cap, CAPNP_IFACE_ATTACHMENT_WRITER, CAPNP_ATTACHMENT_WRITER_FINISH, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let fqid = match fqid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    let res = match c.wait_question(fqid, true) {
+        .Ok(.Results { content, .. }) => try {
+            let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+            let root = m.read_root_struct()?
+            let mr = root.get_struct(mut m, 0u16)?
+            let tag = mr.get_u16(m, 0u64)?
+            if tag == 0u16 {
+                let msb = mr.get_struct(mut m, 0u16)?
+                .Ok(.Ok(capnp_read_attachment_meta(mut m, msb)?))
+            } else {
+                let cf_sr = mr.get_struct(mut m, 0u16)?
+                .Ok(.Err(capnp_read_call_failure(mut m, cf_sr)?))
+            }
+        } catch {
+            err => .Err(err.message()),
+        },
+        .Ok(.Exception { exception }) => .Err(exception.reason),
+        .Ok(.Canceled) => .Err("finish canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => .Err("Unexpected return."),
+        .Err(e) => .Err(e),
+    }
+    if writer_cap is .Imported { import_id } {
+        let _ = try { c.ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+        let _ = c.flush_outgoing()
+    }
+    res
+}
+
+pub fn CapnpClient.open_attachment(
+    mut c: CapnpClient,
+    handle: str,
+) -> Result<Result<Attachment, CallFailure>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let mb = capnp.MessageBuilder.new()
+    let params_res: Result<Vec<u8>, str> = try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        root.set_text(mut mb, 0u16, handle)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+    let params = match params_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_OPEN_ATTACHMENT, params, [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    let att_cap = match c.wait_question(qid, false) {
+        .Ok(.Results { content, caps }) => {
+            let parsed: Result<Result<capnp.RpcCapHandle, CallFailure>, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let root = m.read_root_struct()?
+                let sr = root.get_struct(mut m, 0u16)?
+                let tag = sr.get_u16(m, 0u64)?
+                if tag == 0u16 {
+                    let acap: capnp.RpcCapHandle = match sr.get_cap(mut m, 0u16)? {
+                        .Some(idx) => match caps.get_view(idx.to_u64()) {
+                            .Some(v) => v.to_owned(),
+                            .None => capnp.RpcCapHandle.None,
+                        },
+                        .None => capnp.RpcCapHandle.None,
+                    }
+                    .Ok(.Ok(acap))
+                } else {
+                    let cf_sr = sr.get_struct(mut m, 0u16)?
+                    .Ok(.Err(capnp_read_call_failure(mut m, cf_sr)?))
+                }
+            } catch {
+                err => .Err(err.message()),
+            }
+            match parsed {
+                .Ok(.Ok(a)) => a,
+                .Ok(.Err(cf)) => return .Ok(.Err(cf)),
+                .Err(e) => return .Err(e),
+            }
+        },
+        .Ok(.Exception { exception }) => return .Err(exception.reason),
+        .Ok(.Canceled) => return .Err("openAttachment canceled."),
+        .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => return .Err("Unexpected return."),
+        .Err(e) => return .Err(e),
+    }
+
+    let mqid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(att_cap, CAPNP_IFACE_ATTACHMENT, CAPNP_ATTACHMENT_META, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let mqid = match mqid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    let meta = match c.wait_question(mqid, true) {
+        .Ok(.Results { content, .. }) => {
+            let m_res: Result<AttachmentMeta, str> = try {
+                let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                let root = m.read_root_struct()?
+                let msb = root.get_struct(mut m, 0u16)?
+                .Ok(capnp_read_attachment_meta(mut m, msb)?)
+            } catch {
+                err => .Err(err.message()),
+            }
+            match m_res { .Ok(mt) => mt, .Err(e) => return .Err(e) }
+        },
+        .Ok(.Exception { exception }) => return .Err(exception.reason),
+        .Ok(.Canceled) | .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => return .Err("meta failed."),
+        .Err(e) => return .Err(e),
+    }
+
+    let full_data: Vec<u8> = []
+    loop {
+        let rmb = capnp.MessageBuilder.new()
+        let rparams_res: Result<Vec<u8>, str> = try {
+            let root = rmb.init_root_struct(1u16, 0u16)?
+            root.set_u32(mut rmb, 0u64, c.chunk_bytes.to_u32())?
+            .Ok(rmb.to_bytes())
+        } catch {
+            err => .Err(err.message()),
+        }
+        let rparams = match rparams_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+        let rqid_res: Result<u32, str> = try {
+            .Ok(c.ep.call(att_cap, CAPNP_IFACE_ATTACHMENT, CAPNP_ATTACHMENT_READ, rparams, [])?)
+        } catch {
+            err => .Err(err.message()),
+        }
+        let rqid = match rqid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+        let (chunk, done) = match c.wait_question(rqid, true) {
+            .Ok(.Results { content, .. }) => {
+                let d_res: Result<(Vec<u8>, bool), str> = try {
+                    let m = capnp.Message.from_bytes(content.view_of(), c.limits)?
+                    let root = m.read_root_struct()?
+                    let ch = root.get_data(mut m, 0u16)?
+                    let dn = root.get_bool(m, 0u64)?
+                    .Ok((ch, dn))
+                } catch {
+                    err => .Err(err.message()),
+                }
+                match d_res { .Ok(pair) => pair, .Err(e) => return .Err(e) }
+            },
+            .Ok(.Exception { exception }) => return .Err(exception.reason),
+            .Ok(.Canceled) | .Ok(.ResultsSentElsewhere) | .Ok(.TakeFromOtherQuestion { .. }) => return .Err("read failed."),
+            .Err(e) => return .Err(e),
+        }
+        if chunk.len() > 0u64 {
+            full_data.push_bytes(chunk.view_of())
+        }
+        if done { break }
+    }
+    if att_cap is .Imported { import_id } {
+        let _ = try { c.ep.release_import(import_id)?; true } catch { err => { let _ = err; false } }
+        let _ = c.flush_outgoing()
+    }
+    .Ok(.Ok(Attachment { meta, data: full_data }))
+}
+
+pub fn CapnpClient.release_attachment(
+    mut c: CapnpClient,
+    handle: str,
+) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let mb = capnp.MessageBuilder.new()
+    let params_res: Result<Vec<u8>, str> = try {
+        let root = mb.init_root_struct(0u16, 1u16)?
+        root.set_text(mut mb, 0u16, handle)?
+        .Ok(mb.to_bytes())
+    } catch {
+        err => .Err(err.message()),
+    }
+    let params = match params_res { .Ok(p) => p, .Err(e) => return .Err(e) }
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_RELEASE_ATTACHMENT, params, [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    let qid = match qid_res { .Ok(q) => q, .Err(e) => return .Err(e) }
+    match c.wait_question(qid, true) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn CapnpClient.close_graceful(mut c: CapnpClient) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let qid_res: Result<u32, str> = try {
+        .Ok(c.ep.call(c.session_cap, CAPNP_IFACE_SESSION, CAPNP_SESSION_CLOSE, encode_empty_struct(), [])?)
+    } catch {
+        err => .Err(err.message()),
+    }
+    if qid_res is .Ok(qid) {
+        let _ = c.wait_question(qid, true)
+    }
+    c.wire.finish_write(mut c.conn)
+    .Ok(())
+}
+
+pub fn CapnpClient.close(move c: CapnpClient) needs { std.sys.Net, std.sys.Poll } {
+    let CapnpClient {
+        conn, wire, ep, bindings, limits, chunk_bytes, timeout_ms, boot_qid,
+        auth_qid, auth_done, auth_refusal, cancellable_invokes, session_cap,
+        returned, subs, watches,
+    } = move c
+    let _ = wire
+    let _ = ep
+    let _ = bindings
+    let _ = limits
+    let _ = chunk_bytes
+    let _ = timeout_ms
+    let _ = boot_qid
+    let _ = auth_qid
+    let _ = auth_done
+    let _ = auth_refusal
+    let _ = cancellable_invokes
+    let _ = session_cap
+    let _ = returned
+    let _ = subs
+    let _ = watches
+    conn.shutdown_and_close()
+}

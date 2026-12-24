@@ -1,0 +1,373 @@
+namespace acidcat.core
+
+pub const WHERE_FLAG: str = "where"
+
+pub struct UsageError {
+    pub message: str,
+    pub code: i32,
+}
+
+pub fn UsageError.new(message: str, code: i32) -> UsageError {
+    UsageError { message: message.clone(), code }
+}
+
+pub struct FilterScalar {
+    pub kind: str,
+    pub enum_values: Vec<str>,
+}
+
+pub struct FilterField {
+    pub field: str,
+    pub schema: std.json.Value,
+    pub scalar: FilterScalar,
+    pub validator: Option<jsonschema.Schema>,
+}
+
+pub fn FilterField.new(
+    name: str,
+    schema: std.json.Value,
+    defs: Map<str, std.json.Value>,
+) -> FilterField {
+    let validator: Option<jsonschema.Schema> = match compile_schema(schema, defs) {
+        .Ok(s) => .Some(s),
+        .Err(_) => .None,
+    }
+    let scalar = match filterable_scalar_kind(schema, defs) {
+        .Some(sc) => sc,
+        .None => FilterScalar { kind: "string", enum_values: [] },
+    }
+    FilterField {
+        field: name.clone(),
+        schema: schema.clone(),
+        scalar,
+        validator,
+    }
+}
+
+priv fn FilterField.accepts(f: FilterField, value: std.json.Value) -> bool {
+    match f.validator {
+        .Some(v) => v.is_valid(value),
+        .None => true,
+    }
+}
+
+priv fn filter_field_name(field: std.json.Value) -> Option<str> {
+    if field.get_view("const") is .Some(cv) {
+        return match cv.as_str_view() {
+            .Some(s) => .Some(s.to_owned()),
+            .None => .None,
+        }
+    }
+    if json_get(field, "enum") is .Some(ev) {
+        if json_as_string_vec(ev) is .Some(list) {
+            if list.len() == 1u64 {
+                return match list.get_view(0u64) {
+                    .Some(s) => .Some(s.to_owned()),
+                    .None => .None,
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn is_scalar_type_name(kind: str) -> bool {
+    kind == "string" || kind == "integer" || kind == "number" || kind == "boolean"
+}
+
+priv fn scalar_filter_kind(schema: std.json.Value, defs: Map<str, std.json.Value>) -> Option<FilterScalar> {
+    let resolved = resolve_schema(schema, defs)
+    if string_enum_of(resolved) is .Some(vals) {
+        return .Some(FilterScalar { kind: "enum", enum_values: vals })
+    }
+    if json_get_str(resolved, "type") is .Some(kind) {
+        if is_scalar_type_name(kind) {
+            return .Some(FilterScalar { kind, enum_values: [] })
+        }
+    }
+    .None
+}
+
+priv fn is_null_schema(schema: std.json.Value, defs: Map<str, std.json.Value>) -> bool {
+    match json_get_str(resolve_schema(schema, defs), "type") {
+        .Some(t) => t == "null",
+        .None => false,
+    }
+}
+
+priv fn filterable_scalar_kind(schema: std.json.Value, defs: Map<str, std.json.Value>) -> Option<FilterScalar> {
+    if scalar_filter_kind(schema, defs) is .Some(sc) {
+        return .Some(sc)
+    }
+    let resolved = resolve_schema(schema, defs)
+    if json_get(resolved, "enum") is .Some(ev) {
+        if ev is .List { items } {
+            if items.len() > 0u64 {
+                let strings_out: Vec<str> = []
+                let valid = for i in 0..items.len() {
+                    match items.get(i) {
+                        .Null => {},
+                        .Str { value } => strings_out.push(value.clone()),
+                        .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => {
+                            break false
+                        },
+                    }
+                } else {
+                    true
+                }
+                if valid && strings_out.len() > 0u64 {
+                    return .Some(FilterScalar { kind: "enum", enum_values: strings_out })
+                }
+            }
+        }
+    }
+    if json_get(resolved, "type") is .Some(tv) {
+        if json_as_string_vec(tv) is .Some(types) {
+            if types.len() == 2u64 {
+                let has_null = false
+                let scalar_kind = ""
+                for text in types {
+                    if text == "null" {
+                        has_null = true
+                    } else if is_scalar_type_name(text) {
+                        scalar_kind = text.clone()
+                    }
+                }
+                if has_null && scalar_kind.len() > 0u64 {
+                    return .Some(FilterScalar { kind: scalar_kind, enum_values: [] })
+                }
+            }
+        }
+    }
+    let has_any = resolved.get_view("anyOf") is .Some(_)
+    let has_one = resolved.get_view("oneOf") is .Some(_)
+    if has_any != has_one {
+        let union_opt = if has_any { json_get(resolved, "anyOf") } else { json_get(resolved, "oneOf") }
+        if union_opt is .Some(uv) {
+            if uv is .List { items } {
+                if items.len() == 2u64 {
+                    let first = items.get(0u64).clone()
+                    let second = items.get(1u64).clone()
+                    if first.is_object() && second.is_object() {
+                        if is_null_schema(first, defs) {
+                            return scalar_filter_kind(second, defs)
+                        }
+                        if is_null_schema(second, defs) {
+                            return scalar_filter_kind(first, defs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn filter_fields_of(property: std.json.Value, defs: Map<str, std.json.Value>) -> Option<Vec<FilterField>> {
+    let resolved = resolve_schema(property, defs)
+    if !(json_get_str(resolved, "type") is .Some("array")) {
+        return .None
+    }
+    let .Some(raw_items) = json_get(resolved, "items") else { return .None }
+    if !raw_items.is_object() { return .None }
+    let items = resolve_schema(raw_items, defs)
+    let branches_val: std.json.Value = match json_get(items, "anyOf") {
+        .Some(a) => a,
+        .None => match json_get(items, "oneOf") {
+            .Some(o) => o,
+            .None => return .None,
+        },
+    }
+    let .List { items: branches } = branches_val else { return .None }
+    let fields: Vec<FilterField> = Vec.with_capacity(branches.len())
+    for i in 0..branches.len() {
+        let branch = branches.get(i).clone()
+        if !branch.is_object() { return .None }
+        let .Some(props) = json_get(resolve_schema(branch, defs), "properties") else { return .None }
+        if !props.is_object() { return .None }
+        let .Some(field_prop) = json_get(props, "field") else { return .None }
+        if !field_prop.is_object() { return .None }
+        let .Some(name) = filter_field_name(resolve_schema(field_prop, defs)) else { return .None }
+        let .Some(values_prop) = json_get(props, "values") else { return .None }
+        if !values_prop.is_object() { return .None }
+        let values_schema = resolve_schema(values_prop, defs)
+        if !(json_get_str(values_schema, "type") is .Some("array")) { return .None }
+        let .Some(raw_val_items) = json_get(values_schema, "items") else { return .None }
+        if !raw_val_items.is_object() { return .None }
+        let val_schema = resolve_schema(raw_val_items, defs)
+        if filterable_scalar_kind(val_schema, defs) is .Some(_) {
+            fields.push(FilterField.new(name, val_schema, defs))
+        }
+    }
+    .Some(fields)
+}
+
+pub fn input_filter_fields(input: std.json.Value) -> Option<Vec<FilterField>> {
+    let .Some(props) = json_get(input, "properties") else { return .None }
+    let .Some(raw_where) = json_get(props, WHERE_FLAG) else { return .None }
+    if !raw_where.is_object() { return .None }
+    filter_fields_of(raw_where, defs_map(input))
+}
+
+priv fn filter_placeholder(scalar: FilterScalar) -> str {
+    if scalar.kind == "enum" {
+        return std.text.join(scalar.enum_values, "|")
+    }
+    if scalar.kind == "boolean" {
+        return "true|false"
+    }
+    if scalar.kind.len() == 0u64 {
+        return "json"
+    }
+    scalar.kind.clone()
+}
+
+pub fn filter_list(input: std.json.Value) -> Option<str> {
+    let .Some(fields) = input_filter_fields(input) else { return .None }
+    let lines: Vec<str> = Vec.with_capacity(fields.len() + 1u64)
+    lines.push(FILTER_HELP_HEADER.clone())
+    for f in fields {
+        lines.push(fill_template(FILTER_HELP_LINE, [
+            ("field", f.field.clone()),
+            ("value", filter_placeholder(f.scalar)),
+        ]))
+    }
+    .Some(std.text.join(lines, "\n"))
+}
+
+priv fn parse_filter_value(scalar: FilterScalar, text: str) -> std.json.Value {
+    if scalar.kind == "boolean" {
+        if text == "true" { return json_bool(true) }
+        if text == "false" { return json_bool(false) }
+        return json_str(text)
+    }
+    if scalar.kind == "integer" || scalar.kind == "number" {
+        if parse_js_number(text) is .Some(n) {
+            return n
+        }
+        return json_str(text)
+    }
+    json_str(text)
+}
+
+priv fn is_operator_byte(b: u8) -> bool {
+    b == 33u8 || b == 60u8 || b == 61u8 || b == 62u8 || b == 126u8
+}
+
+priv fn parse_one_filter(fields: Vec<FilterField>, text: str) -> Result<std.json.Value, UsageError> {
+    let start_opt: Option<u64> = .None
+    for i in 0..text.len() {
+        if is_operator_byte(text.byte(i)) {
+            start_opt = .Some(i)
+            break
+        }
+    }
+    let .Some(start) = start_opt else {
+        return .Err(UsageError.new(
+            fill_template(FILTER_MSG_NO_OPERATOR, [("filter", text.clone())]),
+            EXIT_INVALID_INPUT,
+        ))
+    }
+    let field = text[0..start].clone()
+    let end = start
+    while end < text.len() && is_operator_byte(text.byte(end)) {
+        end = end + 1u64
+    }
+    let op = text[start..end].clone()
+    let list_text = text[end..text.len()].clone()
+    if op != "=" && op != "!=" {
+        return .Err(UsageError.new(
+            fill_template(FILTER_MSG_OTHER_OPERATOR, [
+                ("filter", text.clone()),
+                ("operator", op),
+                ("field", field),
+            ]),
+            EXIT_INVALID_INPUT,
+        ))
+    }
+    let found_idx: Option<u64> = .None
+    for i in 0..fields.len() {
+        if fields.get_view(i) is .Some(ff) {
+            if ff.field == field {
+                found_idx = .Some(i)
+                break
+            }
+        }
+    }
+    let .Some(idx) = found_idx else {
+        let names: Vec<str> = Vec.with_capacity(fields.len())
+        for f in fields {
+            names.push(f.field.clone())
+        }
+        return .Err(UsageError.new(
+            fill_template(FILTER_MSG_UNKNOWN_FIELD, [
+                ("filter", text.clone()),
+                ("field", field),
+                ("fields", std.text.join(names, ", ")),
+            ]),
+            EXIT_INVALID_INPUT,
+        ))
+    }
+    if list_text.len() == 0u64 {
+        return .Err(UsageError.new(
+            fill_template(FILTER_MSG_NO_VALUE, [
+                ("filter", text.clone()),
+                ("field", field),
+            ]),
+            EXIT_INVALID_INPUT,
+        ))
+    }
+    let .Some(ff_view) = fields.get_view(idx) else {
+        return .Err(UsageError.new("Invalid filter.", EXIT_INVALID_INPUT))
+    }
+    let ff = ff_view.to_owned()
+    let parts = list_text.split(",")
+    let values: Vec<std.json.Value> = Vec.with_capacity(parts.len())
+    for raw_val in parts {
+        let parsed = parse_filter_value(ff.scalar, raw_val)
+        if !ff.accepts(parsed) {
+            let schema_text = try { acidcat.catalog.canonical_json(ff.schema)? } catch {
+                acidcat.catalog.CatalogError { .. } => ff.schema.encode(),
+            }
+            return .Err(UsageError.new(
+                fill_template(FILTER_MSG_REFUSED_VALUE, [
+                    ("value", raw_val.clone()),
+                    ("field", field),
+                    ("filter", text.clone()),
+                    ("schema", schema_text),
+                ]),
+                EXIT_INVALID_INPUT,
+            ))
+        }
+        values.push(move parsed)
+    }
+    .Ok(json_object([
+        ("field", json_str(field)),
+        ("op", json_str(op)),
+        ("values", json_array(move values)),
+    ]))
+}
+
+pub fn parse_filters(fields: Vec<FilterField>, texts: Vec<str>) -> Result<Vec<std.json.Value>, UsageError> {
+    if texts.len() == 1u64 {
+        if texts.get_view(0u64) is .Some(first) {
+            if json_parse(first.to_owned()) is .Some(parsed) {
+                if parsed is .List { items } {
+                    let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+                    for i in 0..items.len() {
+                        out.push(items.get(i).clone())
+                    }
+                    return .Ok(out)
+                }
+            }
+        }
+    }
+    let result: Vec<std.json.Value> = Vec.with_capacity(texts.len())
+    for text in texts {
+        match parse_one_filter(fields, text) {
+            .Ok(f) => result.push(move f),
+            .Err(e) => return .Err(e),
+        }
+    }
+    .Ok(result)
+}
