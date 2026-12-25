@@ -12,8 +12,7 @@
   },
   "dependencies": {
     "@acid-cat/spec-ts": "workspace:*",
-    "capnp-es": "catalog:",
-    "capnp-rpc": "catalog:",
+    "capnp-typescript": "catalog:",
     "ws": "catalog:",
     "yaml": "catalog:"
   },

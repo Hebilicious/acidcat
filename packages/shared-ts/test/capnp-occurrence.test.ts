@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { duplexPair } from "node:stream";
 import { test } from "node:test";
-import { Message, utils } from "capnp-es";
-import { Message as RpcMessage } from "capnp-es/capnp/rpc";
-import { RpcConnection } from "capnp-rpc/rpc";
-import type { RpcCapability, RpcClientRef } from "capnp-rpc/rpc";
+import { Message } from "capnp-typescript/wire";
+import { RpcConnection } from "capnp-typescript/rpc";
+import type { RpcCapability, RpcClientRef } from "capnp-typescript/rpc";
 
 import bindings from "../../../examples/aircon/acidcatgen/aircon.bindings.json" with { type: "json" };
 import cases from "../../../test-support/capnp-timestamps.json" with { type: "json" };
@@ -31,36 +30,36 @@ test("typed occurrences preserve timestamp text and omit redundant pointers", ()
   assert.ok(method);
   const eventId = "id";
   const write = (timestamp: string, cursor?: string) => {
-    const parent = initStructAtPtr(new Message().initRoot(RpcMessage), SIZE.OnePtr);
+    const parent = new Message().initRootStruct(SIZE.OnePtr);
     method.writeOccurrence(parent, { name: AIRCON_EVENT, eventId, timestamp, data: AIRCON_DATA, ...(cursor === undefined ? {} : { cursor }) });
     return readChildStruct(parent, 0);
   };
   for (const [timestamp, ms] of Object.entries(cases.milliseconds)) {
     const wire = write(timestamp, eventId);
-    for (const i of [1, 2, 4]) assert.ok(utils.isNull(utils.getPointer(i, wire)));
-    assert.equal(utils.getBit(1, wire), true);
-    assert.equal(utils.getInt64(8, wire), BigInt(ms));
-    assert.equal(utils.getBit(2, wire), true);
+    for (const i of [1, 2, 4]) assert.equal(wire.hasPointer(i), false);
+    assert.equal(wire.getBool(1), true);
+    assert.equal(wire.getInt64(8), BigInt(ms));
+    assert.equal(wire.getBool(2), true);
     assert.deepEqual(method.readOccurrence(wire), { name: AIRCON_EVENT, eventId, timestamp, data: AIRCON_DATA, cursor: eventId });
   }
   for (const timestamp of cases.text) {
     const wire = write(timestamp, "next");
-    assert.equal(utils.getBit(1, wire), false);
-    assert.equal(utils.getInt64(8, wire), 0n);
-    assert.equal(utils.getText(2, wire), timestamp);
-    assert.equal(utils.getBit(2, wire), false);
+    assert.equal(wire.getBool(1), false);
+    assert.equal(wire.getInt64(8), 0n);
+    assert.equal(wire.getText(2), timestamp);
+    assert.equal(wire.getBool(2), false);
     assert.deepEqual(method.readOccurrence(wire), { name: AIRCON_EVENT, eventId, timestamp, data: AIRCON_DATA, cursor: "next" });
   }
   const wire = write("1970-01-01T00:00:00.000Z");
-  assert.ok(utils.isNull(utils.getPointer(4, wire)));
+  assert.equal(wire.hasPointer(4), false);
   assert.equal(method.readOccurrence(wire).cursor, undefined);
   for (const ms of cases.invalid) {
-    utils.setInt64(8, BigInt(ms), wire);
+    wire.setInt64(8, BigInt(ms));
     assert.throws(() => method.readOccurrence(wire), /timestampMs/u);
   }
   assert.throws(() => method.readOccurrence(write("")), /Invalid occurrence/u);
   const empty = write("2026-11-10T09:30:00Z", eventId);
-  utils.setText(0, "", empty);
+  empty.setText(0, "");
   assert.throws(() => method.readOccurrence(empty), /Invalid occurrence/u);
 });
 
@@ -69,7 +68,7 @@ test("typed sinks accept one to 128 occurrences per batch", () => {
   assert.ok(method);
   for (const length of [0, 1, 128, 129]) {
     const items = Array.from({ length }, (_, i) => ({ name: AIRCON_EVENT, eventId: String(i), timestamp: "2026-11-10T09:30:00Z", data: AIRCON_DATA }));
-    const parent = initStructAtPtr(new Message().initRoot(RpcMessage), SIZE.OnePtr);
+    const parent = new Message().initRootStruct(SIZE.OnePtr);
     method.writeOccurrences(parent, items);
     if (length === 0 || length > 128) assert.throws(() => method.readOccurrences(parent), /batch size/u);
     else assert.deepEqual(method.readOccurrences(parent), items);
@@ -99,7 +98,7 @@ test("CapnpClient preserves pipelined batch order and completion across async be
         build: (root, exportCap) => {
           const r = initStructAtPtr(root, SIZE.OnePtr);
           const subRes = initChildStruct(r, 0, SIZE.SubscribeResult);
-          utils.setUint16(0, 0, subRes);
+          subRes.setUint16(0, 0);
           writeInterfaceField(subRes, 0, exportCap(handleCap));
         },
       };

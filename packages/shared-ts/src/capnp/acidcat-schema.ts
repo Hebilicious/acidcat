@@ -1,4 +1,5 @@
-import { CompositeList, ObjectSize, Struct, utils } from "capnp-es";
+import { ObjectSize } from "capnp-typescript/wire";
+import type { Struct } from "capnp-typescript/wire";
 import {
   initChildStruct,
   initStructAtPtr,
@@ -8,7 +9,7 @@ import {
   readRootStruct,
   writeDataBytes,
   writeInterfaceField,
-} from "capnp-rpc/rpc";
+} from "capnp-typescript/rpc";
 import { CALL_FAILURE_KINDS, callFailure, normalizeCallFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
 
@@ -87,21 +88,6 @@ export const SIZE = {
   ReadResults: new ObjectSize(8, 1),
 } as const;
 
-class CapabilityInfoStruct extends Struct {
-  static override readonly _capnp = { displayName: "CapabilityInfo", id: "c93594399bfa3cff", size: SIZE.CapabilityInfo };
-}
-const CapabilityInfoList = CompositeList(CapabilityInfoStruct);
-
-class EventInfoStruct extends Struct {
-  static override readonly _capnp = { displayName: "EventInfo", id: "ebae97cc0e948a57", size: SIZE.EventInfo };
-}
-const EventInfoList = CompositeList(EventInfoStruct);
-
-class HeaderStruct extends Struct {
-  static override readonly _capnp = { displayName: "Header", id: "9fb96b4908ba18c9", size: SIZE.Header };
-}
-const HeaderList = CompositeList(HeaderStruct);
-
 export interface WireCapabilityInfo {
   readonly id: string;
   readonly availability: Availability;
@@ -154,23 +140,23 @@ export function ordinalToCallFailureKind(ordinal: number): CallFailureKind {
 
 export function writeCallFailure(target: Struct, failure: CallFailure): void {
   const normalized = normalizeCallFailure(failure);
-  utils.setUint16(0, callFailureKindToOrdinal(normalized.kind), target);
-  utils.setText(0, normalized.message, target);
+  target.setUint16(0, callFailureKindToOrdinal(normalized.kind));
+  target.setText(0, normalized.message);
   if (normalized.retryAfterSeconds !== undefined) {
-    utils.setBit(16, true, target);
-    utils.setUint64(8, BigInt(normalized.retryAfterSeconds), target);
+    target.setBool(16, true);
+    target.setUint64(8, BigInt(normalized.retryAfterSeconds));
   } else {
-    utils.setBit(16, false, target);
-    utils.setUint64(8, 0n, target);
+    target.setBool(16, false);
+    target.setUint64(8, 0n);
   }
 }
 
 export function readCallFailure(source: Struct): CallFailure {
-  const kind = ordinalToCallFailureKind(utils.getUint16(0, source));
-  const message = utils.getText(0, source);
-  const hasRetry = utils.getBit(16, source);
+  const kind = ordinalToCallFailureKind(source.getUint16(0));
+  const message = source.getText(0);
+  const hasRetry = source.getBool(16);
   if (hasRetry) {
-    const raw = utils.getUint64(8, source);
+    const raw = source.getUint64(8);
     const seconds = raw <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(raw) : Number.MAX_SAFE_INTEGER;
     return callFailure(kind, message, { retryAfterSeconds: seconds });
   }
@@ -179,111 +165,108 @@ export function readCallFailure(source: Struct): CallFailure {
 
 export function writeOutcome(target: Struct, outcome: WireOutcome): void {
   if (outcome.tag === "value") {
-    utils.setUint16(0, 0, target);
+    target.setUint16(0, 0);
     writeDataBytes(target, 0, outcome.bytes);
   } else if (outcome.tag === "failure") {
-    utils.setUint16(0, 1, target);
+    target.setUint16(0, 1);
     writeDataBytes(target, 0, outcome.bytes);
   } else {
-    utils.setUint16(0, 2, target);
+    target.setUint16(0, 2);
     const cf = initChildStruct(target, 0, SIZE.CallFailure);
     writeCallFailure(cf, outcome.callFailure);
   }
 }
 
 export function readOutcome(source: Struct): WireOutcome {
-  const disc = utils.getUint16(0, source);
+  const disc = source.getUint16(0);
   if (disc === 0) return { tag: "value", bytes: readDataBytes(source, 0) };
   if (disc === 1) return { tag: "failure", bytes: readDataBytes(source, 0) };
   return { tag: "callFailure", callFailure: readCallFailure(readChildStruct(source, 0)) };
 }
 
 export function writeCapabilityInfo(target: Struct, info: WireCapabilityInfo): void {
-  utils.setText(0, info.id, target);
+  target.setText(0, info.id);
   const avail = initChildStruct(target, 1, SIZE.Availability);
-  utils.setBit(0, info.availability.available, avail);
-  utils.setText(0, info.availability.available ? "" : info.availability.reason, avail);
-  utils.setBit(0, info.hasState, target);
+  avail.setBool(0, info.availability.available);
+  avail.setText(0, info.availability.available ? "" : info.availability.reason);
+  target.setBool(0, info.hasState);
   if (info.readOnly !== undefined) {
-    utils.setBit(1, true, target);
-    utils.setBit(2, info.readOnly, target);
+    target.setBool(1, true);
+    target.setBool(2, info.readOnly);
   }
   if (info.destructive !== undefined) {
-    utils.setBit(3, true, target);
-    utils.setBit(4, info.destructive, target);
+    target.setBool(3, true);
+    target.setBool(4, info.destructive);
   }
   if (info.idempotent !== undefined) {
-    utils.setBit(5, true, target);
-    utils.setBit(6, info.idempotent, target);
+    target.setBool(5, true);
+    target.setBool(6, info.idempotent);
   }
 }
 
 export function readCapabilityInfo(source: Struct): WireCapabilityInfo {
-  const id = utils.getText(0, source);
+  const id = source.getText(0);
   const avail = readChildStruct(source, 1);
-  const available = utils.getBit(0, avail);
-  const availability: Availability = available ? { available: true } : { available: false, reason: utils.getText(0, avail) };
-  const hasState = utils.getBit(0, source);
-  const readOnly = utils.getBit(1, source) ? utils.getBit(2, source) : undefined;
-  const destructive = utils.getBit(3, source) ? utils.getBit(4, source) : undefined;
-  const idempotent = utils.getBit(5, source) ? utils.getBit(6, source) : undefined;
+  const available = avail.getBool(0);
+  const availability: Availability = available ? { available: true } : { available: false, reason: avail.getText(0) };
+  const hasState = source.getBool(0);
+  const readOnly = source.getBool(1) ? source.getBool(2) : undefined;
+  const destructive = source.getBool(3) ? source.getBool(4) : undefined;
+  const idempotent = source.getBool(5) ? source.getBool(6) : undefined;
   return { id, availability, hasState, readOnly, destructive, idempotent };
 }
 
 export function writeCapabilityInfoList(parent: Struct, pointerIndex: number, items: readonly WireCapabilityInfo[]): void {
-  const list = utils.initList(pointerIndex, CapabilityInfoList, items.length, parent);
+  const list = parent.initCompositeList(pointerIndex, items.length, SIZE.CapabilityInfo);
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (item !== undefined) writeCapabilityInfo(list.at(i), item);
+    if (item !== undefined) writeCapabilityInfo(list.getStruct(i), item);
   }
 }
 
 export function readCapabilityInfoList(parent: Struct, pointerIndex: number): WireCapabilityInfo[] {
-  const ptr = utils.getPointer(pointerIndex, parent);
-  if (utils.isNull(ptr)) return [];
-  const list = new CapabilityInfoList(ptr.segment, ptr.byteOffset);
+  if (!parent.hasPointer(pointerIndex)) return [];
+  const list = parent.getList(pointerIndex);
   const out: WireCapabilityInfo[] = [];
-  for (let i = 0; i < list.length; i++) out.push(readCapabilityInfo(list.at(i)));
+  for (let i = 0; i < list.length; i++) out.push(readCapabilityInfo(list.getStruct(i)));
   return out;
 }
 
 export function writeEventInfoList(parent: Struct, pointerIndex: number, ids: readonly string[]): void {
-  const list = utils.initList(pointerIndex, EventInfoList, ids.length, parent);
+  const list = parent.initCompositeList(pointerIndex, ids.length, SIZE.EventInfo);
   for (let i = 0; i < ids.length; i++) {
     const id = ids[i];
-    if (id !== undefined) utils.setText(0, id, list.at(i));
+    if (id !== undefined) list.getStruct(i).setText(0, id);
   }
 }
 
 export function readEventInfoList(parent: Struct, pointerIndex: number): string[] {
-  const ptr = utils.getPointer(pointerIndex, parent);
-  if (utils.isNull(ptr)) return [];
-  const list = new EventInfoList(ptr.segment, ptr.byteOffset);
+  if (!parent.hasPointer(pointerIndex)) return [];
+  const list = parent.getList(pointerIndex);
   const out: string[] = [];
-  for (let i = 0; i < list.length; i++) out.push(utils.getText(0, list.at(i)));
+  for (let i = 0; i < list.length; i++) out.push(list.getStruct(i).getText(0));
   return out;
 }
 
 export function writeHeaderList(parent: Struct, pointerIndex: number, headers: readonly WireHeader[]): void {
-  const list = utils.initList(pointerIndex, HeaderList, headers.length, parent);
+  const list = parent.initCompositeList(pointerIndex, headers.length, SIZE.Header);
   for (let i = 0; i < headers.length; i++) {
     const h = headers[i];
     if (h !== undefined) {
-      const item = list.at(i);
-      utils.setText(0, h.name, item);
-      utils.setText(1, h.value, item);
+      const item = list.getStruct(i);
+      item.setText(0, h.name);
+      item.setText(1, h.value);
     }
   }
 }
 
 export function readHeaderList(parent: Struct, pointerIndex: number): WireHeader[] {
-  const ptr = utils.getPointer(pointerIndex, parent);
-  if (utils.isNull(ptr)) return [];
-  const list = new HeaderList(ptr.segment, ptr.byteOffset);
+  if (!parent.hasPointer(pointerIndex)) return [];
+  const list = parent.getList(pointerIndex);
   const out: WireHeader[] = [];
   for (let i = 0; i < list.length; i++) {
-    const item = list.at(i);
-    out.push({ name: utils.getText(0, item), value: utils.getText(1, item) });
+    const item = list.getStruct(i);
+    out.push({ name: item.getText(0), value: item.getText(1) });
   }
   return out;
 }
@@ -307,25 +290,25 @@ export function decodeJsonBytes(bytes: Uint8Array): { readonly ok: true; readonl
 }
 
 export function writeOccurrence(target: Struct, occurrence: Occurrence): void {
-  utils.setText(0, occurrence.eventId, target);
-  utils.setText(1, occurrence.name, target);
-  utils.setText(2, occurrence.timestamp, target);
+  target.setText(0, occurrence.eventId);
+  target.setText(1, occurrence.name);
+  target.setText(2, occurrence.timestamp);
   writeDataBytes(target, 3, encodeJsonBytes(occurrence.data));
   if (occurrence.cursor !== undefined && occurrence.cursor.length > 0) {
-    utils.setText(4, occurrence.cursor, target);
+    target.setText(4, occurrence.cursor);
   }
-  utils.setBit(0, occurrence.truncated === true, target);
+  target.setBool(0, occurrence.truncated === true);
 }
 
 export function readOccurrence(source: Struct): Occurrence {
-  const eventId = utils.getText(0, source);
-  const name = utils.getText(1, source);
-  const timestamp = utils.getText(2, source);
+  const eventId = source.getText(0);
+  const name = source.getText(1);
+  const timestamp = source.getText(2);
   const decoded = decodeJsonBytes(readDataBytes(source, 3));
   const data = decoded.ok ? decoded.value : {};
-  const rawCursor = utils.isNull(utils.getPointer(4, source)) ? undefined : utils.getText(4, source);
+  const rawCursor = source.hasPointer(4) ? source.getText(4) : undefined;
   const cursor = rawCursor !== undefined && rawCursor.length > 0 ? rawCursor : undefined;
-  const truncated = utils.getBit(0, source);
+  const truncated = source.getBool(0);
   return {
     eventId,
     name,
@@ -338,60 +321,60 @@ export function readOccurrence(source: Struct): Occurrence {
 
 export function writeSubscriptionEnd(target: Struct, end: WireSubscriptionEnd): void {
   if (end.tag === "complete") {
-    utils.setUint16(0, 0, target);
+    target.setUint16(0, 0);
   } else {
-    utils.setUint16(0, 1, target);
+    target.setUint16(0, 1);
     const cf = initChildStruct(target, 0, SIZE.CallFailure);
     writeCallFailure(cf, end.callFailure);
   }
 }
 
 export function readSubscriptionEnd(source: Struct): WireSubscriptionEnd {
-  const disc = utils.getUint16(0, source);
+  const disc = source.getUint16(0);
   if (disc === 0) return { tag: "complete" };
   return { tag: "callFailure", callFailure: readCallFailure(readChildStruct(source, 0)) };
 }
 
 export function writeCapabilityUpdate(target: Struct, update: WireCapabilityUpdate): void {
   if (update.tag === "availability") {
-    utils.setUint16(0, 0, target);
+    target.setUint16(0, 0);
     writeCapabilityInfoList(target, 0, update.capabilities);
   } else {
-    utils.setUint16(0, 1, target);
+    target.setUint16(0, 1);
     const st = initChildStruct(target, 0, SIZE.StateUpdate);
-    utils.setText(0, update.id, st);
+    st.setText(0, update.id);
     writeDataBytes(st, 1, update.valueBytes);
   }
 }
 
 export function readCapabilityUpdate(source: Struct): WireCapabilityUpdate {
-  const disc = utils.getUint16(0, source);
+  const disc = source.getUint16(0);
   if (disc === 0) return { tag: "availability", capabilities: readCapabilityInfoList(source, 0) };
   const st = readChildStruct(source, 0);
-  return { tag: "state", id: utils.getText(0, st), valueBytes: readDataBytes(st, 1) };
+  return { tag: "state", id: st.getText(0), valueBytes: readDataBytes(st, 1) };
 }
 
 export function writeAttachmentMeta(target: Struct, meta: WireAttachmentMeta): void {
-  utils.setText(0, meta.handle, target);
-  utils.setText(1, meta.name, target);
-  utils.setText(2, meta.mediaType, target);
-  utils.setUint64(0, BigInt(meta.size), target);
+  target.setText(0, meta.handle);
+  target.setText(1, meta.name);
+  target.setText(2, meta.mediaType);
+  target.setUint64(0, BigInt(meta.size));
   if (meta.etag !== undefined && meta.etag.length > 0) {
-    utils.setText(3, meta.etag, target);
+    target.setText(3, meta.etag);
   }
   if (meta.sha256 !== undefined && meta.sha256.length > 0) {
-    utils.setText(4, meta.sha256, target);
+    target.setText(4, meta.sha256);
   }
 }
 
 export function readAttachmentMeta(source: Struct): WireAttachmentMeta {
-  const handle = utils.getText(0, source);
-  const name = utils.getText(1, source);
-  const mediaType = utils.getText(2, source);
-  const size = Number(utils.getUint64(0, source));
-  const rawEtag = utils.isNull(utils.getPointer(3, source)) ? undefined : utils.getText(3, source);
+  const handle = source.getText(0);
+  const name = source.getText(1);
+  const mediaType = source.getText(2);
+  const size = Number(source.getUint64(0));
+  const rawEtag = source.hasPointer(3) ? source.getText(3) : undefined;
   const etag = rawEtag !== undefined && rawEtag.length > 0 ? rawEtag : undefined;
-  const rawSha = utils.isNull(utils.getPointer(4, source)) ? undefined : utils.getText(4, source);
+  const rawSha = source.hasPointer(4) ? source.getText(4) : undefined;
   const sha256 = rawSha !== undefined && rawSha.length > 0 ? rawSha : undefined;
   return { handle, name, mediaType, size, etag, sha256 };
 }

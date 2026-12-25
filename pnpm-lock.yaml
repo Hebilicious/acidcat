@@ -236,10 +236,7 @@ catalogs:
     axe-core:
       specifier: 4.14.0
       version: 4.14.0
-    capnp-es:
-      specifier: 0.0.17
-      version: 0.0.17
-    capnp-rpc:
+    capnp-typescript:
       specifier: 0.1.0
       version: 0.1.0
     capnweb:
@@ -535,12 +532,9 @@ importers:
       '@pothos/core':
         specifier: 'catalog:'
         version: 4.17.0(graphql@17.1.0)
-      capnp-es:
+      capnp-typescript:
         specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
-      capnp-rpc:
-        specifier: 'catalog:'
-        version: 0.1.0(typescript@7.0.2)
+        version: 0.1.0
       capnweb:
         specifier: 'catalog:'
         version: 0.12.0
@@ -645,12 +639,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 'catalog:'
         version: 2.4.0
-      capnp-es:
+      capnp-typescript:
         specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
-      capnp-rpc:
-        specifier: 'catalog:'
-        version: 0.1.0(typescript@7.0.2)
+        version: 0.1.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -719,12 +710,9 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
-      capnp-es:
+      capnp-typescript:
         specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
-      capnp-rpc:
-        specifier: 'catalog:'
-        version: 0.1.0(typescript@7.0.2)
+        version: 0.1.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -820,12 +808,9 @@ importers:
       '@xstate/test':
         specifier: 'catalog:'
         version: 2.0.0-beta.8(effect@4.2.1)(fast-check@4.10.2)(xstate@6.0.0-beta.13)(zod@4.6.7)
-      capnp-es:
+      capnp-typescript:
         specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
-      capnp-rpc:
-        specifier: 'catalog:'
-        version: 0.1.0(typescript@7.0.2)
+        version: 0.1.0
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
@@ -881,12 +866,9 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
-      capnp-es:
+      capnp-typescript:
         specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
-      capnp-rpc:
-        specifier: 'catalog:'
-        version: 0.1.0(typescript@7.0.2)
+        version: 0.1.0
       ws:
         specifier: 'catalog:'
         version: 8.22.2
@@ -942,9 +924,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 'catalog:'
         version: 2.4.0
-      capnp-es:
+      capnp-typescript:
         specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
+        version: 0.1.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -5604,18 +5586,10 @@ packages:
   caniuse-lite@1.0.30001827:
     resolution: {integrity: sha512-YWEDr46gSO81M8w6uPbaIy4++IXsirx2asUqvllNiD4BPf75ibxclUjWEqp8ObCenRv+UM2n5Y8xuRPT8V8FrQ==}
 
-  capnp-es@0.0.17:
-    resolution: {integrity: sha512-uIm/Aju0TNUkL51aBbhPl/2fWsSMiqDjnTnPYyx6oCAQReGCRDl7kZPDNZFer2WhOwR9+B/72olbxUV1GgoKbw==}
-    hasBin: true
-    peerDependencies:
-      typescript: ^5.7.3 || ^6.0.0
-    peerDependenciesMeta:
-      typescript:
-        optional: true
-
-  capnp-rpc@0.1.0:
-    resolution: {integrity: sha512-/w6MxffoAg6PP/vL279adhC1xuh4YSkOPue8Erh+weT665E53EJOJNYr/YjTQU+9SBq/M1RdaKcuoTE37z11Dw==}
+  capnp-typescript@0.1.0:
+    resolution: {integrity: sha512-b0IlaIj5vds2jW48IbrOECmwf0+DrIdf3wn4eqjlNLUwRh/mzIHGrcrLcYbzRyyHfWmDWhFXzOWOck8F1g5Vvw==}
     engines: {node: '>=22'}
+    hasBin: true
 
   capnweb@0.12.0:
     resolution: {integrity: sha512-jgZ/LMtMVTi+RVlooIslH78Gg23XbDTdvcLghWx3oz17D6u5GuJARt+uhZk/wcTo+f81eeabfnow4d3zLBj+JQ==}
@@ -14575,15 +14549,7 @@ snapshots:
 
   caniuse-lite@1.0.30001827: {}
 
-  capnp-es@0.0.17(typescript@7.0.2):
-    optionalDependencies:
-      typescript: 7.0.2
-
-  capnp-rpc@0.1.0(typescript@7.0.2):
-    dependencies:
-      capnp-es: 0.0.17(typescript@7.0.2)
-    transitivePeerDependencies:
-      - typescript
+  capnp-typescript@0.1.0: {}
 
   capnweb@0.12.0: {}
 
