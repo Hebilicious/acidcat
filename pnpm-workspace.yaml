@@ -1,6 +1,5 @@
 packages:
   - "packages/spec-ts"
-  - "packages/capnp-ts"
   - "packages/shared-ts"
   - "packages/mcp-handshake"
   - "packages/toolkit"
@@ -50,7 +49,7 @@ catalog:
   "@types/three": 0.187.0
   "@types/ws": 8.18.2
   axe-core: 4.14.0
-  capnp-es: 0.0.17
+  capnp-typescript: 0.1.0
   capnweb: 0.12.0
   cf: 1.0.0-rc.4
   effect: ^4.2.1
@@ -96,7 +95,7 @@ catalogs:
     vue: 3.5.45
   peers:
     "@effect/platform-node": ^4.0.0
-    capnp-es: ">=0.0.17"
+    capnp-typescript: ^0.1.0
     effect: ^4.0.0
     playwright: ^1.64.0
     ws: ^8.17.0
@@ -120,6 +119,7 @@ minimumReleaseAgeExclude:
   - "@vaporpress/core@0.6.2"
   - vaporpress@0.6.2
   - "@kazix/core@0.6.6"
+  - capnp-typescript@0.1.0
 
 patchedDependencies:
   "@vue/runtime-vapor@3.6.0-rc.17": patches/@vue__runtime-vapor@3.6.0-rc.17.patch

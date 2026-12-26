@@ -7,7 +7,7 @@ description: |
 
 The six npm packages are `@acid-cat/spec-ts`, `mcp-handshake`, `catalog`, `cli`, `core-effect` and `core-ts`. They have one version, and they are released together through the fixed `npm` group in `kazix.pkl`. The workflow `release-npm.yml` publishes them, with trusted publishing and provenance. It has no npm token, and it needs none.
 
-The private packages `@acid-cat/shared-ts` and `@acid-cat/capnp-ts` are in the same `npm` group, so that a change to either one alone releases the packages that bundle them. They are not published npm packages: they are not in `npmPackages`, they have no trusted publisher, and no workflow publishes them.
+The private packages `@acid-cat/shared-ts` and `@acid-cat/toolkit` are in the same `npm` group, so that a change to either one alone releases the packages that bundle them. They are not published npm packages: they are not in `npmPackages`, they have no trusted publisher, and no workflow publishes them.
 
 ## Rules
 

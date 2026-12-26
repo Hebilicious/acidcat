@@ -138,7 +138,7 @@
   },
   "peerDependencies": {
     "@effect/platform-node": "catalog:peers",
-    "capnp-es": "catalog:peers",
+    "capnp-typescript": "catalog:peers",
     "effect": "catalog:peers",
     "ws": "catalog:peers",
     "yaml": "catalog:peers"
@@ -147,7 +147,7 @@
     "@effect/platform-node": {
       "optional": true
     },
-    "capnp-es": {
+    "capnp-typescript": {
       "optional": true
     },
     "ws": {
@@ -158,14 +158,13 @@
     }
   },
   "devDependencies": {
-    "@acid-cat/capnp-ts": "workspace:*",
     "@acid-cat/toolkit": "workspace:*",
     "@acid-cat/core-suite": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
-    "capnp-es": "catalog:",
+    "capnp-typescript": "catalog:",
     "effect": "catalog:",
     "esbuild": "catalog:",
     "playwright": "catalog:",

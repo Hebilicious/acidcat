@@ -1,7 +1,5 @@
-import {
-  BoolList, CompositeList, Float64List, Int64List, List, ObjectSize, PointerList, Struct, TextList, Uint16List, utils,
-} from "capnp-es";
-import type { ListCtor, Pointer } from "capnp-es";
+import { ElementSize, ObjectSize } from "capnp-typescript/wire";
+import type { Pointer, Struct } from "capnp-typescript/wire";
 import { CAPNP_MAX_BATCH_SIZE, callFailure, isCallFailure, isJsonObject, ok } from "@acid-cat/spec-ts";
 import type { JsonObject, Occurrence, Outcome } from "@acid-cat/spec-ts";
 
@@ -100,19 +98,6 @@ export function layoutSize(layout: Layout): ObjectSize {
 
 const size = layoutSize;
 
-function listClass(bindings: CapnpBindings, type: string): ListCtor<unknown> {
-  if (type.startsWith("List(")) return PointerList(listClass(bindings, type.slice(5, -1)));
-  if (type === "Text") return TextList;
-  if (type === "Bool") return BoolList;
-  if (type === "Int64") return Int64List;
-  if (type === "Float64") return Float64List;
-  if (bindings.enums[type] !== undefined) return Uint16List;
-  const layout = required(bindings.types[type], type);
-  return CompositeList(class extends Struct {
-    static override readonly _capnp = { displayName: type, id: "", size: size(layout) };
-  });
-}
-
 function entries(value: unknown) {
   return Object.entries(object(value)).map(([key, item]) => ({ key, value: item }));
 }
@@ -127,28 +112,73 @@ function fromEntries(values: unknown) {
   return Object.fromEntries(pairs);
 }
 
+function writeListAtPointer(bindings: CapnpBindings, target: Pointer, itemType: string, value: unknown): void {
+  const items = itemType === "AcidCatJsonEntry" ? entries(value) : value;
+  if (!Array.isArray(items)) throw new TypeError("Expected array.");
+  if (itemType.startsWith("List(")) {
+    const innerType = itemType.slice(5, -1);
+    const list = target.initList(ElementSize.POINTER, items.length);
+    for (let i = 0; i < items.length; i++) {
+      writeListAtPointer(bindings, list.getPointer(i), innerType, items[i]);
+    }
+    return;
+  }
+  if (itemType === "Text") {
+    const list = target.initList(ElementSize.POINTER, items.length);
+    for (let i = 0; i < items.length; i++) {
+      const v = scalar("Text", items[i]);
+      if (typeof v !== "string") throw new TypeError("Expected Text.");
+      list.setText(i, v);
+    }
+    return;
+  }
+  if (itemType === "Bool") {
+    const list = target.initList(ElementSize.BIT, items.length);
+    for (let i = 0; i < items.length; i++) {
+      const v = scalar("Bool", items[i]);
+      if (typeof v !== "boolean") throw new TypeError("Expected Bool.");
+      list.setBool(i, v);
+    }
+    return;
+  }
+  if (itemType === "Int64") {
+    const list = target.initList(ElementSize.EIGHT_BYTES, items.length);
+    for (let i = 0; i < items.length; i++) {
+      const v = scalar("Int64", items[i]);
+      if (typeof v !== "bigint") throw new TypeError("Expected Int64.");
+      list.setInt64(i, v);
+    }
+    return;
+  }
+  if (itemType === "Float64") {
+    const list = target.initList(ElementSize.EIGHT_BYTES, items.length);
+    for (let i = 0; i < items.length; i++) {
+      const v = scalar("Float64", items[i]);
+      if (typeof v !== "number") throw new TypeError("Expected Float64.");
+      list.setFloat64(i, v);
+    }
+    return;
+  }
+  const variants = bindings.enums[itemType];
+  if (variants !== undefined) {
+    const list = target.initList(ElementSize.TWO_BYTES, items.length);
+    for (let i = 0; i < items.length; i++) {
+      const v = scalar(itemType, items[i], variants);
+      if (typeof v !== "number") throw new TypeError(`Expected ${itemType}.`);
+      list.setUint16(i, v);
+    }
+    return;
+  }
+  const layout = required(bindings.types[itemType], itemType);
+  const list = target.initCompositeList(items.length, size(layout));
+  for (let i = 0; i < items.length; i++) {
+    writeStruct(bindings, list.getStruct(i), layout, items[i]);
+  }
+}
+
 function writeField(bindings: CapnpBindings, parent: Struct, offset: number, type: string, value: unknown): void {
   if (type.startsWith("List(")) {
-    const itemType = type.slice(5, -1);
-    const items = itemType === "AcidCatJsonEntry" ? entries(value) : value;
-    if (!Array.isArray(items)) throw new TypeError("Expected array.");
-    const list = utils.initList(offset, listClass(bindings, itemType), items.length, parent);
-    const layout = bindings.types[itemType];
-    items.forEach((item: unknown, i) => {
-      if (itemType.startsWith("List(")) {
-        const child = list.at(i);
-        if (!(child instanceof List)) throw new TypeError("Expected list.");
-        const wrapper = initStructAtPtr(parent.segment.allocate(8), SIZE.OnePtr);
-        writeField(bindings, wrapper, 0, itemType, item);
-        utils.adopt(utils.disown(utils.getPointer(0, wrapper)), child);
-      } else if (layout === undefined) {
-        list.set(i, scalar(itemType, item, bindings.enums[itemType]));
-      } else {
-        const child = list.at(i);
-        if (!(child instanceof Struct)) throw new TypeError("Expected struct.");
-        writeStruct(bindings, child, layout, item);
-      }
-    });
+    writeListAtPointer(bindings, parent.getPointer(offset), type.slice(5, -1), value);
     return;
   }
   const layout = bindings.types[type];
@@ -157,37 +187,74 @@ function writeField(bindings: CapnpBindings, parent: Struct, offset: number, typ
     return;
   }
   const v = scalar(type, value, bindings.enums[type]);
-  if (typeof v === "string") utils.setText(offset, v, parent);
-  else if (typeof v === "boolean") utils.setBit(offset, v, parent);
-  else if (typeof v === "bigint") utils.setInt64(offset * 8, v, parent);
+  if (typeof v === "string") parent.setText(offset, v);
+  else if (typeof v === "boolean") parent.setBool(offset, v);
+  else if (typeof v === "bigint") parent.setInt64(offset * 8, v);
   else if (typeof v === "number") {
-    if (type === "Float64") utils.setFloat64(offset * 8, v, parent);
-    else utils.setUint16(offset * 2, v, parent);
+    if (type === "Float64") parent.setFloat64(offset * 8, v);
+    else parent.setUint16(offset * 2, v);
   }
 }
 
-function readList(bindings: CapnpBindings, list: List<unknown>, itemType: string): unknown {
-  const values = list.map((item) => {
-    if (item instanceof List) return readList(bindings, item, itemType.slice(5, -1));
-    if (item instanceof Struct) return readStruct(bindings, item, required(bindings.types[itemType], itemType));
-    return decodedScalar(item, bindings.enums[itemType]);
-  });
+function readListAtPointer(bindings: CapnpBindings, pointer: Pointer, itemType: string): unknown {
+  if (itemType.startsWith("List(")) {
+    const innerType = itemType.slice(5, -1);
+    const list = pointer.getList(ElementSize.POINTER);
+    const values: unknown[] = [];
+    for (let i = 0; i < list.length; i++) {
+      values.push(readListAtPointer(bindings, list.getPointer(i), innerType));
+    }
+    return values;
+  }
+  if (itemType === "Text") {
+    const list = pointer.getList(ElementSize.POINTER);
+    const values: string[] = [];
+    for (let i = 0; i < list.length; i++) values.push(list.getText(i));
+    return values;
+  }
+  if (itemType === "Bool") {
+    const list = pointer.getList(ElementSize.BIT);
+    const values: boolean[] = [];
+    for (let i = 0; i < list.length; i++) values.push(list.getBool(i));
+    return values;
+  }
+  if (itemType === "Int64") {
+    const list = pointer.getList(ElementSize.EIGHT_BYTES);
+    const values: unknown[] = [];
+    for (let i = 0; i < list.length; i++) values.push(decodedScalar(list.getInt64(i)));
+    return values;
+  }
+  if (itemType === "Float64") {
+    const list = pointer.getList(ElementSize.EIGHT_BYTES);
+    const values: unknown[] = [];
+    for (let i = 0; i < list.length; i++) values.push(decodedScalar(list.getFloat64(i)));
+    return values;
+  }
+  const variants = bindings.enums[itemType];
+  if (variants !== undefined) {
+    const list = pointer.getList(ElementSize.TWO_BYTES);
+    const values: unknown[] = [];
+    for (let i = 0; i < list.length; i++) values.push(decodedScalar(list.getUint16(i), variants));
+    return values;
+  }
+  const layout = required(bindings.types[itemType], itemType);
+  const list = pointer.getList();
+  const values: unknown[] = [];
+  for (let i = 0; i < list.length; i++) values.push(readStruct(bindings, list.getStruct(i), layout));
   return itemType === "AcidCatJsonEntry" ? fromEntries(values) : values;
 }
 
 function readField(bindings: CapnpBindings, parent: Struct, offset: number, type: string): unknown {
   switch (type) {
     case "Void": return null;
-    case "Bool": return utils.getBit(offset, parent);
-    case "Text": return utils.getText(offset, parent);
-    case "Int64": return decodedScalar(utils.getInt64(offset * 8, parent));
-    case "Float64": return decodedScalar(utils.getFloat64(offset * 8, parent));
+    case "Bool": return parent.getBool(offset);
+    case "Text": return parent.getText(offset);
+    case "Int64": return decodedScalar(parent.getInt64(offset * 8));
+    case "Float64": return decodedScalar(parent.getFloat64(offset * 8));
   }
-  if (bindings.enums[type] !== undefined) return decodedScalar(utils.getUint16(offset * 2, parent), bindings.enums[type]);
+  if (bindings.enums[type] !== undefined) return decodedScalar(parent.getUint16(offset * 2), bindings.enums[type]);
   if (type.startsWith("List(")) {
-    const itemType = type.slice(5, -1);
-    const list = utils.getList(offset, listClass(bindings, itemType), parent);
-    return readList(bindings, list, itemType);
+    return readListAtPointer(bindings, parent.getPointer(offset), type.slice(5, -1));
   }
   return readStruct(bindings, readChildStruct(parent, offset), required(bindings.types[type], type));
 }
@@ -221,7 +288,7 @@ function unionField(bindings: CapnpBindings, layout: Layout, value: unknown): Fi
 export function writeStruct(bindings: CapnpBindings, target: Struct, layout: Layout, value: unknown): void {
   if (layout.tag !== undefined) {
     const field = unionField(bindings, layout, value);
-    utils.setUint16(layout.tag * 2, required(field.arm, "discriminant"), target);
+    target.setUint16(layout.tag * 2, required(field.arm, "discriminant"));
     if (layout.mode === "failure" || layout.mode === "filter") {
       const properties = { ...object(value) };
       const tag = layout.mode === "failure" ? "_tag" : "field";
@@ -243,13 +310,13 @@ export function writeStruct(bindings: CapnpBindings, target: Struct, layout: Lay
   for (const field of layout.fields) {
     const item = field.extra ? additional : properties[field.key];
     if ((field.optional && item === undefined) || (field.nullable && item === null)) continue;
-    if (field.presence !== undefined) utils.setBit(field.presence, true, target);
+    if (field.presence !== undefined) target.setBool(field.presence, true);
     writeField(bindings, target, field.offset, field.type, item);
   }
 }
 
 function selectedField(layout: Layout, source: Struct): Field {
-  const arm = utils.getUint16(required(layout.tag, "tag") * 2, source);
+  const arm = source.getUint16(required(layout.tag, "tag") * 2);
   return required(layout.fields.find((f) => f.arm === arm), "union discriminant");
 }
 
@@ -265,8 +332,8 @@ export function readStruct(bindings: CapnpBindings, source: Struct, layout: Layo
   let additional: JsonObject | undefined;
   for (const field of layout.fields) {
     if ((field.optional || field.nullable) && (field.presence !== undefined
-      ? !utils.getBit(field.presence, source)
-      : utils.isNull(utils.getPointer(field.offset, source)))) {
+      ? !source.getBool(field.presence)
+      : !source.hasPointer(field.offset))) {
       if (field.nullable && !field.optional) result[field.key] = null;
       continue;
     }
@@ -342,12 +409,11 @@ export class BoundMethod {
   }
 
   readOccurrences(parent: Struct): Occurrence[] {
-    const list = utils.getList(0, listClass(this.bindings, this.method.result), parent);
+    const list = parent.getList(0);
     if (list.length === 0 || list.length > CAPNP_MAX_BATCH_SIZE) throw new RangeError("Invalid occurrence batch size.");
-    return list.map((item) => {
-      if (!(item instanceof Struct)) throw new TypeError("Invalid occurrence.");
-      return this.readOccurrence(item);
-    });
+    const out: Occurrence[] = [];
+    for (let i = 0; i < list.length; i++) out.push(this.readOccurrence(list.getStruct(i)));
+    return out;
   }
 
   readOccurrence(source: Struct): Occurrence {
@@ -384,7 +450,7 @@ export function writeOutcomeStruct(
     try {
       const name = outcome.ok ? "value" : "failure";
       const field = required(layout.fields.find((f) => f.name === name), "outcome");
-      utils.setUint16(tag, required(field.arm, "outcome arm"), target);
+      target.setUint16(tag, required(field.arm, "outcome arm"));
       writeField(bindings, target, field.offset, field.type, outcome.ok ? outcome.value : outcome.error);
       return;
     } catch {
@@ -392,7 +458,7 @@ export function writeOutcomeStruct(
     }
   }
   const failure = required(layout.fields.find((f) => f.name === "callFailure"), "callFailure");
-  utils.setUint16(tag, required(failure.arm, "callFailure arm"), target);
+  target.setUint16(tag, required(failure.arm, "callFailure arm"));
   writeCallFailure(initChildStruct(target, failure.offset, SIZE.CallFailure), outcome);
 }
 

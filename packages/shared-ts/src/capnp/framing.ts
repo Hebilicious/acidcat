@@ -7,13 +7,13 @@ import {
   resolveCapnpLimits as resolveRawCapnpLimits,
   StreamFrameDecoder as RawStreamFrameDecoder,
   webSocketCapnpTransport as createRawWebSocketTransport,
-} from "@acid-cat/capnp-ts/framing";
+} from "capnp-typescript/framing";
 import type {
   BinaryWebSocketLike,
   CapnpConnectionTransport,
   CapnpLimits,
   ResolvedCapnpLimits,
-} from "@acid-cat/capnp-ts/framing";
+} from "capnp-typescript/framing";
 import {
   CAPNP_MAX_MESSAGE_BYTES_DEFAULT,
   CAPNP_NESTING_LIMIT_DEFAULT,

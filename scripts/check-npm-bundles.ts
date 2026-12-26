@@ -7,7 +7,7 @@ import { isJsonObject, npmPackages, objectMember, parseObject, root, stringMembe
 const NODE_ONLY_PACKAGES: ReadonlySet<string> = new Set(["ws"]);
 const SKILL_PACKAGES: ReadonlySet<string> = new Set(["yaml"]);
 const SKILL_ENTRIES: ReadonlySet<string> = new Set(["./skills", "./Skill"]);
-const CAPNP_PACKAGES: ReadonlySet<string> = new Set(["capnp-es"]);
+const CAPNP_PACKAGES: ReadonlySet<string> = new Set(["capnp-typescript"]);
 const CAPNP_ENTRIES: ReadonlySet<string> = new Set(["./capnp", "./Capnp"]);
 
 const isNodeEntry = (entry: string) => entry === "./node" || entry.startsWith("./node-") || /^\.\/Node[A-Z]/.test(entry);

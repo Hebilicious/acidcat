@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 
-import { Message } from "capnp-es";
-import { CodeGeneratorRequest } from "capnp-es/capnp/schema";
+import { decodeCodeGeneratorRequest } from "capnp-typescript/schema";
 
 import { jsonTypes } from "./capnp.ts";
 import type { GenerateCapnpResult } from "./capnp.ts";
@@ -13,8 +12,8 @@ export function codecBindings(
   { declarations, capabilities, targets, messagesOnly, lockfile }: GenerateCapnpResult,
 ): string {
   const compiled = execFileSync("capnp", ["compile", "-o-", resolve(file)], { maxBuffer: 64 * 1024 * 1024 });
-  const request = new Message(compiled, false).getRoot(CodeGeneratorRequest);
-  const nodes = new Map(Array.from(request.nodes, (node) => [node.displayName.slice(node.displayNamePrefixLength), node]));
+  const request = decodeCodeGeneratorRequest(compiled);
+  const nodes = new Map(request.nodes.map((node) => [node.displayName.slice(node.displayNamePrefixLength), node]));
   const services = new Map<string, unknown>();
   const types = new Map<string, unknown>();
   const enums = new Map<string, string[]>();
@@ -32,24 +31,26 @@ export function codecBindings(
       });
       services.set(decl.target, { id: locked.id, methods });
     } else if (decl.kind === "enum") {
+      if (node.kind !== "enum") throw new GenerateError(`Expected enum node for ${decl.name}`);
       const values = new Map(decl.enumerants.map((name, index) => [name, decl.values[index]]));
-      enums.set(decl.name, Array.from(node.enum.enumerants, (item) => values.get(item.name) ?? ""));
+      enums.set(decl.name, node.enumerants.map((item) => values.get(item.name) ?? ""));
     } else if (decl.kind === "struct" || decl.kind === "union") {
-      const layout = node.struct;
-      const slots = new Map(Array.from(layout.fields, (field) => [field.name, field]));
+      if (node.kind !== "struct") throw new GenerateError(`Expected struct node for ${decl.name}`);
+      const slots = new Map(node.fields.map((field) => [field.name, field]));
       const flags = new Set(decl.fields.map((field) => field.presence));
       const fields = decl.fields.filter((field) => !flags.has(field.name)).map((field) => {
         const slot = slots.get(field.name);
-        if (!slot) throw new GenerateError(`Missing slot ${decl.name}.${field.name}`);
+        if (slot?.kind !== "slot") throw new GenerateError(`Missing slot ${decl.name}.${field.name}`);
+        const presenceSlot = field.presence === undefined ? undefined : slots.get(field.presence);
         return {
-          ...field, key: field.key ?? field.name, offset: slot.slot.offset,
+          ...field, key: field.key ?? field.name, offset: slot.offset,
           arm: decl.kind === "union" ? slot.discriminantValue : undefined,
-          presence: field.presence === undefined ? undefined : slots.get(field.presence)?.slot.offset,
+          presence: presenceSlot?.kind === "slot" ? presenceSlot.offset : undefined,
         };
       });
       types.set(decl.name, {
-        words: layout.dataWordCount, pointers: layout.pointerCount, mode: decl.mode,
-        tag: decl.kind === "union" ? layout.discriminantOffset : undefined, fields,
+        words: node.dataWordCount, pointers: node.pointerCount, mode: decl.mode,
+        tag: decl.kind === "union" ? node.discriminantOffset : undefined, fields,
       });
     }
   }

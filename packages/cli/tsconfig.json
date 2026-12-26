@@ -1,4 +1,4 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["acidcatgen", "src", "scripts", "test", "../toolkit/src", "../shared-ts/src", "../capnp-ts/src"]
+  "include": ["acidcatgen", "src", "scripts", "test", "../toolkit/src", "../shared-ts/src"]
 }

@@ -64,9 +64,9 @@ const files = {
   "package.json": {
     type: "module",
     private: true,
-    dependencies: { ...tarballs, "@types/node": installedVersion(".", "@types/node"), "capnp-es": lockedVersions["capnp-es"], effect: lockedVersions.effect, "@effect/platform-node": lockedVersions["@effect/platform-node"], ws: lockedVersions.ws, yaml: lockedVersions.yaml },
+    dependencies: { ...tarballs, "@types/node": installedVersion(".", "@types/node"), "capnp-typescript": lockedVersions["capnp-typescript"], effect: lockedVersions.effect, "@effect/platform-node": lockedVersions["@effect/platform-node"], ws: lockedVersions.ws, yaml: lockedVersions.yaml },
   },
-  "pnpm-workspace.yaml": { overrides: { ...tarballs, ...lockedVersions } },
+  "pnpm-workspace.yaml": { minimumReleaseAge: 0, overrides: { ...tarballs, ...lockedVersions } },
   "tsconfig.json": {
     compilerOptions: { target: "esnext", module: "nodenext", strict: true, skipLibCheck: false, noEmit: true, resolveJsonModule: true, types: ["node"] },
   },

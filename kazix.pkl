@@ -9,7 +9,6 @@ packages {
   ["@acid-cat/cli"] = module.npmPackage("packages/cli")
   ["@acid-cat/core-effect"] = module.npmPackage("packages/core-effect")
   ["@acid-cat/core-ts"] = module.npmPackage("packages/core-ts")
-  ["@acid-cat/capnp-ts"] = module.npmPackage("packages/capnp-ts")
   ["@acid-cat/shared-ts"] = module.npmPackage("packages/shared-ts")
   ["@acid-cat/toolkit"] = module.npmPackage("packages/toolkit")
 
@@ -172,7 +171,6 @@ groups {
       "@acid-cat/cli"
       "@acid-cat/core-effect"
       "@acid-cat/core-ts"
-      "@acid-cat/capnp-ts"
       "@acid-cat/shared-ts"
       "@acid-cat/toolkit"
     }
