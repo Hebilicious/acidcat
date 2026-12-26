@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.41.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.40.0...crates-core/v0.41.0) (2026-12-26)
+
+### Features
+
+- replace capnp-ts and capnp-es with standalone capnp-typescript ([#589](https://github.com/Hebilicious/acidcat/pull/589), [`9891360`](https://github.com/Hebilicious/acidcat/commit/98913600f8bc5888dd019c304aa20b00af01021e))
+
 ## [0.40.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.39.0...crates-core/v0.40.0) (2026-12-22)
 
 ### Features

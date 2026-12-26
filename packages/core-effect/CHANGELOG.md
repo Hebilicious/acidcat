@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.59.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.58.0...npm/v0.59.0) (2026-12-26)
+
+### Features
+
+- replace capnp-ts and capnp-es with standalone capnp-typescript ([#589](https://github.com/Hebilicious/acidcat/pull/589), [`9891360`](https://github.com/Hebilicious/acidcat/commit/98913600f8bc5888dd019c304aa20b00af01021e))
+
 ## [0.58.0](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.2...npm/v0.58.0) (2026-12-24)
 
 ## [0.57.2](https://github.com/Hebilicious/acidcat/compare/npm/v0.57.1...npm/v0.57.2) (2026-12-23)

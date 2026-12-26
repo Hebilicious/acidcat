@@ -1,5 +1,11 @@
 # acidcat.core (Blood)
 
+## [0.3.0](https://github.com/Hebilicious/acidcat/compare/packages/core-blood/v0.2.0...packages/core-blood/v0.3.0) (2026-12-26)
+
+### Features
+
+- replace capnp-ts and capnp-es with standalone capnp-typescript ([#589](https://github.com/Hebilicious/acidcat/pull/589), [`9891360`](https://github.com/Hebilicious/acidcat/commit/98913600f8bc5888dd019c304aa20b00af01021e))
+
 ## 0.2.0 (2026-12-24)
 
 ### Features

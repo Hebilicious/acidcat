@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.24.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.23.0...packages/core-go/v0.24.0) (2026-12-26)
+
+### Features
+
+- replace capnp-ts and capnp-es with standalone capnp-typescript ([#589](https://github.com/Hebilicious/acidcat/pull/589), [`9891360`](https://github.com/Hebilicious/acidcat/commit/98913600f8bc5888dd019c304aa20b00af01021e))
+
 ## [0.23.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.22.0...packages/core-go/v0.23.0) (2026-12-22)
 
 ### Features
