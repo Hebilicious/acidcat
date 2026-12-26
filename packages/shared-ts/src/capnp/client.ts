@@ -1,5 +1,3 @@
-import { TextList, utils } from "capnp-es";
-import { Exception_Type } from "capnp-es/capnp/rpc";
 import {
   CallFailureError,
   CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
@@ -50,8 +48,8 @@ import type {
 import { bindService } from "./bindings.ts";
 import type { BindingOptions, BoundMethod, BoundService } from "./bindings.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
-import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
-import type { RpcCapability, RpcClientRef, RpcQuestionHandle } from "@acid-cat/capnp-ts/rpc";
+import { Exception_Type, RpcConnection, RpcExceptionError } from "capnp-typescript/rpc";
+import type { RpcCapability, RpcClientRef, RpcQuestionHandle } from "capnp-typescript/rpc";
 
 export interface CapnpClientOptions extends BindingOptions {
   readonly bearerToken?: string | undefined;
@@ -151,7 +149,7 @@ async function callOutcome(question: RpcQuestionHandle, bound?: BoundMethod): Pr
       const r = readRootStruct(answer.content);
       const outcome = readChildStruct(r, 0);
       const result = bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
-      return !isCallFailure(result) && result.ok && utils.getSize(r).dataByteLength > 0 && utils.getBit(0, r) ? ok(result.value, { verdict: "negative" }) : result;
+      return !isCallFailure(result) && result.ok && r.dataByteLength > 0 && r.getBool(0) ? ok(result.value, { verdict: "negative" }) : result;
     } finally {
       answer.release();
     }
@@ -193,7 +191,7 @@ export class CapnpClient implements AsyncDisposable {
         GATE_METHOD.authenticate,
         (root) => {
           const p = initStructAtPtr(root, SIZE.TwoPtrs);
-          utils.setText(0, token, p);
+          p.setText(0, token);
           writeHeaderList(p, 1, metadata);
         },
       );
@@ -201,16 +199,16 @@ export class CapnpClient implements AsyncDisposable {
       this.authPromise = authQ.promise.then((answer) => {
         try {
           const r = readRootStruct(answer.content);
-          const refused = utils.getBit(0, r);
+          const refused = r.getBool(0);
           if (refused) {
             const ref = readChildStruct(r, 1);
             return {
               refused: true as const,
-              refusal: { status: utils.getUint16(0, ref), message: utils.getText(0, ref) },
+              refusal: { status: ref.getUint16(0), message: ref.getText(0) },
             };
           }
-          if (this.service && utils.getSize(r).pointerLength > 2) {
-            const ids = utils.getList(2, TextList, r);
+          if (this.service && r.pointerCount > 2) {
+            const ids = r.getPointer(2).getTextList();
             for (const id of ids) this.cancellableInvokes.add(id);
           }
           return { refused: false as const };
@@ -266,7 +264,7 @@ export class CapnpClient implements AsyncDisposable {
           bound.initParams(root, input);
         } else {
           const p = initStructAtPtr(root, SIZE.TwoPtrs);
-          utils.setText(0, id, p);
+          p.setText(0, id);
           writeDataBytes(p, 1, encodeJsonBytes(input));
         }
       });
@@ -404,13 +402,13 @@ export class CapnpClient implements AsyncDisposable {
         const p = bound ? bound.initParams(root, input) : initStructAtPtr(root, SIZE.SubscribeParams);
         const cursor = bound?.cursor ?? 2;
         if (!bound) {
-          utils.setText(0, id, p);
+          p.setText(0, id);
           writeDataBytes(p, 1, encodeJsonBytes(input));
         }
-        if (resume.cursor !== undefined && resume.cursor.length > 0) utils.setText(cursor, resume.cursor, p);
+        if (resume.cursor !== undefined && resume.cursor.length > 0) p.setText(cursor, resume.cursor);
         if (resume.maxAgeMs !== undefined) {
-          utils.setBit(0, true, p);
-          utils.setInt64(8, BigInt(Math.trunc(resume.maxAgeMs)), p);
+          p.setBool(0, true);
+          p.setInt64(8, BigInt(Math.trunc(resume.maxAgeMs)));
         }
         writeInterfaceField(p, cursor + 1, addCap(sinkCap));
       });
@@ -423,7 +421,7 @@ export class CapnpClient implements AsyncDisposable {
     try {
       const r = readRootStruct(answer.content);
       const subRes = readChildStruct(r, 0);
-      const disc = utils.getUint16(0, subRes);
+      const disc = subRes.getUint16(0);
       if (disc === 1) {
         return { ok: false, failure: readCallFailure(readChildStruct(subRes, 0)) };
       }
@@ -472,7 +470,7 @@ export class CapnpClient implements AsyncDisposable {
         return;
       }
       const p = initStructAtPtr(root, SIZE.OnePtr);
-      utils.setText(0, id, p);
+      p.setText(0, id);
     });
     const answer = await q.promise;
     try {
@@ -483,7 +481,7 @@ export class CapnpClient implements AsyncDisposable {
         if (isCallFailure(outcome)) return { ok: false, failure: outcome };
         return outcome.ok ? outcome : { ok: false, failure: callFailure("internal", "Invalid state.") };
       }
-      const disc = utils.getUint16(0, st);
+      const disc = st.getUint16(0);
       if (disc === 1) return { ok: false, failure: readCallFailure(readChildStruct(st, 0)) };
       const decoded = decodeJsonBytes(readDataBytes(st, 0));
       if (!decoded.ok) return { ok: false, failure: callFailure("internal", `Invalid JSON state: ${decoded.reason}`) };
@@ -531,7 +529,7 @@ export class CapnpClient implements AsyncDisposable {
     try {
       const r = readRootStruct(answer.content);
       const subRes = readChildStruct(r, 0);
-      if (utils.getUint16(0, subRes) === 1) {
+      if (subRes.getUint16(0) === 1) {
         return { ok: false, failure: readCallFailure(readChildStruct(subRes, 0)) };
       }
       const handleIdx = readInterfaceCapIndex(subRes, 0);
@@ -573,10 +571,10 @@ export class CapnpClient implements AsyncDisposable {
   }): Promise<{ readonly ok: true; readonly meta: WireAttachmentMeta } | { readonly ok: false; readonly failure: CallFailure }> {
     const q = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.registerAttachment, (root) => {
       const p = initStructAtPtr(root, SIZE.RegisterAttachmentParams);
-      utils.setText(0, input.name ?? "", p);
-      utils.setText(1, input.mediaType ?? "", p);
+      p.setText(0, input.name ?? "");
+      p.setText(1, input.mediaType ?? "");
       if (input.sha256 !== undefined && input.sha256.length > 0) {
-        utils.setText(2, input.sha256, p);
+        p.setText(2, input.sha256);
       }
     });
 
@@ -585,7 +583,7 @@ export class CapnpClient implements AsyncDisposable {
     try {
       const r = readRootStruct(answer.content);
       const out = readChildStruct(r, 0);
-      if (utils.getUint16(0, out) === 1) {
+      if (out.getUint16(0) === 1) {
         return { ok: false, failure: readCallFailure(readChildStruct(out, 0)) };
       }
       const idx = readInterfaceCapIndex(out, 0);
@@ -607,7 +605,6 @@ export class CapnpClient implements AsyncDisposable {
             const p = initStructAtPtr(root, SIZE.OnePtr);
             writeDataBytes(p, 0, slice);
           },
-          { stream: true },
         );
         const wa = await wq.promise;
         wa.release();
@@ -641,7 +638,7 @@ export class CapnpClient implements AsyncDisposable {
       try {
         const fr = readRootStruct(fa.content);
         const metaRes = readChildStruct(fr, 0);
-        if (utils.getUint16(0, metaRes) === 1) {
+        if (metaRes.getUint16(0) === 1) {
           return { ok: false, failure: readCallFailure(readChildStruct(metaRes, 0)) };
         }
         return { ok: true, meta: readAttachmentMeta(readChildStruct(metaRes, 0)) };
@@ -659,14 +656,14 @@ export class CapnpClient implements AsyncDisposable {
   > {
     const q = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.openAttachment, (root) => {
       const p = initStructAtPtr(root, SIZE.OnePtr);
-      utils.setText(0, handle, p);
+      p.setText(0, handle);
     });
     const answer = await q.promise;
     let attRef: RpcClientRef | null = null;
     try {
       const r = readRootStruct(answer.content);
       const out = readChildStruct(r, 0);
-      if (utils.getUint16(0, out) === 1) {
+      if (out.getUint16(0) === 1) {
         return { ok: false, failure: readCallFailure(readChildStruct(out, 0)) };
       }
       const idx = readInterfaceCapIndex(out, 0);
@@ -702,13 +699,13 @@ export class CapnpClient implements AsyncDisposable {
         try {
           const rq = cap.call(ACIDCAT_IFACE.Attachment, ATTACHMENT_METHOD.read, (root) => {
             const p = initStructAtPtr(root, SIZE.ReadParams);
-            utils.setUint32(0, chunkBytes, p);
+            p.setUint32(0, chunkBytes);
           });
           const ra = await rq.promise;
           try {
             const rr = readRootStruct(ra.content);
             const chunk = readDataBytes(rr, 0);
-            const done = utils.getBit(0, rr);
+            const done = rr.getBool(0);
             if (chunk.byteLength > 0) {
               const copy = new Uint8Array(chunk.byteLength);
               copy.set(chunk);
@@ -737,7 +734,7 @@ export class CapnpClient implements AsyncDisposable {
   async releaseAttachment(handle: string): Promise<void> {
     const q = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.releaseAttachment, (root) => {
       const p = initStructAtPtr(root, SIZE.OnePtr);
-      utils.setText(0, handle, p);
+      p.setText(0, handle);
     });
     const answer = await q.promise;
     answer.release();

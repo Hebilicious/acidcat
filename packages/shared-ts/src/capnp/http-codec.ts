@@ -1,11 +1,9 @@
-import { Message, Pointer, PointerType, utils } from "capnp-es";
+import { Message } from "capnp-typescript/wire";
 import { callFailure, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
 
 import type { HttpCapnpCodec } from "../http-capnp.ts";
 import {
-  initStructAtPtr,
   readCallFailure,
-  readRootStruct,
   SIZE,
   writeCallFailure,
 } from "./acidcat-schema.ts";
@@ -55,18 +53,16 @@ function buildCodecForTarget(
       if (bytes.byteLength === 0) return { ok: true, value: {} };
       try {
         const message = decodeCapnpMessage(bytes, limits);
-        const rootPtr = new Pointer(message.getSegment(0), 0, limits.nestingLimit);
-        utils.validate(PointerType.STRUCT, rootPtr);
+        const root = message.getRootStruct();
         if (entry.input === undefined) {
-          const structSize = utils.getTargetStructSize(rootPtr);
-          if (structSize.dataByteLength !== 0 || structSize.pointerLength !== 0) {
+          if (root.dataByteLength !== 0 || root.pointerCount !== 0) {
             return { ok: false, reason: "Expected empty input." };
           }
           return { ok: true, value: {} };
         }
         const layout = inputLayoutOf(entry);
         if (layout === undefined) return { ok: false, reason: "Missing input layout." };
-        const value = readStruct(bindings, readRootStruct(rootPtr), layout);
+        const value = readStruct(bindings, root, layout);
         return { ok: true, value };
       } catch {
         return { ok: false, reason: "Malformed Cap'n Proto input." };
@@ -77,17 +73,16 @@ function buildCodecForTarget(
       const entry = byId.get(id);
       if (entry === undefined) throw new TypeError(`No Cap'n Proto binding for capability ${id}.`);
       const message = new Message();
-      const rootPtr = new Pointer(message.getSegment(0), 0);
       if (entry.input === undefined) {
         if (!isJsonObject(input) || Object.keys(input).length > 0) {
           throw new TypeError("Expected empty input.");
         }
-        initStructAtPtr(rootPtr, SIZE.Empty);
+        message.initRootStruct(SIZE.Empty);
         return encodeCapnpFrame(message);
       }
       const layout = inputLayoutOf(entry);
       if (layout === undefined) throw new TypeError(`Missing input layout for capability ${id}.`);
-      const root = initStructAtPtr(rootPtr, layoutSize(layout));
+      const root = message.initRootStruct(layoutSize(layout));
       writeStruct(bindings, root, layout, input);
       return encodeCapnpFrame(message);
     },
@@ -97,7 +92,7 @@ function buildCodecForTarget(
       if (entry === undefined) throw new TypeError(`No Cap'n Proto binding for capability ${id}.`);
       const layout = outcomeLayoutOf(entry);
       const message = new Message();
-      const root = initStructAtPtr(new Pointer(message.getSegment(0), 0), layoutSize(layout));
+      const root = message.initRootStruct(layoutSize(layout));
       writeOutcomeStruct(bindings, layout, root, outcome);
       const negative = !isCallFailure(outcome) && outcome.ok && outcome.verdict === "negative";
       return { body: encodeCapnpFrame(message), negative };
@@ -109,9 +104,7 @@ function buildCodecForTarget(
       try {
         const layout = outcomeLayoutOf(entry);
         const message = decodeCapnpMessage(bytes, limits);
-        const rootPtr = new Pointer(message.getSegment(0), 0, limits.nestingLimit);
-        utils.validate(PointerType.STRUCT, rootPtr);
-        const outcome = readOutcomeStruct(bindings, layout, readRootStruct(rootPtr));
+        const outcome = readOutcomeStruct(bindings, layout, message.getRootStruct());
         if (!isCallFailure(outcome) && outcome.ok && negative) {
           return { ok: true, value: outcome.value, verdict: "negative" };
         }
@@ -123,7 +116,7 @@ function buildCodecForTarget(
 
     encodeCallFailure(failure) {
       const message = new Message();
-      const root = initStructAtPtr(new Pointer(message.getSegment(0), 0), SIZE.CallFailure);
+      const root = message.initRootStruct(SIZE.CallFailure);
       writeCallFailure(root, failure);
       return encodeCapnpFrame(message);
     },
@@ -131,9 +124,7 @@ function buildCodecForTarget(
     decodeCallFailure(bytes) {
       try {
         const message = decodeCapnpMessage(bytes, limits);
-        const rootPtr = new Pointer(message.getSegment(0), 0, limits.nestingLimit);
-        utils.validate(PointerType.STRUCT, rootPtr);
-        return readCallFailure(readRootStruct(rootPtr));
+        return readCallFailure(message.getRootStruct());
       } catch {
         return undefined;
       }

@@ -61,12 +61,12 @@
     "@acid-cat/spec-ts": "workspace:*"
   },
   "peerDependencies": {
-    "capnp-es": "catalog:peers",
+    "capnp-typescript": "catalog:peers",
     "ws": "catalog:peers",
     "yaml": "catalog:peers"
   },
   "peerDependenciesMeta": {
-    "capnp-es": {
+    "capnp-typescript": {
       "optional": true
     },
     "ws": {
@@ -77,14 +77,13 @@
     }
   },
   "devDependencies": {
-    "@acid-cat/capnp-ts": "workspace:*",
     "@acid-cat/toolkit": "workspace:*",
     "@acid-cat/core-suite": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "@xstate/test": "catalog:",
-    "capnp-es": "catalog:",
+    "capnp-typescript": "catalog:",
     "esbuild": "catalog:",
     "fast-check": "catalog:",
     "graphql": "catalog:",

@@ -22,7 +22,7 @@
     "@acid-cat/shared-ts": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
     "@modelcontextprotocol/client": "catalog:",
-    "capnp-es": "catalog:",
+    "capnp-typescript": "catalog:",
     "effect": "catalog:",
     "everystate": "catalog:",
     "fast-check": "catalog:",

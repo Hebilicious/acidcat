@@ -24,7 +24,6 @@ tasks:
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"
-      - "/packages/capnp-ts/src/**/*.ts"
 
   typecheck:
     description: "Type-check the sources and tests."
@@ -39,7 +38,6 @@ tasks:
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"
-      - "/packages/capnp-ts/src/**/*.ts"
       - "tsconfig.json"
       - "/tsconfig.base.json"
 

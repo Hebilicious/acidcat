@@ -77,7 +77,6 @@ export type NpmPackage = (typeof npmPackages)[number];
 
 export const bundledWorkspacePackages = [
   { name: "@acid-cat/shared-ts", directory: "packages/shared-ts" },
-  { name: "@acid-cat/capnp-ts", directory: "packages/capnp-ts" },
   { name: "@acid-cat/toolkit", directory: "packages/toolkit" },
 ] as const;
 

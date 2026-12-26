@@ -26,7 +26,6 @@ tasks:
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/spec-ts/test/fixtures/cli-flagsets-cases.json"
       - "/packages/shared-ts/src/**/*.ts"
-      - "/packages/capnp-ts/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/cli/conformance/acidcatgen/*.acidcat.json"
       - "/packages/cli/conformance/mcp-skills/**/*"

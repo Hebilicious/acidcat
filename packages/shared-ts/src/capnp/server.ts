@@ -1,5 +1,7 @@
-import { Pointer, TextList, utils } from "capnp-es";
-import { Exception_Type } from "capnp-es/capnp/rpc";
+import { CapnpWireError } from "capnp-typescript/wire";
+import type { Pointer } from "capnp-typescript/wire";
+import { Exception_Type, RpcConnection, RpcExceptionError } from "capnp-typescript/rpc";
+import type { RpcCapability, RpcClientRef } from "capnp-typescript/rpc";
 import {
   ATTACHMENT_MAX_BYTES_DEFAULT,
   CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
@@ -53,8 +55,6 @@ import type {
 import type { BoundMethod, BoundService } from "./bindings.ts";
 import { resolveCapnpLimits } from "./framing.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
-import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
-import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
 import { AttachmentError } from "../attachments.ts";
 import type { AttachmentMeta, ClientAttachments } from "../attachments.ts";
 
@@ -390,7 +390,7 @@ class SessionController {
 
   private handleStartCall(params: Pointer, bound?: BoundMethod, directSignal?: AbortSignal) {
     const p = readRootStruct(params);
-    const id = bound?.method.id ?? utils.getText(0, p);
+    const id = bound?.method.id ?? p.getText(0);
     const ac = new AbortController();
     const invoke = async (): Promise<Outcome<unknown, unknown>> => {
       if (this.closing) return callFailure("cancelled", "Session is closing.");
@@ -417,7 +417,7 @@ class SessionController {
         return {
           build: (root: Pointer) => {
             const res = initStructAtPtr(root, SIZE.WaitResult);
-            if (!isCallFailure(outcome) && outcome.ok && outcome.verdict === "negative") utils.setBit(0, true, res);
+            if (!isCallFailure(outcome) && outcome.ok && outcome.verdict === "negative") res.setBool(0, true);
             if (bound) bound.writeOutcome(res, outcome);
             else writeOutcome(initChildStruct(res, 0, SIZE.Outcome), toWireOutcome(outcome));
           },
@@ -456,12 +456,12 @@ class SessionController {
 
   private async handleSubscribeWithSink(params: Pointer, getCap: (index: number) => RpcClientRef | null, bound?: BoundMethod) {
     const p = readRootStruct(params);
-    const id = bound?.method.id ?? utils.getText(0, p);
+    const id = bound?.method.id ?? p.getText(0);
     const cursorIndex = bound?.cursor ?? 2;
-    const rawCursor = utils.isNull(utils.getPointer(cursorIndex, p)) ? "" : utils.getText(cursorIndex, p);
+    const rawCursor = p.hasPointer(cursorIndex) ? p.getText(cursorIndex) : "";
     const cursor = rawCursor.length > 0 ? rawCursor : undefined;
-    const hasMaxAgeMs = utils.getBit(0, p);
-    const rawMaxAgeMs = hasMaxAgeMs ? utils.getInt64(8, p) : undefined;
+    const hasMaxAgeMs = p.getBool(0);
+    const rawMaxAgeMs = hasMaxAgeMs ? p.getInt64(8) : undefined;
     const sinkCapIdx = readInterfaceCapIndex(p, cursorIndex + 1);
     const sinkRef = sinkCapIdx === undefined ? null : getCap(sinkCapIdx);
 
@@ -471,7 +471,7 @@ class SessionController {
         build: (root: Pointer) => {
           const res = initStructAtPtr(root, SIZE.OnePtr);
           const subRes = initChildStruct(res, 0, SIZE.SubscribeResult);
-          utils.setUint16(0, 1, subRes);
+          subRes.setUint16(0, 1);
           const cf = initChildStruct(subRes, 0, SIZE.CallFailure);
           writeCallFailure(cf, failure);
         },
@@ -515,18 +515,19 @@ class SessionController {
             const pStruct = initStructAtPtr(root, SIZE.OnePtr);
             if (bound && more) {
               bound.writeOccurrences(pStruct, [occ, ...more]);
-              const segments = root.segment.message._capnp.segments;
-              const header = Math.ceil((segments.length + 1) / 2) * 8;
-              if (segments.reduce((n, s) => n + s.byteLength, header) > this.maxMessageBytes) throw tooLarge;
+              const segCount = root.message.segmentCount;
+              let sizeBytes = Math.floor((segCount + 2) / 2) * 8;
+              for (let i = 0; i < segCount; i++) sizeBytes += root.message.getSegmentBytes(i).byteLength;
+              if (sizeBytes > this.maxMessageBytes) throw tooLarge;
             } else if (bound) bound.writeOccurrence(pStruct, occ);
             else writeOccurrence(initChildStruct(pStruct, 0, SIZE.Occurrence), occ);
           },
-          { stream: true },
         );
         const answer = await q.promise;
         answer.release();
       } catch (error) {
-        if (error !== tooLarge || !more) throw error;
+        const isTooLarge = error === tooLarge || (error instanceof CapnpWireError && error.code === "message-too-big");
+        if (!isTooLarge || !more) throw error;
         const mid = Math.floor(more.length / 2);
         const next = more[mid];
         if (!next) throw error;
@@ -619,7 +620,7 @@ class SessionController {
       build: (root: Pointer, exportCap: (cap: RpcCapability) => number) => {
         const res = initStructAtPtr(root, SIZE.OnePtr);
         const subRes = initChildStruct(res, 0, SIZE.SubscribeResult);
-        utils.setUint16(0, 0, subRes);
+        subRes.setUint16(0, 0);
         const capIdx = exportCap(handleCap);
         writeInterfaceField(subRes, 0, capIdx);
       },
@@ -627,7 +628,7 @@ class SessionController {
   }
 
   private async handleGetState(params: Pointer, bound?: BoundMethod) {
-    const id = bound?.method.id ?? utils.getText(0, readRootStruct(params));
+    const id = bound?.method.id ?? readRootStruct(params).getText(0);
     const stateResult = this.closing
       ? { ok: false as const, failure: callFailure("cancelled", "Session is closing.") }
       : await this.adapter.getState(id);
@@ -637,11 +638,10 @@ class SessionController {
         if (bound) return bound.writeOutcome(res, stateResult.ok ? stateResult : stateResult.failure);
         const st = initChildStruct(res, 0, SIZE.StateResult);
         if (stateResult.ok) {
-          utils.setUint16(0, 0, st);
-          const data = utils.initData(0, encodeJsonBytes(stateResult.value).byteLength, st);
-          data.copyBuffer(encodeJsonBytes(stateResult.value));
+          st.setUint16(0, 0);
+          st.setData(0, encodeJsonBytes(stateResult.value));
         } else {
-          utils.setUint16(0, 1, st);
+          st.setUint16(0, 1);
           const cf = initChildStruct(st, 0, SIZE.CallFailure);
           writeCallFailure(cf, stateResult.failure);
         }
@@ -660,7 +660,7 @@ class SessionController {
         build: (root: Pointer) => {
           const res = initStructAtPtr(root, SIZE.OnePtr);
           const subRes = initChildStruct(res, 0, SIZE.SubscribeResult);
-          utils.setUint16(0, 1, subRes);
+          subRes.setUint16(0, 1);
           const cf = initChildStruct(subRes, 0, SIZE.CallFailure);
           writeCallFailure(cf, failure);
         },
@@ -688,7 +688,6 @@ class SessionController {
             const uStruct = initChildStruct(pStruct, 0, SIZE.CapabilityUpdate);
             writeCapabilityUpdate(uStruct, update);
           },
-          { stream: true },
         );
         const answer = await q.promise;
         answer.release();
@@ -773,7 +772,7 @@ class SessionController {
       build: (root: Pointer, exportCap: (cap: RpcCapability) => number) => {
         const res = initStructAtPtr(root, SIZE.OnePtr);
         const subRes = initChildStruct(res, 0, SIZE.SubscribeResult);
-        utils.setUint16(0, 0, subRes);
+        subRes.setUint16(0, 0);
         const capIdx = exportCap(handleCap);
         writeInterfaceField(subRes, 0, capIdx);
       },
@@ -782,16 +781,16 @@ class SessionController {
 
   private handleRegisterAttachment(params: Pointer) {
     const p = readRootStruct(params);
-    const name = sanitizeAttachmentName(utils.getText(0, p));
-    const mediaType = normalizeAttachmentMediaType(utils.getText(1, p));
-    const rawSha256 = utils.isNull(utils.getPointer(2, p)) ? "" : utils.getText(2, p).trim().toLowerCase();
+    const name = sanitizeAttachmentName(p.getText(0));
+    const mediaType = normalizeAttachmentMediaType(p.getText(1));
+    const rawSha256 = p.hasPointer(2) ? p.getText(2).trim().toLowerCase() : "";
     const sha256 = rawSha256.length > 0 ? rawSha256 : undefined;
 
     const failWrite = (failure: CallFailure) => ({
       build: (root: Pointer) => {
         const res = initStructAtPtr(root, SIZE.OnePtr);
         const out = initChildStruct(res, 0, SIZE.AttachmentWriteResult);
-        utils.setUint16(0, 1, out);
+        out.setUint16(0, 1);
         writeCallFailure(initChildStruct(out, 0, SIZE.CallFailure), failure);
       },
     });
@@ -879,10 +878,10 @@ class SessionController {
               const res = initStructAtPtr(root, SIZE.OnePtr);
               const metaRes = initChildStruct(res, 0, SIZE.AttachmentMetaResult);
               if (result.ok) {
-                utils.setUint16(0, 0, metaRes);
+                metaRes.setUint16(0, 0);
                 writeAttachmentMeta(initChildStruct(metaRes, 0, SIZE.AttachmentMeta), toWireAttachmentMeta(result.meta));
               } else {
-                utils.setUint16(0, 1, metaRes);
+                metaRes.setUint16(0, 1);
                 writeCallFailure(initChildStruct(metaRes, 0, SIZE.CallFailure), result.failure);
               }
             },
@@ -903,7 +902,7 @@ class SessionController {
       build: (root: Pointer, exportCap: (cap: RpcCapability) => number) => {
         const res = initStructAtPtr(root, SIZE.OnePtr);
         const out = initChildStruct(res, 0, SIZE.AttachmentWriteResult);
-        utils.setUint16(0, 0, out);
+        out.setUint16(0, 0);
         writeInterfaceField(out, 0, exportCap(writerCap));
       },
     };
@@ -911,13 +910,13 @@ class SessionController {
 
   private async handleOpenAttachment(params: Pointer) {
     const p = readRootStruct(params);
-    const handle = utils.getText(0, p);
+    const handle = p.getText(0);
 
     const failOpen = (failure: CallFailure) => ({
       build: (root: Pointer) => {
         const res = initStructAtPtr(root, SIZE.OnePtr);
         const out = initChildStruct(res, 0, SIZE.AttachmentOpenResult);
-        utils.setUint16(0, 1, out);
+        out.setUint16(0, 1);
         writeCallFailure(initChildStruct(out, 0, SIZE.CallFailure), failure);
       },
     });
@@ -949,7 +948,7 @@ class SessionController {
         }
         if (methodId === ATTACHMENT_METHOD.read) {
           const ap = readRootStruct(aParams);
-          const requested = utils.getUint32(0, ap);
+          const requested = ap.getUint32(0);
           const limit = requested === 0 ? defaultChunk : Math.min(requested, defaultChunk);
           while (pending.byteLength === 0 && !eof) {
             const next = await reader.read();
@@ -971,9 +970,8 @@ class SessionController {
           return {
             build: (root) => {
               const res = initStructAtPtr(root, SIZE.ReadResults);
-              const data = utils.initData(0, chunk.byteLength, res);
-              data.copyBuffer(chunk);
-              utils.setBit(0, done, res);
+              res.setData(0, chunk);
+              res.setBool(0, done);
             },
           };
         }
@@ -988,7 +986,7 @@ class SessionController {
       build: (root: Pointer, exportCap: (cap: RpcCapability) => number) => {
         const res = initStructAtPtr(root, SIZE.OnePtr);
         const out = initChildStruct(res, 0, SIZE.AttachmentOpenResult);
-        utils.setUint16(0, 0, out);
+        out.setUint16(0, 0);
         writeInterfaceField(out, 0, exportCap(attachmentCap));
       },
     };
@@ -996,7 +994,7 @@ class SessionController {
 
   private async handleReleaseAttachment(params: Pointer) {
     const p = readRootStruct(params);
-    const handle = utils.getText(0, p);
+    const handle = p.getText(0);
     if (this.adapter.attachments !== undefined) {
       await this.adapter.attachments.release(handle);
     }
@@ -1064,17 +1062,17 @@ export function serveCapnpConnection(
           throw new RpcExceptionError("Gate authenticator not configured.", Exception_Type.FAILED);
         }
         const p = readRootStruct(params);
-        const bearerToken = utils.getText(0, p);
+        const bearerToken = p.getText(0);
         const metadata = readHeaderList(p, 1);
         const decision = await options.authenticate({ bearerToken, metadata });
         if (decision.refused) {
           return {
             build: (root) => {
               const res = initStructAtPtr(root, SIZE.AuthResults);
-              utils.setBit(0, true, res);
+              res.setBool(0, true);
               const refusal = initChildStruct(res, 1, SIZE.AuthRefusal);
-              utils.setUint16(0, decision.status, refusal);
-              utils.setText(0, decision.message, refusal);
+              refusal.setUint16(0, decision.status);
+              refusal.setText(0, decision.message);
             },
           };
         }
@@ -1085,13 +1083,13 @@ export function serveCapnpConnection(
           build: (root, exportCap) => {
             const res = initStructAtPtr(root, SIZE.AuthResults);
             writeInterfaceField(res, 0, exportCap(cap));
-            utils.setBit(0, false, res);
+            res.setBool(0, false);
             const refusal = initChildStruct(res, 1, SIZE.AuthRefusal);
-            utils.setUint16(0, 0, refusal);
-            utils.setText(0, "", refusal);
+            refusal.setUint16(0, 0);
+            refusal.setText(0, "");
             const ids = options.service?.cancellableInvokes;
             if (ids?.length) {
-              const list = utils.initList(2, TextList, ids.length, res);
+              const list = res.getPointer(2).initTextList(ids.length);
               ids.forEach((id, i) => list.set(i, id));
             }
           },
